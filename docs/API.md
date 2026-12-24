@@ -37,7 +37,9 @@ minute. Capacity/rate-limit rejection returns HTTP 429 with a `Retry-After`
 header. State-changing requests require the current task `expected_version`;
 stale versions return HTTP 409.
 
-Task classification is persisted and survives database restarts. Explicit `public` classification is the user's opt-in to public-only hosted model routing; AETHER does not automatically inspect task text to verify that label. Do not label personal or confidential content as public. Secret-classified content is not accepted as model input. Existing databases are migrated with the conservative `confidential` default.\n\nThe event cursor is a zero-based index. Use the response's `next_index` as the
+Task classification is persisted and survives database restarts. Explicit `public` classification is the user's opt-in to public-only hosted model routing; AETHER does not automatically inspect task text to verify that label. Do not label personal or confidential content as public. Secret-classified content is not accepted as model input. Existing databases are migrated with the conservative `confidential` default.
+
+The event cursor is a zero-based index. Use the response's `next_index` as the
 next request's `after_index`. The SSE stream emits `task_event` records,
 heartbeats, and a terminal `done` event. Streams are capped at five minutes
 and revalidate the bearer session while connected.
