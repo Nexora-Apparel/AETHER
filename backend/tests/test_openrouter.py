@@ -1,5 +1,11 @@
+import base64
+import os
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
+from backend.app.api.openrouter_app import create_openrouter_app
 from backend.app.models.openrouter import (
     OpenRouterFreeQuotaClient,
     OpenRouterQuotaError,
@@ -61,6 +67,33 @@ class OpenRouterQuotaTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OpenRouterQuotaError) as caught:
             await client.remaining_free_requests()
         self.assertNotIn("super-secret", str(caught.exception))
+
+    async def test_environment_app_factory_requires_and_uses_secrets_without_network(self):
+        key = base64.urlsafe_b64encode(bytes(range(32))).decode("ascii").rstrip("=")
+        with tempfile.TemporaryDirectory() as directory:
+            environment = {
+                "OPENROUTER_API_KEY": "test-openrouter-key",
+                "AETHER_CHECKPOINT_KEY": key,
+                "AETHER_BOOTSTRAP_TOKEN": "b" * 48,
+                "AETHER_DB_PATH": str(Path(directory) / "aether.sqlite3"),
+            }
+            with patch.dict(os.environ, environment, clear=False):
+                app = create_openrouter_app()
+            self.assertIsNotNone(app)
+            self.assertTrue(any(route.path == "/v1/tasks" for route in app.routes))
+
+    async def test_environment_app_factory_fails_when_provider_key_is_missing(self):
+        with patch.dict(
+            os.environ,
+            {
+                "OPENROUTER_API_KEY": "",
+                "AETHER_CHECKPOINT_KEY": "",
+                "AETHER_BOOTSTRAP_TOKEN": "",
+            },
+            clear=False,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "OPENROUTER_API_KEY"):
+                create_openrouter_app()
 
     async def test_router_factory_rejects_non_free_model_ids(self):
         with self.assertRaisesRegex(ValueError, "end in ':free'"):
