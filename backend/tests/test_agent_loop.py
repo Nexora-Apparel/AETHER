@@ -157,6 +157,8 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             authorization=AuthorizationContext(
                 approved_tool_calls=frozenset({("publish", "approved-call")})
             ),
+            task_id="task-1",
+            owner_id="owner-1",
         )
         self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
         self.assertEqual(result.pending_tool.call_id, "unapproved-call")
