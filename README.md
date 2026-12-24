@@ -1,31 +1,58 @@
 # AETHER
 
-A next-generation autonomous personal AI agent featuring advanced reasoning, multi-agent orchestration, persistent memory, autonomous coding, browser automation, secure private storage, and self-correcting task execution.
+A provider-neutral autonomous personal AI agent project built around durable task execution, controlled tools, model routing, verification, memory, and a secure Android-first control client.
 
-AETHER is an open-source project focused on reliable task completion through model-agnostic orchestration, controlled tool execution, verification, persistent state, and a secure Android-first control client.
+**Repository:** [Nexora-Apparel/AETHER](https://github.com/Nexora-Apparel/AETHER)  
+**Current stage:** early implementation; not production-ready.
 
-## Project documentation
+## Current implementation
+
+- Provider-neutral model contracts.
+- Cost-aware model registry that rejects paid, unknown-cost, unverified, and exhausted-quota models under the strict zero-budget policy.
+- Deterministic mock provider for offline tests.
+- Standard-library OpenAI-compatible Chat Completions adapter.
+- Guarded task lifecycle state machine with event history and optimistic version checks.
+- Fail-closed tool authorization policy.
+- Automated Python compile and unit-test workflow.
+
+The backend API, persistent database integration, production provider configuration, Android application, encrypted vault, and real tool execution sandbox are **not implemented yet**.
+
+## Hard operating constraint: ₦0
+
+AETHER's default development and test path must not require paid subscriptions, paid APIs, paid hosting, or paid storage. No automatic paid fallback is allowed. A free tier must be verified and have known remaining quota before the model router can select it. Open-source software does not make compute, bandwidth, storage, or electricity free.
+
+See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
+
+## Architecture and security
 
 - [Master architecture](AETHER_MASTER_ARCHITECTURE.md)
-- [Model and dependency research](docs/DEPENDENCY_REVIEW.md)
-- [Security model and threat assessment](docs/SECURITY_MODEL.md)
+- [Dependency and model research](docs/DEPENDENCY_REVIEW.md)
+- [Security model](docs/SECURITY_MODEL.md)
+- [Zero-budget operating plan](docs/ZERO_BUDGET_OPERATING_PLAN.md)
 
-## Current status
+## Run tests locally
 
-**Architecture and research phase.** The repository currently contains design documents. A production backend, Android app, model integrations, and encrypted vault have not yet been implemented.
+Requires Python 3.11 or newer. The current test suite uses only the Python standard library.
+
+```bash
+python -m compileall -q backend
+python -m unittest discover -s backend/tests -v
+```
+
+GitHub Actions runs the same checks on pushes and pull requests to `main`.
 
 ## Design principles
 
-- Model/provider agnostic.
-- Open-source-first and cost-aware.
-- Modular monolith before any service split.
-- Durable, resumable task execution.
-- Tool permissions enforced by application code.
+- Modular monolith; do not split services prematurely.
+- Provider-neutral interfaces; no single-vendor lock-in.
+- Least-privilege tool access and explicit approval for high-impact actions.
+- Durable, resumable task state.
 - Independent verification and bounded recovery.
 - Private data and credentials excluded from source control.
+- Honest reporting of costs, quotas, and unimplemented capabilities.
 
 ## Contributions
 
-Issues and pull requests are welcome. Read the architecture and security documents before proposing changes to execution, authentication, memory, or vault components.
+Issues and pull requests are welcome. Review the architecture and security documents before changing execution, authentication, memory, or vault components.
 
-Never submit real API keys, passwords, private files, vault contents, or production logs in issues or pull requests.
+Never submit real API keys, passwords, private keys, vault contents, production logs, or personal data in issues or pull requests.
