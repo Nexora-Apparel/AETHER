@@ -32,10 +32,10 @@ Source: [Nemotron 3.5 Super VL free model page](https://openrouter.ai/nvidia/nem
 2. Keep hosted free models disabled until the user supplies a provider API key and explicitly enables the provider.
 3. Pin a specific `:free` model ID rather than silently relying on a changing model alias.
 4. Query the provider's actual remaining daily quota before dispatch. Fail closed if quota cannot be checked; do not trust a manually typed or stale quota.
-5. Enforce the provider's per-minute cap locally and still handle provider-side 429 responses.
+5. Serialize dispatch within one router instance and handle provider-side 429 responses; OpenRouter enforces its published 20-requests-per-minute cap for the low-credit free tier.
 6. Never route confidential or secret data to public-only free endpoints.
 
-AETHER's model request classification now defaults to `confidential`. The model router checks that classification against each model's accepted data classes. A public-only free model therefore rejects default agent requests. The current classification is configured at the model-loop level; task-level user classification and quota-synchronized provider activation are still required before this provider can be safely enabled for selected public tasks.
+AETHER task classification is persisted and defaults to `confidential`; users can explicitly set `data_class: "public"` when creating a task. The model loop propagates this classification through normal runs and approval recovery. Both the router and remote OpenAI-compatible adapter reject confidential requests for public-only free endpoints. `OpenRouterFreeQuotaClient` reads `free_model_daily_requests.remaining` from `GET /api/v1/key` before every dispatch; the router serializes quota refresh, reservation, and dispatch, and fails closed if the quota cannot be verified. `build_openrouter_free_router` and `build_openrouter_worker` provide the composition path. Automatic content classification is not implemented, so the user must correctly label public tasks.
 
 ## Decision
 
