@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Sequence
 
+from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.models.contracts import (
     FinishReason,
     MessageRole,
@@ -50,6 +51,7 @@ class AgentRunResult:
     tool_calls: int
     usage: TokenUsage
     error_kind: str | None = None
+    approval_id: str | None = None
 
 
 class ModelAgentLoop:
@@ -63,6 +65,7 @@ class ModelAgentLoop:
         max_tool_calls: int = 12,
         max_tool_result_chars: int = 8000,
         max_output_tokens: int = 1200,
+        approval_repository: SQLiteApprovalRepository | None = None,
     ) -> None:
         if not model.strip():
             raise ValueError("model must not be empty")
@@ -77,13 +80,20 @@ class ModelAgentLoop:
         self._max_tool_calls = max_tool_calls
         self._max_tool_result_chars = max_tool_result_chars
         self._max_output_tokens = max_output_tokens
+        self._approval_repository = approval_repository
 
     async def run(
         self,
         messages: Sequence[ModelMessage],
         *,
         authorization: AuthorizationContext,
+        task_id: str | None = None,
+        owner_id: str | None = None,
     ) -> AgentRunResult:
+        if self._approval_repository is not None and (
+            not task_id or not owner_id
+        ):
+            raise ValueError("task_id and owner_id are required when persistent approvals are enabled")
         history = list(messages)
         if not history:
             raise ValueError("at least one conversation message is required")
@@ -212,16 +222,30 @@ class ModelAgentLoop:
                         approved_tool_calls=frozenset(available_approvals),
                     )
                     result = await self._tools.execute(
-                        call, authorization=call_authorization
+                        call,
+                        authorization=call_authorization,
+                        approval_repository=self._approval_repository,
+                        task_id=task_id,
+                        owner_id=owner_id,
                     )
                     # A call-bound approval is single-use within this run.
                     available_approvals.discard((call.name, call.call_id))
                     results.append(result)
                     if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+                        approval_id = None
+                        if self._approval_repository is not None:
+                            approval = self._approval_repository.request(
+                                task_id,
+                                owner_id=owner_id,
+                                tool_name=call.name,
+                                call_id=call.call_id,
+                                arguments=dict(call.arguments),
+                            )
+                            approval_id = approval.approval_id
                         return self._result(
                             AgentRunStatus.APPROVAL_REQUIRED, history, results,
                             model_calls, tool_calls_count, input_tokens, output_tokens,
-                            cached_tokens, pending_tool=result,
+                            cached_tokens, pending_tool=result, approval_id=approval_id,
                         )
                     clipped = result.content[:self._max_tool_result_chars]
                     if len(result.content) > self._max_tool_result_chars:
@@ -285,11 +309,31 @@ class ModelAgentLoop:
         if len(matches) != 1 or already_answered:
             raise ValueError("pending tool call is missing, duplicated, or already answered")
         call = matches[0]
-        result = await self._tools.execute(call, authorization=authorization)
+        if self._approval_repository is not None and (
+            not task_id or not owner_id
+        ):
+            raise ValueError("task_id and owner_id are required when persistent approvals are enabled")
+        result = await self._tools.execute(
+            call,
+            authorization=authorization,
+            approval_repository=self._approval_repository,
+            task_id=task_id,
+            owner_id=owner_id,
+        )
         if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+            approval_id = None
+            if self._approval_repository is not None:
+                approval = self._approval_repository.request(
+                    task_id,
+                    owner_id=owner_id,
+                    tool_name=call.name,
+                    call_id=call.call_id,
+                    arguments=dict(call.arguments),
+                )
+                approval_id = approval.approval_id
             return self._result(
                 AgentRunStatus.APPROVAL_REQUIRED, history, [result], 0, 1, 0, 0, 0,
-                pending_tool=result,
+                pending_tool=result, approval_id=approval_id,
             )
         if result.status is ModelToolExecutionStatus.FAILED:
             return self._result(
@@ -304,7 +348,9 @@ class ModelAgentLoop:
             name=call.name,
             tool_call_id=call.call_id,
         ))
-        return await self.run(history, authorization=authorization)
+        return await self.run(
+            history, authorization=authorization, task_id=task_id, owner_id=owner_id
+        )
 
     @staticmethod
     def _result(
@@ -320,6 +366,7 @@ class ModelAgentLoop:
         final_text: str | None = None,
         pending_tool: ModelToolExecutionResult | None = None,
         error_kind: str | None = None,
+        approval_id: str | None = None,
     ) -> AgentRunResult:
         return AgentRunResult(
             status=status,
@@ -335,4 +382,5 @@ class ModelAgentLoop:
                 cached_input_tokens=cached_tokens,
             ),
             error_kind=error_kind,
+            approval_id=approval_id,
         )
