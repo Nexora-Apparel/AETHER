@@ -298,3 +298,21 @@ module-level FastAPI app does not configure a worker automatically. Read-only
 work may be replayed after a crash; external writes are protected by atomic
 one-time approval consumption and must additionally use idempotency or
 reconciliation where the external system supports it.
+
+
+## External write idempotency contract
+
+The model tool registry rejects write-capable tool registrations unless the
+tool declares `supports_idempotency_key=True` and its handler accepts a
+`ToolExecutionContext`. The context contains the owner, task, model call ID,
+and a deterministic opaque key derived from the task ID and call ID. The key is
+stable when the same checkpointed call is resumed.
+
+A handler integrating an external API must forward this key through that
+provider's native idempotency mechanism. If the provider has no native
+idempotency support, the handler must not claim exactly-once behavior; it
+needs a durable operation ledger and explicit reconciliation before retries.
+AETHER currently supplies the key and approval gate but does not yet implement
+that external-operation ledger. Read-only operations may be retried; external
+writes remain approval-gated and are never automatically replayed after an
+approval has been consumed.
