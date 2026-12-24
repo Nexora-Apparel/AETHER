@@ -10,7 +10,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Provider-neutral model contracts.
 - Cost-aware model registry that rejects paid, unknown-cost, unverified, and exhausted-quota models under the strict zero-budget policy.
 - Deterministic mock provider for offline tests.
-- Standard-library OpenAI-compatible Chat Completions adapter.
+- Standard-library OpenAI-compatible Chat Completions adapter; localhost endpoints can run without an API key, while remote endpoints require one and remain subject to free-quota verification.
 - FastAPI HTTP API for first-account bootstrap, login, session refresh/logout, recovery-code rotation/recovery, owner-scoped task create/list/read/cancel/resume, bounded task submission (5/minute and 10 active per owner), paginated task events, approval review, and completed-result retrieval.
 - SQLite task/event repository for local single-instance development, with owner scoping, private database-file permissions, atomic worker leases, heartbeat, expiry recovery, and cancellation invalidation.
 - Versioned scrypt password hashing and opaque session-token primitives.
@@ -25,6 +25,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - AES-256-GCM encrypted, owner-scoped checkpoint persistence with optimistic versioning and integrity checks, plus typed conversation serialization; key management remains operator-controlled.
 - Persistent exact-call approval records with owner/task scoping, argument digests, expiry, and atomic one-time consumption.
 - Write-tool registration requires an idempotency contract and supplies an opaque task-scoped idempotency key to trusted handlers.
+- Encrypted SQLite external-operation ledger with STARTED/SUCCEEDED/UNCERTAIN/RETRYABLE states and explicit reconciliation primitives; registry/API integration remains in progress.
 - Fail-closed model router that only dispatches to operator-verified free models with known remaining quota; no paid fallback.
 - Authenticated task approval, rejection, and safe requeue endpoints that verify the encrypted pending action before approval.
 - Phone-first local mock-worker launcher (`scripts/run_local_mock_worker.sh`) for a zero-cost end-to-end smoke test; it is deterministic, not real model inference.
