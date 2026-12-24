@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
 _NONCE_BYTES = 12
@@ -81,7 +83,15 @@ class SQLiteMemoryRepository:
         if database_file.is_symlink():
             raise ValueError("database path must not be a symbolic link")
         database_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self._cipher = AESGCM(encryption_key)
+        # Domain-separate the memory key from checkpoint, task-input, and
+        # operation-ledger keys even when the same root key is configured.
+        memory_key = HKDF(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=None,
+            info=b"AETHER:sqlite-memory:aes-256-gcm:v1",
+        ).derive(encryption_key)
+        self._cipher = AESGCM(memory_key)
         self._initialize()
         database_file.chmod(0o600)
 
