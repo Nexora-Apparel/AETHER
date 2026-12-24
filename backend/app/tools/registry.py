@@ -7,6 +7,7 @@ sandbox and must contain only trusted application-owned handlers.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
@@ -179,7 +180,7 @@ class ModelToolRegistry:
                     task_id=task_id,
                     owner_id=owner_id,
                     call_id=call.call_id,
-                    idempotency_key=f"aether:{task_id}:{call.call_id}",
+                    idempotency_key="aether:" + hashlib.sha256(\n                        f"{task_id}:{call.call_id}".encode("utf-8")\n                    ).hexdigest(),
                 )
                 output = await registered.handler(arguments, execution_context)
             else:
