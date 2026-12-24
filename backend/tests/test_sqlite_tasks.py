@@ -106,6 +106,31 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(running.status, TaskStatus.RUNNING)
 
+    def test_expired_running_lease_recovers_through_paused_to_planning(self):
+        task = self.repo.create("Interrupted task", owner_id="user-1")
+        now = datetime.now(timezone.utc)
+        first = self.repo.claim_next(
+            "worker-a", lease_ttl=timedelta(seconds=30), now=now,
+        )
+        running = self.repo.transition_claimed(
+            task.task_id,
+            TaskStatus.RUNNING,
+            owner_id="user-1",
+            worker_id="worker-a",
+            token=first.token,
+            expected_version=first.task.version,
+            now=now,
+        )
+        second = self.repo.claim_next(
+            "worker-b",
+            lease_ttl=timedelta(minutes=1),
+            now=now + timedelta(seconds=31),
+        )
+        self.assertEqual(second.task.status, TaskStatus.PLANNING)
+        self.assertEqual(second.task.version, running.version + 2)
+        self.assertEqual(second.task.events[-2].to_status, TaskStatus.PAUSED)
+        self.assertEqual(second.task.events[-1].to_status, TaskStatus.PLANNING)
+
     def test_worker_can_complete_task_and_terminal_transition_releases_lease(self):
         self.repo.create("Complete task", owner_id="user-1")
         now = datetime.now(timezone.utc)
