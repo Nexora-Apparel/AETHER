@@ -101,7 +101,7 @@ class ModelRouter:
             )
             if adapter is None:
                 continue
-            reserved = self._registry.consume_free_request(
+            reserved = self._registry.reserve_request(
                 record.provider, record.model_id
             )
             if reserved is None:
