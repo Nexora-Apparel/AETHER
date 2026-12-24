@@ -2,7 +2,7 @@
 
 AETHER's first usable backend is designed to run locally. This avoids a paid VPS,
 database subscription, hosted inference API, or cloud storage requirement during
-development. It is a development setup, not an always-online cloud service.
+development. This is a development setup, not an always-online cloud service.
 
 ## Requirements
 
@@ -86,9 +86,9 @@ In a second terminal, call the first-account endpoint. Replace the token and
 password locally; never commit the values.
 
 ```bash
-curl -X POST http://127.0.0.1:8000/v1/auth/bootstrap \
-  -H "Content-Type: application/json" \
-  -H "X-Aether-Bootstrap-Token: $AETHER_BOOTSTRAP_TOKEN" \
+curl -X POST http://127.0.0.1:8000/v1/auth/bootstrap \\
+  -H "Content-Type: application/json" \\
+  -H "X-Aether-Bootstrap-Token: $AETHER_BOOTSTRAP_TOKEN" \\
   -d '{"email":"owner@example.com","password":"choose-a-long-unique-password"}'
 ```
 
@@ -96,14 +96,75 @@ Save the returned recovery codes offline. They are only displayed once. Then
 log in:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/v1/auth/login \
-  -H "Content-Type: application/json" \
+curl -X POST http://127.0.0.1:8000/v1/auth/login \\
+  -H "Content-Type: application/json" \\
   -d '{"email":"owner@example.com","password":"choose-a-long-unique-password"}'
 ```
 
 Use the returned bearer token in the `Authorization: Bearer <token>` header
 for task endpoints. Session tokens expire after 12 hours; the refresh endpoint
 rotates the token and invalidates its predecessor.
+
+## Local worker runtime
+
+The asynchronous worker is a library component at this stage, not a separately
+deployed daemon or a public API endpoint. A trusted application entry point can
+construct it with the same SQLite task repository and an explicitly registered
+handler:
+
+```python
+import asyncio
+import os
+from datetime import timedelta
+
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import TaskStatus
+from backend.app.tasks.worker import TaskWorker, WorkerConfig
+
+
+async def trusted_handler(task):
+    # Replace with reviewed, bounded application logic.
+    # Do not execute model-generated Python or shell here.
+    print(f"Processing task {task.task_id}: {task.title}")
+    return TaskStatus.SUCCEEDED
+
+
+async def main():
+    repository = SQLiteTaskRepository(
+        os.environ.get("AETHER_DB_PATH", "data/aether.sqlite3")
+    )
+    worker = TaskWorker(
+        repository,
+        trusted_handler,
+        WorkerConfig(
+            worker_id="local-worker",
+            lease_ttl=timedelta(minutes=2),
+            heartbeat_interval=20,
+        ),
+    )
+    stop_event = asyncio.Event()
+    try:
+        await worker.run_forever(stop_event)
+    finally:
+        stop_event.set()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+The worker claims one task at a time, renews its lease while the handler runs,
+and stops the handler if the lease is lost. A handler may return
+`SUCCEEDED`, `WAITING_FOR_APPROVAL`, or `WAITING_FOR_RESOURCE`. Exceptions
+are recorded as failures. Cancellation attempts to pause the task when the
+worker still owns its lease.
+
+Lease expiry provides at-least-once recovery, not exactly-once execution. A
+handler that performs an external write must use an idempotency key or an
+approval/reconciliation step: it may be invoked again after a crash. The worker
+is not an OS/container sandbox and is safe only with trusted registered handlers.
+SQLite remains single-instance local storage; do not run multiple independent
+worker processes against this design as if it were distributed coordination.
 
 ## Android / Termux notes
 
@@ -122,8 +183,8 @@ python -m pip install -e '.[dev]'
 
 Generate and export the bootstrap token as described above, then start the
 server with `bash scripts/run_local.sh`. Keep the server bound to
-`127.0.0.1`. Android may stop background processes to save battery; this
-local server is not an always-on cloud service.
+`127.0.0.1`. Android may stop background processes to save battery; neither
+the API nor worker is an always-on cloud service.
 
 ## Zero-budget guarantees and limits
 
@@ -135,8 +196,8 @@ local server is not an always-on cloud service.
   storage, bandwidth, or electricity.
 - Local SQLite is single-instance development storage, not a multi-device sync
   database and not a backup.
-- The encrypted private vault, background worker, Android app, and production
-  hosting are not yet implemented.
+- The worker runtime is implemented, but the model-driven agent loop, encrypted
+  private vault, Android app, and production hosting are not yet implemented.
 - Do not expose this API to the public internet. Public deployment requires
   HTTPS, trusted-proxy-aware rate limiting, abuse monitoring, email verification,
   production persistence, backups, and a security review.
