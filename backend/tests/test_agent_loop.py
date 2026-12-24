@@ -122,6 +122,36 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(executed, [])
         self.assertEqual(result.model_calls, 1)
 
+    async def test_approval_is_consumed_after_one_model_tool_call(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: SearchArguments) -> str:
+            executed.append(arguments.query)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=SearchArguments,
+            handler=publish,
+        )
+        provider = ScriptedProvider(
+            tool_response(
+                ToolCall("approved-call", "publish", {"query": "first"}),
+                ToolCall("unapproved-call", "publish", {"query": "second"}),
+            )
+        )
+        loop = ModelAgentLoop(provider, registry, model="test-model")
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("Publish two items"),)),),
+            authorization=AuthorizationContext(
+                approved_tool_calls=frozenset({("publish", "approved-call")})
+            ),
+        )
+        self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
+        self.assertEqual(result.pending_tool.call_id, "unapproved-call")
+        self.assertEqual(executed, ["first"])
+
     async def test_tool_call_limit_is_checked_before_any_call_in_batch_runs(self):
         registry = ModelToolRegistry()
         executed = []
