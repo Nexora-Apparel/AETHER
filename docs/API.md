@@ -5,6 +5,14 @@ default listener binds to `127.0.0.1`; do not expose it directly to the public
 internet. All endpoints except `/healthz` and the first-account bootstrap
 require a bearer session.
 
+## Browser control panel
+
+The same-origin phone-first control panel is served at `GET /`; static assets
+are under `/static/`, and `GET /sw.js` serves the root-scoped service worker.
+The installable PWA caches only the static interface shell. It bypasses all
+`/v1/` routes and never caches API responses, task content, account data, or
+memory. The backend must remain running for authenticated operations.
+
 ## Authentication
 
 | Method and path | Purpose |
