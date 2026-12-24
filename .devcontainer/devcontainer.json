@@ -9,7 +9,7 @@
       "visibility": "private"
     }
   },
-  "postCreateCommand": "python -m pip install -e ".[dev]" && python scripts/codespaces_prepare.py",
+  "postCreateCommand": "python -m pip install -e '.[dev]' && python scripts/codespaces_prepare.py",
   "postStartCommand": "bash scripts/codespaces_start.sh",
   "shutdownAction": "stopContainer",
   "remoteUser": "vscode"
