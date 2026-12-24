@@ -234,17 +234,23 @@ fail-closed policy. Model output cannot authorize itself.
 
 Plan-level approvals may identify a registered tool by name because a plan step
 is already a distinct, validated action. Model-generated tool calls require an
-approval bound to both the exact tool name and provider call ID; a named plan
-approval cannot authorize a model tool call. Unknown tools, disabled tools,
-missing scopes, unavailable required network access, and emergency lockdown
-are denied. Approval resumption and durable one-time approval records are not
-yet implemented, so the current agent loop stops and returns the pending call
-instead of executing an unapproved side effect.
+approval bound to the exact tool name, provider call ID, owner, task, and
+canonical argument digest; a named plan approval cannot authorize a model tool
+call. Persistent approvals expire and are atomically consumed once. Approval
+resumption is integrated with the encrypted checkpoint and task worker.
+Unknown tools, disabled tools, missing scopes, unavailable required network
+access, and emergency lockdown are denied.
 
 The provider-neutral model loop in `backend/app/orchestration/agent_loop.py`
-bounds model turns, tool-call count, and tool-result size. It is in-process and
-does not yet persist conversation checkpoints. The typed registry and local
-worker are not sandboxes; only trusted application-owned handlers may run.
+bounds model turns, tool-call count, and tool-result size. Per-step checkpoint
+callbacks persist the conversation before provider calls and after tool
+results. Write-capable handlers must declare idempotency-key support and accept
+a `ToolExecutionContext`; AETHER supplies an opaque deterministic key derived
+from the task ID and provider call ID. A handler must pass that key to the
+external service and rely on that service's idempotency contract. AETHER cannot
+guarantee exactly-once behavior when a remote service ignores the key or does
+not support idempotency. The typed registry and local worker are not sandboxes;
+only trusted application-owned handlers may run.
 
 
 ## Encrypted agent checkpoints
