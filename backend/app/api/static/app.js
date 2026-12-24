@@ -586,6 +586,22 @@
     });
   }
 
+  // In a private Codespaces mock environment, prefill the bootstrap token
+  // without requiring the user to open a terminal or copy a secret manually.
+  const bootstrapTokenField = $("#bootstrap-form input[name='token']");
+  if (bootstrapTokenField && !bootstrapTokenField.value) {
+    fetch("/__codespaces/bootstrap-token", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        if (data && typeof data.token === "string" && data.token.length >= 32) {
+          bootstrapTokenField.value = data.token;
+        }
+      })
+      .catch(() => {
+        // Ordinary local setups continue to accept a manually supplied token.
+      });
+  }
+
   if (token) {
     api("/v1/tasks?limit=1&offset=0").then(() => showWorkspace("Signed-in account")).catch(() => {
       token = "";
