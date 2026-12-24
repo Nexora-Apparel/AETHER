@@ -1,0 +1,81 @@
+# AETHER HTTP API
+
+The development API is intended for a local, single-instance deployment. The
+default listener binds to `127.0.0.1`; do not expose it directly to the public
+internet. All endpoints except `/healthz` and the first-account bootstrap
+require a bearer session.
+
+## Authentication
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/auth/bootstrap` | Create the first account; requires `X-Aether-Bootstrap-Token`. |
+| `POST /v1/auth/login` | Verify credentials and issue a 12-hour bearer session. |
+| `POST /v1/auth/refresh` | Rotate the current session token; the predecessor is invalidated. |
+| `POST /v1/auth/logout` | Revoke the current session. |
+| `POST /v1/auth/recovery-codes` | Issue a fresh one-time recovery-code set. |
+| `POST /v1/auth/recover` | Reset a password with a recovery code and revoke sessions. |
+
+Bootstrap and recovery passwords must contain at least 12 characters. Save
+recovery codes offline; they are returned only once.
+
+## Tasks
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/tasks` | Create a task with a title. |
+| `GET /v1/tasks?limit=50&offset=0` | List the authenticated owner's tasks. |
+| `GET /v1/tasks/{task_id}` | Read one task and its status history. |
+| `POST /v1/tasks/{task_id}/cancel` | Cancel using `expected_version`; unconsumed approvals are revoked atomically. |
+| `POST /v1/tasks/{task_id}/resume` | Requeue a paused or resource-waiting task using `expected_version`. |
+| `GET /v1/tasks/{task_id}/result` | Retrieve the final assistant response for a succeeded task. |
+| `GET /v1/tasks/{task_id}/events?after_index=0&limit=100` | Read paginated task events. |
+| `GET /v1/tasks/{task_id}/events/stream?after_index=0` | Subscribe to bounded server-sent task events. |
+
+Task creation is bounded per owner: at most 10 active tasks and 5 new tasks per
+minute. Capacity/rate-limit rejection returns HTTP 429 with a `Retry-After`
+header. State-changing requests require the current task `expected_version`;
+stale versions return HTTP 409.
+
+The event cursor is a zero-based index. Use the response's `next_index` as the
+next request's `after_index`. The SSE stream emits `task_event` records,
+heartbeats, and a terminal `done` event. Streams are capped at five minutes
+and revalidate the bearer session while connected.
+
+## Tool approvals
+
+| Method and path | Purpose |
+|---|---|
+| `GET /v1/tasks/{task_id}/approvals` | Review pending/approved tool actions and their exact arguments. |
+| `POST /v1/tasks/{task_id}/approvals/{approval_id}/approve` | Approve the exact action and atomically requeue its task. |
+| `POST /v1/tasks/{task_id}/approvals/{approval_id}/reject` | Reject the exact action and atomically cancel its task. |
+
+Approval review and result retrieval require `AETHER_CHECKPOINT_KEY`. The API
+decrypts the owner-scoped checkpoint and verifies the tool name, call ID, and
+canonical argument digest before showing or approving an action. Approval
+requests expire and can be consumed only once while the task is running.
+Approval/rejection requests require `expected_version`.
+
+Rejecting a required action cancels the task rather than silently continuing
+without that action. A task with a pending approval cannot be resumed through
+the generic resume endpoint.
+
+## Worker lifecycle
+
+`create_app(worker=...)` starts an explicitly injected worker during FastAPI
+startup and requests cooperative shutdown during application teardown. The
+default module-level API app does not inject a worker. The local mock-worker
+entry point is `backend.app.api.mock_app:app`, launched with
+`bash scripts/run_local_mock_worker.sh`; it uses a deterministic fixed-response
+provider and is only an end-to-end smoke test, not real model inference.
+
+## Security and limits
+
+- Every task, event, result, checkpoint, and approval lookup is owner-scoped.
+- API task creation is rate/capacity bounded per owner.
+- Tool approval is bound to exact canonical arguments and is atomically
+  consumed once; changed arguments and replay attempts do not match.
+- SQLite is for local single-instance development. Multi-instance operation
+  requires a transactional shared database and separate review.
+- The API does not provide a public deployment configuration, production
+  worker supervision, or an isolated OS/container tool sandbox.
