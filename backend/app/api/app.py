@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -254,6 +254,26 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         return _task_payload(task)
+
+    @app.get("/v1/tasks")
+    def list_tasks(
+        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+    ):
+        user, _ = identity
+        tasks = request.app.state.tasks.list_for_owner(
+            owner_id=user.user_id,
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "items": [_task_payload(task) for task in tasks],
+            "limit": limit,
+            "offset": offset,
+            "has_more": len(tasks) == limit,
+        }
 
     @app.get("/v1/tasks/{task_id}")
     def get_task(
