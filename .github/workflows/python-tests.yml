@@ -29,6 +29,10 @@ jobs:
         run: python -m pip install -e ".[dev]"
       - name: Compile backend
         run: python -m compileall -q backend
+      - name: Verify packaged control panel assets
+        run: |
+          python -m pip wheel . --no-deps --no-build-isolation --wheel-dir /tmp/aether-wheel
+          python -c "import glob,zipfile; z=zipfile.ZipFile(glob.glob('/tmp/aether-wheel/*.whl')[0]); names=z.namelist(); required=['backend/app/api/static/index.html','backend/app/api/static/app.js','backend/app/api/static/style.css','backend/app/api/static/sw.js','backend/app/api/static/manifest.webmanifest','backend/app/api/static/icon.svg']; missing=[name for name in required if name not in names]; assert not missing, f'missing packaged assets: {missing}'"
       - name: Validate local launcher syntax
         run: bash -n scripts/run_local.sh && bash -n scripts/run_local_mock_worker.sh && bash -n scripts/run_local_openrouter_worker.sh
       - name: Validate control panel JavaScript syntax
