@@ -162,6 +162,21 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, AgentRunStatus.INVALID_PROVIDER_RESPONSE)
         self.assertEqual(result.error_kind, "malformed_tool_call")
 
+    async def test_reused_tool_call_id_across_turns_is_rejected(self):
+        provider = ScriptedProvider(
+            tool_response(ToolCall("reused", "missing", {})),
+            tool_response(ToolCall("reused", "missing", {})),
+        )
+        loop = ModelAgentLoop(
+            provider, ModelToolRegistry(), model="test-model", max_turns=3
+        )
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.INVALID_PROVIDER_RESPONSE)
+        self.assertEqual(result.error_kind, "reused_tool_call_id")
+
     async def test_provider_errors_are_normalized_in_result(self):
         provider = ScriptedProvider(
             ModelProviderError(
