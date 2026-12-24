@@ -7,6 +7,7 @@ context, never an untrusted request field.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -37,7 +38,7 @@ class SQLiteSessionRepository:
         if db_file.is_symlink():
             raise ValueError("database path must not be a symbolic link")
         db_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS sessions (
                     session_id TEXT PRIMARY KEY,
@@ -52,6 +53,20 @@ class SQLiteSessionRepository:
                     ON sessions(owner_id, created_at DESC);
             """)
         db_file.chmod(0o600)
+
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            if connection.in_transaction:
+                connection.commit()
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self._path, timeout=10)
@@ -69,7 +84,7 @@ class SQLiteSessionRepository:
         if not owner_id.strip():
             raise ValueError("owner_id must not be empty")
         issued = issue_session_token(ttl=ttl, now=now)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """INSERT INTO sessions
                    (session_id, owner_id, token_digest, created_at, expires_at)
