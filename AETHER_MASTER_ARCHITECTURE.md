@@ -507,16 +507,17 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
 - `backend/app/persistence/sqlite_users.py`: local account records, scrypt verifier checks, persistent per-identity and client-IP login throttles, recovery-attempt throttling, one-time recovery codes, password reset, and atomic session invalidation after recovery.
 - `backend/app/api/app.py`: initial FastAPI API for guarded first-account bootstrap, login, atomic session refresh/logout, recovery-code rotation and password recovery, and owner-scoped task create/list/read/cancel.
-- `backend/app/tools/policy.py`: fail-closed authorization decisions; this policy layer does not execute tools.
+- `backend/app/tools/policy.py`: fail-closed authorization decisions.
+- `backend/app/tools/runtime.py`: deterministic in-process plan runner; checks authorization immediately before each registered handler, pauses for approval, blocks dependent steps after failures, and avoids persisting exception messages. This is not a sandbox and only trusted local functions may be registered.
 - `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
 - `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
 
-**Verified CI:** GitHub Actions run [51590556428](https://github.com/Nexora-Apparel/AETHER/actions/runs/51590556428) completed successfully on Python 3.11. It compiled the backend and ran **78 unit tests**, all passing.
+**Verified CI:** GitHub Actions run [51590809070](https://github.com/Nexora-Apparel/AETHER/actions/runs/51590809070) completed successfully on Python 3.11. It compiled the backend and ran **84 unit tests**, all passing.
 
 ### Remaining blockers before a usable application
 
-- No durable background task worker or agent execution loop.
+- No durable background task worker or end-to-end model-driven agent loop.
 - No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
 - No real tool executor or isolated coding/browser sandbox.
 - No memory service or encrypted vault implementation.
