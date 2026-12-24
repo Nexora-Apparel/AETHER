@@ -44,6 +44,15 @@ class ModelContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "positive"):
             validate_request_shape(request)
 
+    def test_rejects_unknown_data_classification(self):
+        request = ModelRequest(
+            model="test-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+            data_class="publicly_safe",
+        )
+        with self.assertRaisesRegex(ValueError, "data_class"):
+            validate_request_shape(request)
+
     def test_finish_reason_has_tool_call_state(self):
         self.assertEqual(FinishReason.TOOL_CALLS.value, "tool_calls")
 
