@@ -5,6 +5,7 @@ from backend.app.models.contracts import (
     MessageRole,
     ModelMessage,
     ModelProviderError,
+    ProviderErrorKind,
     ModelRequest,
     TextPart,
     ToolCall,
