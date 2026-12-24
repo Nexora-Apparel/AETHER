@@ -78,10 +78,51 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         result = await registry.execute(
             ToolCall("call-3", "publish", {"content": "approved"}),
-            authorization=AuthorizationContext(approved_tool_names=frozenset({"publish"})),
+            authorization=AuthorizationContext(approved_call_ids=frozenset({"call-3"})),
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.SUCCEEDED)
         self.assertEqual(executed, ["approved"])
+
+    async def test_named_plan_approval_cannot_authorize_model_tool_call(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: PublishArguments) -> str:
+            executed.append(arguments.content)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=PublishArguments,
+            handler=publish,
+        )
+        result = await registry.execute(
+            ToolCall("call-not-approved", "publish", {"content": "draft"}),
+            authorization=AuthorizationContext(
+                approved_tool_names=frozenset({"publish"})
+            ),
+        )
+        self.assertEqual(result.status, ModelToolExecutionStatus.APPROVAL_REQUIRED)
+        self.assertEqual(executed, [])
+
+    async def test_approval_for_different_call_id_does_not_authorize(self):
+        registry = ModelToolRegistry()
+
+        async def publish(arguments: PublishArguments) -> str:
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=PublishArguments,
+            handler=publish,
+        )
+        result = await registry.execute(
+            ToolCall("call-current", "publish", {"content": "draft"}),
+            authorization=AuthorizationContext(
+                approved_call_ids=frozenset({"call-other"})
+            ),
+        )
+        self.assertEqual(result.status, ModelToolExecutionStatus.APPROVAL_REQUIRED)
 
     async def test_invalid_or_extra_arguments_never_reach_handler(self):
         registry = ModelToolRegistry()
