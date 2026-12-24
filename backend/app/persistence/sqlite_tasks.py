@@ -110,6 +110,41 @@ class SQLiteTaskRepository:
             ).fetchall()
         return self._to_record(row, events)
 
+    def list_for_owner(
+        self,
+        *,
+        owner_id: str,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[TaskRecord, ...]:
+        if not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        if not 1 <= limit <= 100 or offset < 0:
+            raise ValueError("limit must be 1..100 and offset must be non-negative")
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT * FROM tasks WHERE owner_id = ?
+                   ORDER BY updated_at DESC, task_id DESC
+                   LIMIT ? OFFSET ?""",
+                (owner_id, limit, offset),
+            ).fetchall()
+            if not rows:
+                return ()
+            task_ids = [row["task_id"] for row in rows]
+            placeholders = ",".join("?" for _ in task_ids)
+            event_rows = connection.execute(
+                f"""SELECT * FROM task_events WHERE task_id IN ({placeholders})
+                    ORDER BY occurred_at, event_id""",
+                task_ids,
+            ).fetchall()
+        events_by_task: dict[str, list[sqlite3.Row]] = {task_id: [] for task_id in task_ids}
+        for event in event_rows:
+            events_by_task[event["task_id"]].append(event)
+        return tuple(
+            self._to_record(row, events_by_task[row["task_id"]])
+            for row in rows
+        )
+
     def transition(
         self,
         task_id: str,
