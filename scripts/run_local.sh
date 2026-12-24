@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ -f .env ]]; then
+  set -a
+  # Local-only configuration; .env is excluded by .gitignore.
+  source .env
+  set +a
+fi
+
 if [[ -z "${AETHER_BOOTSTRAP_TOKEN:-}" ]]; then
   echo "AETHER_BOOTSTRAP_TOKEN is required; generate one with Python secrets." >&2
   exit 1
