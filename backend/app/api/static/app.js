@@ -281,7 +281,7 @@
             operationsBlock,
             "pre",
             "",
-            item.tool_name + " · " + item.status + "\\n" + JSON.stringify(item.arguments, null, 2)
+            item.tool_name + " · " + item.status + "\n" + JSON.stringify(item.arguments, null, 2)
           );
           actionButton(operationsBlock, "Confirm succeeded", async () => {
             const verifiedResult = window.prompt(
@@ -410,6 +410,7 @@
     form.reset();
     form.elements.memory_id.value = "";
     form.elements.expected_version.value = "";
+    form.elements.kind.disabled = false;
     $("#memory-submit").textContent = "Save encrypted memory";
     $("#memory-cancel").classList.add("hidden");
   }
@@ -421,6 +422,7 @@
     form.elements.title.value = memory.title;
     form.elements.content.value = memory.content;
     form.elements.kind.value = memory.kind;
+    form.elements.kind.disabled = true;
     form.elements.sensitivity.value = memory.sensitivity;
     form.elements.source.value = memory.source;
     form.elements.provenance.value = memory.provenance;
