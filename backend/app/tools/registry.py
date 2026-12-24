@@ -101,17 +101,6 @@ class ModelToolRegistry:
                 "Tool is not registered.",
             )
 
-        decision = authorize_tool(registered.spec, authorization, call_id=call.call_id)
-        if decision.decision is Decision.DENY:
-            return ModelToolExecutionResult(
-                call.call_id, call.name, ModelToolExecutionStatus.DENIED,
-                decision.reason,
-            )
-        if decision.decision is Decision.REQUIRE_APPROVAL:
-            return ModelToolExecutionResult(
-                call.call_id, call.name, ModelToolExecutionStatus.APPROVAL_REQUIRED,
-                decision.reason,
-            )
         if not isinstance(call.arguments, Mapping):
             return ModelToolExecutionResult(
                 call.call_id, call.name, ModelToolExecutionStatus.INVALID_ARGUMENTS,
@@ -123,6 +112,17 @@ class ModelToolRegistry:
             return ModelToolExecutionResult(
                 call.call_id, call.name, ModelToolExecutionStatus.INVALID_ARGUMENTS,
                 "Tool arguments did not match the registered schema.",
+            )
+        decision = authorize_tool(registered.spec, authorization, call_id=call.call_id)
+        if decision.decision is Decision.DENY:
+            return ModelToolExecutionResult(
+                call.call_id, call.name, ModelToolExecutionStatus.DENIED,
+                decision.reason,
+            )
+        if decision.decision is Decision.REQUIRE_APPROVAL:
+            return ModelToolExecutionResult(
+                call.call_id, call.name, ModelToolExecutionStatus.APPROVAL_REQUIRED,
+                decision.reason,
             )
         try:
             output = await registered.handler(arguments)
