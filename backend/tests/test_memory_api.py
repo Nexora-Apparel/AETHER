@@ -61,9 +61,12 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(len(listed.json()["items"]), 1)
 
         updated_payload = {
-            **self.payload(),
+            "sensitivity": "public",
             "title": "Updated preference",
             "content": "Use precise technical language.",
+            "source": "user-approved",
+            "provenance": "User entered this memory explicitly.",
+            "share_with_model": True,
             "expected_version": 0,
         }
         updated = self.client.put(
