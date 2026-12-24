@@ -160,7 +160,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             authorization=AuthorizationContext(),
         )
         self.assertEqual(result.status, AgentRunStatus.INVALID_PROVIDER_RESPONSE)
-        self.assertEqual(result.error_kind, "malformed_tool_call")
+        self.assertEqual(result.error_kind, "duplicate_tool_call_id")
 
     async def test_reused_tool_call_id_across_turns_is_rejected(self):
         provider = ScriptedProvider(
