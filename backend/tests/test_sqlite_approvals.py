@@ -145,6 +145,18 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             pending.approval_id, owner_id="owner-b", now=self.now
         ))
 
+    def test_approval_cannot_be_requested_for_queued_task(self):
+        queued = self.tasks.create("not started", owner_id="owner-a")
+        with self.assertRaises(ApprovalError):
+            self.approvals.request(
+                queued.task_id,
+                owner_id="owner-a",
+                tool_name="publish",
+                call_id="call-queued",
+                arguments=self.arguments,
+                now=self.now,
+            )
+
     def test_task_owner_is_required_when_requesting_approval(self):
         with self.assertRaises(ApprovalError):
             self.approvals.request(
