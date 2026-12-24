@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Sequence
 
 from backend.app.models.contracts import (
+    FinishReason,
     MessageRole,
     ModelMessage,
     ModelProvider,
@@ -125,9 +126,20 @@ class ModelAgentLoop:
             provider_state = response.provider_state
 
             response_message = response.message
-            calls = response.tool_calls or (
-                response_message.tool_calls if response_message is not None else ()
-            )
+            message_calls = response_message.tool_calls if response_message is not None else ()
+            if response.tool_calls and message_calls and response.tool_calls != message_calls:
+                return self._result(
+                    AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                    model_calls, tool_calls_count, input_tokens, output_tokens,
+                    cached_tokens, error_kind="conflicting_tool_call_payloads",
+                )
+            calls = response.tool_calls or message_calls
+            if response.finish_reason is FinishReason.TOOL_CALLS and not calls:
+                return self._result(
+                    AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                    model_calls, tool_calls_count, input_tokens, output_tokens,
+                    cached_tokens, error_kind="missing_tool_calls",
+                )
             if calls:
                 if tool_calls_count + len(calls) > self._max_tool_calls:
                     return self._result(
@@ -142,11 +154,23 @@ class ModelAgentLoop:
                         cached_tokens, error_kind="assistant_tool_call_role_invalid",
                     )
                 assistant_content = response_message.content if response_message else ()
-                history.append(ModelMessage(
+                assistant_tool_message = ModelMessage(
                     role=MessageRole.ASSISTANT,
                     content=assistant_content,
                     tool_calls=tuple(calls),
-                ))
+                )
+                try:
+                    validate_request_shape(ModelRequest(
+                        model=self._model,
+                        messages=(assistant_tool_message,),
+                    ))
+                except (TypeError, ValueError):
+                    return self._result(
+                        AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                        model_calls, tool_calls_count, input_tokens, output_tokens,
+                        cached_tokens, error_kind="malformed_tool_call",
+                    )
+                history.append(assistant_tool_message)
                 for call in calls:
                     if tool_calls_count >= self._max_tool_calls:
                         return self._result(
