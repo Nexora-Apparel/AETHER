@@ -152,6 +152,67 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.pending_tool.call_id, "unapproved-call")
         self.assertEqual(executed, ["first"])
 
+    async def test_pending_tool_call_resumes_after_exact_approval(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: SearchArguments) -> str:
+            executed.append(arguments.query)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=SearchArguments,
+            handler=publish,
+        )
+        provider = ScriptedProvider(final_response("Publication confirmed."))
+        loop = ModelAgentLoop(provider, registry, model="test-model")
+        history = (
+            ModelMessage(MessageRole.USER, (TextPart("Publish this"),)),
+            ModelMessage(
+                MessageRole.ASSISTANT,
+                (),
+                tool_calls=(ToolCall("call-approve", "publish", {"query": "draft"}),),
+            ),
+        )
+        result = await loop.resume_after_approval(
+            history,
+            pending_tool_call_id="call-approve",
+            authorization=AuthorizationContext(
+                approved_tool_calls=frozenset({("publish", "call-approve")})
+            ),
+        )
+        self.assertEqual(result.status, AgentRunStatus.COMPLETED)
+        self.assertEqual(executed, ["draft"])
+        self.assertEqual(provider.requests[0].messages[-1].tool_call_id, "call-approve")
+
+    async def test_pending_tool_call_remains_blocked_without_exact_approval(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: SearchArguments) -> str:
+            executed.append(arguments.query)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=SearchArguments,
+            handler=publish,
+        )
+        loop = ModelAgentLoop(ScriptedProvider(), registry, model="test-model")
+        history = (
+            ModelMessage(MessageRole.ASSISTANT, (), tool_calls=(
+                ToolCall("call-pending", "publish", {"query": "draft"}),
+            )),
+        )
+        result = await loop.resume_after_approval(
+            history,
+            pending_tool_call_id="call-pending",
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
+        self.assertEqual(executed, [])
+
     async def test_tool_call_limit_is_checked_before_any_call_in_batch_runs(self):
         registry = ModelToolRegistry()
         executed = []
