@@ -495,7 +495,8 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 owner_id="owner-1", expected_version=1,
             )
             approvals = SQLiteApprovalRepository(database)
-            registry = self.make_registry()
+            operations = SQLiteToolOperationRepository(database, b"l" * 32)
+            registry = ModelToolRegistry(operation_repository=operations)
             executed = []
 
             async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
