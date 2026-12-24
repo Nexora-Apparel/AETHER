@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app.api.app import create_app
-from backend.app.persistence.sqlite_checkpoints import decode_checkpoint_key, generate_checkpoint_key
+from backend.app.persistence.sqlite_checkpoints import CheckpointIntegrityError, decode_checkpoint_key, generate_checkpoint_key
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.tasks.factory import build_mock_worker
 from backend.app.tasks.state import TaskStatus
@@ -114,6 +114,20 @@ class ApiWorkerLifecycleTests(unittest.TestCase):
                 "Completed locally without external inference.",
             )
             self.assertEqual(result.json()["status"], "succeeded")
+
+            original_load = app.state.checkpoints.load
+            def corrupted_load(*args, **kwargs):
+                raise CheckpointIntegrityError("internal integrity detail")
+            app.state.checkpoints.load = corrupted_load
+            corrupted = client.get(
+                f"/v1/tasks/{task_id}/result", headers=headers
+            )
+            self.assertEqual(corrupted.status_code, 409)
+            self.assertEqual(
+                corrupted.json()["detail"],
+                "Encrypted task state failed integrity or schema validation",
+            )
+            app.state.checkpoints.load = original_load
 
     def test_api_shutdown_cancels_active_worker_and_pauses_task(self):
         started = threading.Event()
