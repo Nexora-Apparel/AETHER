@@ -109,13 +109,18 @@ class AgentTaskHandler:
                 checkpoint_callback=persist_checkpoint,
             )
 
-        pending_call_id = (
-            result.pending_tool.call_id
-            if result.status is AgentRunStatus.APPROVAL_REQUIRED
+        pending_call_id = None
+        if (
+            result.status is AgentRunStatus.APPROVAL_REQUIRED
             and result.pending_tool is not None
             and result.approval_id is not None
-            else None
-        )
+        ):
+            pending_call_id = result.pending_tool.call_id
+        elif (
+            result.status is AgentRunStatus.RECONCILIATION_REQUIRED
+            and result.pending_tool is not None
+        ):
+            pending_call_id = result.pending_tool.call_id
         self._checkpoints.save(
             context.task_id,
             owner_id=context.owner_id,
@@ -133,7 +138,10 @@ class AgentTaskHandler:
                 # Never leave a task waiting for an approval record that does not exist.
                 return TaskStatus.FAILED
             return TaskStatus.WAITING_FOR_APPROVAL
-        if result.status is AgentRunStatus.PROVIDER_ERROR:
+        if result.status in {
+            AgentRunStatus.PROVIDER_ERROR,
+            AgentRunStatus.RECONCILIATION_REQUIRED,
+        }:
             return TaskStatus.WAITING_FOR_RESOURCE
         if result.status in {
             AgentRunStatus.TOOL_LIMIT_REACHED,
