@@ -17,7 +17,7 @@ from .contracts import (
     TextPart,
     validate_request_shape,
 )
-from .registry import DataClass, ModelRegistry, RoutingPolicy
+from .registry import DataClass, ModelRecord, ModelRegistry, RoutingPolicy
 
 
 class ModelRouter:
@@ -68,7 +68,7 @@ class ModelRouter:
         )
 
     async def _dispatch(
-        self, record, adapter: ModelProvider, request: ModelRequest
+        self, record: ModelRecord, adapter: ModelProvider, request: ModelRequest
     ) -> ModelResponse:
         # No automatic provider/model fallback: continuation state, privacy,
         # and quota semantics must remain explicit and auditable.
