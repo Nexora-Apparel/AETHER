@@ -46,6 +46,30 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.usage.input_tokens, 4)
         self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer test-secret")
 
+    async def test_localhost_endpoint_supports_no_api_key(self):
+        transport = FakeTransport({
+            "id": "local-1",
+            "model": "local-model",
+            "choices": [{"message": {"role": "assistant", "content": "local"}, "finish_reason": "stop"}],
+        })
+        provider = OpenAICompatibleChatProvider(
+            base_url="http://127.0.0.1:8080/v1",
+            transport=transport,
+        )
+        self.assertTrue(await provider.health_check())
+        response = await provider.generate(ModelRequest(
+            model="local-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+        ))
+        self.assertEqual(response.message.content[0].text, "local")
+        self.assertNotIn("Authorization", transport.calls[0][1])
+
+    async def test_remote_endpoint_requires_api_key(self):
+        with self.assertRaisesRegex(ValueError, "require an API key"):
+            OpenAICompatibleChatProvider(
+                base_url="https://api.example.test/v1"
+            )
+
     async def test_tool_call_response_mapping(self):
         transport = FakeTransport({
             "choices": [{
