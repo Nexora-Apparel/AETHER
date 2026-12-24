@@ -505,12 +505,13 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
 - `backend/app/identity/sessions.py`: high-entropy opaque session token issuance, digesting, and expiry checks.
 - `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
+- `backend/app/persistence/sqlite_users.py`: local account records, scrypt verifier checks, persistent per-identity login lockouts, one-time recovery codes, password reset, and atomic session invalidation after recovery.
 - `backend/app/tools/policy.py`: fail-closed authorization decisions; this policy layer does not execute tools.
 - `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
 - `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
 
-**Verified CI:** GitHub Actions run [51589043579](https://github.com/Nexora-Apparel/AETHER/actions/runs/51589043579) completed successfully on Python 3.11. It compiled the backend and ran **56 unit tests**, all passing.
+**Verified CI:** GitHub Actions run [51589429568](https://github.com/Nexora-Apparel/AETHER/actions/runs/51589429568) completed successfully on Python 3.11. It compiled the backend and ran **66 unit tests**, all passing.
 
 ### Remaining blockers before a usable application
 
