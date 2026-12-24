@@ -10,6 +10,7 @@ from backend.app.persistence.sqlite_approvals import (
     SQLiteApprovalRepository,
 )
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import TaskStatus
 
 
 class SQLiteApprovalRepositoryTests(unittest.TestCase):
@@ -32,7 +33,6 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
         self.arguments = {"target": "draft-1", "publish": True}
 
     def mark_task_running(self):
-        from backend.app.tasks.state import TaskStatus
         self.task = self.tasks.transition(
             self.task.task_id,
             TaskStatus.RUNNING,
