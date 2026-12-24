@@ -189,6 +189,26 @@ The repository is currently a persistence primitive and is not yet wired into
 the task worker or HTTP API. Key rotation and user-facing recovery workflows
 remain outstanding.
 
+## Starting an injected worker with FastAPI
+
+`create_app(worker=...)` now manages an injected worker through FastAPI's
+lifespan. It starts the polling loop on startup and requests cooperative
+cancellation on shutdown; an active task is paused when its lease is still
+valid. The default module-level app deliberately has no worker until a local
+provider and handler are explicitly configured.
+
+The integration test suite exercises this lifecycle. A local application can
+construct `AgentTaskHandler` with `ModelAgentLoop`, the encrypted
+`AgentCheckpointStore`, and the same `SQLiteApprovalRepository`, then pass a
+`TaskWorker` to `create_app`. The worker, task repository, approval repository,
+and checkpoint repository must all use the same SQLite database file.
+
+For a no-cost smoke test, `MockModelProvider` is deterministic and returns a
+fixed development response; it is not a reasoning model and does not provide
+real autonomous intelligence. It sends no prompts externally and requires no
+API key. Hosted providers remain disabled unless separately configured under
+the zero-budget policy.
+
 ## Android / Termux notes
 
 Termux can host the Python backend on the same Android device without root or a
