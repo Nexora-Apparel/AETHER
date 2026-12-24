@@ -499,7 +499,7 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/models/registry.py`: model metadata and strict zero-budget eligibility filtering.
 - `backend/app/models/mock_provider.py`: deterministic offline provider for development and tests.
 - `backend/app/models/openai_compatible.py`: standard-library HTTP adapter for endpoints that implement the OpenAI-compatible Chat Completions contract. This is not a universal adapter for native OpenAI Responses, Anthropic Messages, or Gemini APIs.
-- `backend/app/orchestration/plan.py`: validates dependency-aware execution plans, rejects cycles and unknown dependencies, and identifies ready steps.
+- `backend/app/orchestration/plan.py`: validates dependency-aware execution plans, rejects cycles and unknown dependencies, and identifies ready steps.\n- `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with turn and tool-call limits, typed tool dispatch, assistant/tool message history, approval stops, and normalized provider/tool outcomes. It is an in-process primitive; durable checkpoint/resume and API integration remain outstanding.
 - `backend/app/tasks/state.py`: validated task state transitions, event history, and optimistic version checks.
 - `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, atomic worker leases, heartbeat, expired-lease recovery, and cancellation invalidation. It is for single-instance development, not multi-instance production.
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
@@ -518,11 +518,11 @@ The following foundations have been committed and checked into the repository:
 
 ### Remaining blockers before a usable application
 
-- The lease-aware background worker runtime is implemented as a local library component; it is not yet wired into a managed service or the model-driven agent loop.
+- The lease-aware background worker and bounded model-driven tool loop are implemented as local library components; they are not yet wired together through durable checkpoints or a managed service.
 - No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
 - No isolated coding/browser sandbox; the model tool registry dispatches only trusted in-process application handlers.
 - No memory service or encrypted vault implementation.
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
-The next implementation sequence is the end-to-end model-driven loop: connect the mock provider, preserve assistant tool-call/result messages, dispatch through the typed model tool registry and central authorization policy, and persist bounded execution checkpoints. Event streaming follows after the loop is tested. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
+The next implementation sequence is durable orchestration integration: persist model conversation checkpoints and pending approvals, connect the agent loop to worker execution, then add authenticated task event streaming. The model loop is currently in-process and does not yet survive a process restart. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
