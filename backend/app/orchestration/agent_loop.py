@@ -6,7 +6,7 @@ dispatched only through ModelToolRegistry and its central authorization policy.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Sequence
 
@@ -102,6 +102,7 @@ class ModelAgentLoop:
         output_tokens = 0
         cached_tokens = 0
         provider_state = None
+        available_approvals = set(authorization.approved_tool_calls)
 
         for _ in range(self._max_turns):
             request = ModelRequest(
@@ -201,9 +202,15 @@ class ModelAgentLoop:
                             cached_tokens,
                         )
                     tool_calls_count += 1
-                    result = await self._tools.execute(
-                        call, authorization=authorization
+                    call_authorization = replace(
+                        authorization,
+                        approved_tool_calls=frozenset(available_approvals),
                     )
+                    result = await self._tools.execute(
+                        call, authorization=call_authorization
+                    )
+                    # A call-bound approval is single-use within this run.
+                    available_approvals.discard((call.name, call.call_id))
                     results.append(result)
                     if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
                         return self._result(
