@@ -161,6 +161,29 @@ class TaskApprovalApiTests(unittest.TestCase):
             ApprovalStatus.REJECTED,
         )
 
+    def test_task_events_endpoint_is_paginated_and_owner_scoped(self):
+        created = self.client.post(
+            "/v1/tasks", headers=self.headers, json={"title": "Track events"}
+        )
+        task_id = created.json()["task_id"]
+        task = self.app.state.tasks.transition(
+            task_id, TaskStatus.PLANNING, owner_id=self.owner_id, expected_version=0
+        )
+        task = self.app.state.tasks.transition(
+            task_id, TaskStatus.RUNNING, owner_id=self.owner_id, expected_version=1
+        )
+        page = self.client.get(
+            f"/v1/tasks/{task_id}/events?limit=2&offset=1",
+            headers=self.headers,
+        )
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(
+            [item["to_status"] for item in page.json()["items"]],
+            ["planning", "running"],
+        )
+        self.assertTrue(page.json()["has_more"])
+        self.assertEqual(page.json()["offset"], 1)
+
     def test_resume_endpoint_requeues_paused_task(self):
         created = self.client.post(
             "/v1/tasks", headers=self.headers, json={"title": "Resume me"}
