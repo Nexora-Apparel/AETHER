@@ -503,6 +503,7 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with turn and tool-call limits, structured assistant/tool history, approval stops, and normalized outcomes. It is an in-process primitive; durable checkpoint/resume remains outstanding.\n- `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with turn and tool-call limits, typed tool dispatch, assistant/tool message history, approval stops, and normalized provider/tool outcomes. It is an in-process primitive; durable checkpoint/resume and API integration remain outstanding.
 - `backend/app/tasks/state.py`: validated task state transitions, event history, and optimistic version checks.
 - `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, atomic worker leases, heartbeat, expired-lease recovery, and cancellation invalidation. It is for single-instance development, not multi-instance production.
+- `backend/app/persistence/sqlite_checkpoints.py`: owner-scoped AES-256-GCM encrypted JSON checkpoints with authenticated task/owner/version metadata, optimistic concurrency, ciphertext integrity checks, and operator-supplied key material. Key rotation and worker/API integration remain outstanding.
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
 - `backend/app/identity/sessions.py`: high-entropy opaque session token issuance, digesting, and expiry checks.
 - `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
@@ -524,7 +525,7 @@ The following foundations have been committed and checked into the repository:
 - The lease-aware background worker and bounded model-driven tool loop are implemented as local library components; they are not yet wired together through durable checkpoints or a managed service.
 - No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
 - No isolated coding/browser sandbox; the model tool registry dispatches only trusted in-process application handlers.
-- No memory service or encrypted vault implementation.
+- No memory service or full encrypted personal vault; the encrypted agent-checkpoint repository exists, but key rotation, recovery, and worker/API integration remain outstanding.
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
