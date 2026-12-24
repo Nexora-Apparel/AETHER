@@ -33,6 +33,7 @@ class MemoryApiTests(unittest.TestCase):
         )
         self.assertEqual(login.status_code, 200, login.text)
         self.headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        self.owner_id = login.json()["user"]["user_id"]
 
     def tearDown(self):
         self.client.close()
@@ -108,7 +109,7 @@ class MemoryApiTests(unittest.TestCase):
         self.assertEqual(task["status"], "queued")
         self.assertEqual(task["version"], 1)
         self.assertEqual(
-            self.app.state.task_inputs.get(task["task_id"], owner_id=self._owner_id()),
+            self.app.state.task_inputs.get(task["task_id"], owner_id=self.owner_id),
             "Compare three sources and cite every factual claim.",
         )
         with sqlite3.connect(self.database) as connection:
@@ -117,9 +118,6 @@ class MemoryApiTests(unittest.TestCase):
                 (task["task_id"],),
             ).fetchone()[0]
         self.assertNotIn(b"Compare three sources", ciphertext)
-
-    def _owner_id(self):
-        return self.app.state.users.get_by_email("memory-owner@example.com").user_id
 
     def test_memory_endpoints_require_authentication(self):
         response = self.client.get("/v1/memory")
