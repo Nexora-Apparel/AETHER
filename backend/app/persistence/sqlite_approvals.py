@@ -157,10 +157,6 @@ class SQLiteApprovalRepository:
                     ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value,
                 }:
                     if current >= datetime.fromisoformat(existing["expires_at"]):
-                        connection.execute(
-                            "UPDATE tool_approvals SET status = ? WHERE approval_id = ?",
-                            (ApprovalStatus.EXPIRED.value, existing["approval_id"]),
-                        )
                         raise ApprovalConflict("this tool call approval has expired")
                     return self._to_record(existing)
                 raise ApprovalConflict("this tool call already reached a terminal approval state")
@@ -216,7 +212,9 @@ class SQLiteApprovalRepository:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT * FROM tool_approvals WHERE approval_id = ? AND owner_id = ?",
+                """SELECT a.*, t.status AS task_status
+                   FROM tool_approvals a JOIN tasks t ON t.task_id = a.task_id
+                   WHERE a.approval_id = ? AND a.owner_id = ?""",
                 (approval_id, owner_id),
             ).fetchone()
             if row is None:
