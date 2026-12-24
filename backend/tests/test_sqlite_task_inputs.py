@@ -6,6 +6,7 @@ from pathlib import Path
 from backend.app.persistence.sqlite_task_inputs import (
     SQLiteTaskInputRepository,
     TaskInputConflict,
+    TaskInputError,
     TaskInputIntegrityError,
 )
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
@@ -78,7 +79,7 @@ class SQLiteTaskInputRepositoryTests(unittest.TestCase):
             )
 
     def test_missing_or_wrong_owner_task_cannot_receive_instruction(self):
-        with self.assertRaisesRegex(Exception, "not found for this owner"):
+        with self.assertRaisesRegex(TaskInputError, "not found for this owner"):
             self.repository.save(
                 self.task.task_id, "Wrong owner", owner_id="owner-2"
             )
