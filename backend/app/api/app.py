@@ -442,6 +442,8 @@ def create_app(
     ):
         user, _ = identity
         input_repository = request.app.state.task_inputs
+        if payload.instruction is not None and not payload.instruction.strip():
+            raise HTTPException(status_code=422, detail="Task instruction must not be empty")
         if payload.instruction is not None and input_repository is None:
             raise HTTPException(
                 status_code=503,
