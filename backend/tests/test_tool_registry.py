@@ -105,7 +105,10 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.SUCCEEDED)
         self.assertEqual(executed, ["approved"])
-        self.assertEqual(idempotency_keys, ["aether:" + hashlib.sha256(b"task-1:call-3").hexdigest()])
+        self.assertEqual(
+            idempotency_keys,
+            ["aether:" + hashlib.sha256(f"{self.task.task_id}:call-3".encode()).hexdigest()],
+        )
 
     async def test_write_tool_requires_task_identity_even_when_approved(self):
         registry = ModelToolRegistry(operation_repository=self.operations)
