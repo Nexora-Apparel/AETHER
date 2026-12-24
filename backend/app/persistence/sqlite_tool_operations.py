@@ -286,6 +286,7 @@ class SQLiteToolOperationRepository:
         result: str,
         *,
         owner_id: str,
+        expected_task_version: int | None = None,
         now: datetime | None = None,
     ) -> ToolOperationRecord:
         if not isinstance(result, str):
@@ -351,6 +352,27 @@ class SQLiteToolOperationRepository:
             ).fetchone()
         return self._to_record(row)
 
+    @staticmethod
+    def _assert_task_reconcilable(
+        connection: sqlite3.Connection,
+        task_id: str,
+        owner_id: str,
+        expected_task_version: int,
+    ) -> None:
+        task = connection.execute(
+            "SELECT status, version FROM tasks WHERE task_id = ? AND owner_id = ?",
+            (task_id, owner_id),
+        ).fetchone()
+        if task is None:
+            raise ToolOperationError("task not found for this owner")
+        if (
+            task["status"] not in {"waiting_for_resource", "paused"}
+            or task["version"] != expected_task_version
+        ):
+            raise ToolOperationConflict(
+                "task status or version changed; reload before reconciliation"
+            )
+
     def reconcile_succeeded(
         self,
         idempotency_key: str,
@@ -374,6 +396,10 @@ class SQLiteToolOperationRepository:
             ).fetchone()
             if row is None:
                 raise ToolOperationError("operation not found for this owner")
+            if expected_task_version is not None:
+                self._assert_task_reconcilable(
+                    connection, row["task_id"], owner_id, expected_task_version
+                )
             if row["status"] not in {
                 ToolOperationStatus.STARTED.value, ToolOperationStatus.UNCERTAIN.value,
             }:
@@ -402,11 +428,22 @@ class SQLiteToolOperationRepository:
         idempotency_key: str,
         *,
         owner_id: str,
+        expected_task_version: int | None = None,
         now: datetime | None = None,
     ) -> ToolOperationRecord:
         current = now or datetime.now(timezone.utc)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            if expected_task_version is not None:
+                operation = connection.execute(
+                    "SELECT task_id FROM tool_operations WHERE idempotency_key = ? AND owner_id = ?",
+                    (idempotency_key, owner_id),
+                ).fetchone()
+                if operation is None:
+                    raise ToolOperationError("operation not found for this owner")
+                self._assert_task_reconcilable(
+                    connection, operation["task_id"], owner_id, expected_task_version
+                )
             cursor = connection.execute(
                 """UPDATE tool_operations
                    SET status = ?, nonce = NULL, result_ciphertext = NULL, updated_at = ?
