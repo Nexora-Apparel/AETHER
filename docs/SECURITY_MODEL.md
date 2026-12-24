@@ -268,7 +268,4 @@ one-time state transition, and changed arguments or replayed calls do not
 match the stored digest/identifier. Requests for queued or terminal tasks are
 rejected.
 
-This is a persistence primitive, not yet an authenticated API workflow or
-worker integration. The encrypted checkpoint is the source for displaying
-the pending action; do not expose the argument digest as if it were a human
-review summary.
+The model loop now creates these records when a tool requires approval and consumes them during exact-call resumption while the task is RUNNING. This is still not an authenticated API workflow or worker integration. The encrypted checkpoint is the source for displaying the pending action; do not expose the argument digest as if it were a human review summary.
