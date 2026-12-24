@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 
 from backend.app.models.contracts import (
@@ -113,6 +114,84 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(ModelProviderError):
             await router.generate(private_request)
+        self.assertEqual(provider.requests, [])
+
+    async def test_live_quota_is_refreshed_before_each_serialized_dispatch(self):
+        record = verified_free_record(
+            remaining=None,
+            quota_refresh_required=True,
+        )
+        registry = ModelRegistry([record])
+        remote_remaining = [1]
+
+        class ConsumingProvider:
+            provider_name = "mock"
+
+            def __init__(self):
+                self.requests = []
+
+            async def health_check(self):
+                return True
+
+            async def generate(self, model_request):
+                self.requests.append(model_request)
+                remote_remaining[0] -= 1
+                return await MockModelProvider().generate(model_request)
+
+        provider = ConsumingProvider()
+
+        async def quota_source():
+            return remote_remaining[0]
+
+        router = ModelRouter(
+            registry,
+            {("mock", "free-model"): provider},
+            quota_sources={"mock": quota_source},
+        )
+        outcomes = await asyncio.gather(
+            router.generate(request()),
+            router.generate(request()),
+            return_exceptions=True,
+        )
+        self.assertEqual(sum(not isinstance(item, Exception) for item in outcomes), 1)
+        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(
+            registry.get("mock", "free-model").remaining_free_requests,
+            0,
+        )
+
+    async def test_live_quota_model_fails_closed_without_quota_source(self):
+        registry = ModelRegistry([
+            verified_free_record(
+                remaining=None,
+                quota_refresh_required=True,
+            )
+        ])
+        provider = MockModelProvider()
+        router = ModelRouter(registry, {("mock", "free-model"): provider})
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request())
+        self.assertEqual(provider.requests, [])
+
+    async def test_live_quota_probe_failure_prevents_inference(self):
+        registry = ModelRegistry([
+            verified_free_record(
+                remaining=None,
+                quota_refresh_required=True,
+            )
+        ])
+        provider = MockModelProvider()
+
+        async def failed_quota_source():
+            raise RuntimeError("quota endpoint unavailable")
+
+        router = ModelRouter(
+            registry,
+            {("mock", "free-model"): provider},
+            quota_sources={"mock": failed_quota_source},
+        )
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request())
         self.assertEqual(provider.requests, [])
 
     async def test_local_model_routes_without_fake_free_quota(self):
