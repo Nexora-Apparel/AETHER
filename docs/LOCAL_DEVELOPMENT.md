@@ -197,6 +197,19 @@ cancellation on shutdown; an active task is paused when its lease is still
 valid. The default module-level app deliberately has no worker until a local
 provider and handler are explicitly configured.
 
+A phone-first smoke-test launcher is available:
+
+```bash
+bash scripts/run_local_mock_worker.sh
+```
+
+It loads the ignored local `.env`, validates the bootstrap token and checkpoint
+key, and binds Uvicorn to `127.0.0.1` only. It uses
+`MockModelProvider`, which returns a fixed response to verify task creation,
+worker execution, encrypted checkpoint persistence, and shutdown. It is not a
+real reasoning model and should not be represented as the finished AETHER
+agent.
+
 The integration test suite exercises this lifecycle. A local application can
 construct `AgentTaskHandler` with `ModelAgentLoop`, the encrypted
 `AgentCheckpointStore`, and the same `SQLiteApprovalRepository`, then pass a
