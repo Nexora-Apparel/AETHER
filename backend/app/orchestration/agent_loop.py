@@ -397,7 +397,7 @@ class ModelAgentLoop:
 
             content = result.content[:self._max_tool_result_chars]
             if len(result.content) > self._max_tool_result_chars:
-                content += "\\n[tool output truncated]"
+                content += "\n[tool output truncated]"
             history.append(ModelMessage(
                 role=MessageRole.TOOL,
                 content=(TextPart(content),),
