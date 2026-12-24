@@ -125,12 +125,21 @@ class AgentTaskHandler:
             expected_version = saved.version
 
         if checkpoint is None:
+            requires_encrypted_instruction = any(
+                event.reason == "task created paused for encrypted input"
+                for event in context.task.events
+            )
+            if requires_encrypted_instruction and self._task_input_repository is None:
+                raise ValueError("encrypted task instruction repository is required")
             task_instruction = (
                 self._task_input_repository.get(
                     context.task_id, owner_id=context.owner_id
                 )
                 if self._task_input_repository is not None else None
-            ) or context.title
+            )
+            if requires_encrypted_instruction and task_instruction is None:
+                raise ValueError("encrypted task instruction is missing; refusing title-only execution")
+            task_instruction = task_instruction or context.title
             memory_context = self._approved_memory_context(
                 context, task_instruction
             )
