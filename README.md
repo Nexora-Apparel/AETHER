@@ -21,6 +21,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Typed model tool registry with Pydantic argument validation and central authorization checks.
 - Bounded provider-neutral model/tool loop with structured conversation history, tool-call limits, approval stops, and normalized outcomes.
 - Lease-aware asynchronous worker with heartbeats, stoppable polling, and cooperative cancellation on lease loss.
+- Worker-to-agent adapter that resumes approved tool calls and persists encrypted task checkpoints.
 - AES-256-GCM encrypted, owner-scoped checkpoint persistence with optimistic versioning and integrity checks, plus typed conversation serialization; key management remains operator-controlled.
 - Persistent exact-call approval records with owner/task scoping, argument digests, expiry, and atomic one-time consumption.
 - Automated Python compile and unit-test workflow.
