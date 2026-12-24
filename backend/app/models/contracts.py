@@ -57,11 +57,21 @@ ContentPart = TextPart | ImagePart
 
 
 @dataclass(frozen=True, slots=True)
+class ToolCall:
+    call_id: str
+    name: str
+    arguments: JsonObject
+
+
+@dataclass(frozen=True, slots=True)
 class ModelMessage:
     role: MessageRole
     content: tuple[ContentPart, ...]
     name: str | None = None
     tool_call_id: str | None = None
+    # Preserve assistant tool-call messages in conversation history so the
+    # next model request can continue the exact tool-call/result exchange.
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,13 +79,6 @@ class ToolDefinition:
     name: str
     description: str
     input_schema: JsonObject
-
-
-@dataclass(frozen=True, slots=True)
-class ToolCall:
-    call_id: str
-    name: str
-    arguments: JsonObject
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +121,7 @@ class ModelResponse:
     tool_calls: tuple[ToolCall, ...] = ()
     finish_reason: FinishReason = FinishReason.UNKNOWN
     usage: TokenUsage = field(default_factory=TokenUsage)
-    # Preserve required vendor continuation blocks/signatures without parsing them.
+    # Preserve required vendor continuation blocks/signatures without parsing.
     provider_state: JsonObject | None = None
     warnings: tuple[str, ...] = ()
 
@@ -174,3 +177,23 @@ def validate_request_shape(request: ModelRequest) -> None:
             raise ValueError("tool name must be non-empty")
         if not isinstance(tool.input_schema, Mapping):
             raise ValueError(f"tool {tool.name!r} input_schema must be an object")
+    for message in request.messages:
+        if message.role is MessageRole.ASSISTANT and message.tool_call_id is not None:
+            raise ValueError("assistant messages cannot contain tool_call_id")
+        if message.role is MessageRole.TOOL:
+            if not message.tool_call_id or not message.tool_call_id.strip():
+                raise ValueError("tool messages require a non-empty tool_call_id")
+            if message.tool_calls:
+                raise ValueError("tool messages cannot contain tool_calls")
+        elif message.tool_call_id is not None:
+            raise ValueError("only tool messages may contain tool_call_id")
+        if message.tool_calls and message.role is not MessageRole.ASSISTANT:
+            raise ValueError("only assistant messages may contain tool_calls")
+        call_ids = [call.call_id for call in message.tool_calls]
+        if len(call_ids) != len(set(call_ids)):
+            raise ValueError("tool call IDs within a message must be unique")
+        for call in message.tool_calls:
+            if not call.call_id.strip() or not call.name.strip():
+                raise ValueError("tool calls require non-empty IDs and names")
+            if not isinstance(call.arguments, Mapping):
+                raise ValueError("tool call arguments must be an object")
