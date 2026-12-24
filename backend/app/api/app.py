@@ -496,22 +496,18 @@ def create_app(
         ):
             raise HTTPException(status_code=409, detail="Pending action integrity check failed")
         try:
-            approved = request.app.state.approvals.approve(
+            approval_result = request.app.state.approvals.approve_and_requeue(
                 approval_id,
+                task_id=task_id,
                 owner_id=user.user_id,
+                expected_task_version=payload.expected_version,
                 tool_name=call.name,
                 call_id=call.call_id,
                 arguments=dict(call.arguments),
             )
-            if approved is None:
+            if approval_result is None:
                 raise HTTPException(status_code=409, detail="Approval expired or is no longer pending")
-            updated = request.app.state.tasks.transition(
-                task_id,
-                TaskStatus.QUEUED,
-                owner_id=user.user_id,
-                expected_version=payload.expected_version,
-                reason="tool action approved; task requeued",
-            )
+            approved, updated = approval_result
         except ApprovalConflict:
             raise HTTPException(status_code=409, detail="Approval does not match pending action") from None
         except TaskVersionConflict:
@@ -547,17 +543,37 @@ def create_app(
             raise HTTPException(status_code=404, detail="Approval not found")
         if task.version != payload.expected_version:
             raise HTTPException(status_code=409, detail="Task version conflict")
-        if record.status is not ApprovalStatus.REJECTED:
-            if not request.app.state.approvals.reject(approval_id, owner_id=user.user_id):
-                raise HTTPException(status_code=409, detail="Approval is no longer pending")
+        checkpoint_store = request.app.state.checkpoints
+        if checkpoint_store is None:
+            raise HTTPException(status_code=503, detail="Encrypted checkpoint key is not configured")
+        checkpoint = checkpoint_store.load(task_id, owner_id=user.user_id)
+        if checkpoint is None:
+            raise HTTPException(status_code=409, detail="Pending action checkpoint is unavailable")
+        matches = [
+            call for message in checkpoint.messages for call in message.tool_calls
+            if call.call_id == record.call_id
+        ]
+        if len(matches) != 1:
+            raise HTTPException(status_code=409, detail="Pending tool call is missing or duplicated")
+        call = matches[0]
+        if not request.app.state.approvals.matches_call(
+            record, tool_name=call.name, call_id=call.call_id,
+            arguments=dict(call.arguments),
+        ):
+            raise HTTPException(status_code=409, detail="Pending action integrity check failed")
         try:
-            updated = request.app.state.tasks.transition(
-                task_id,
-                TaskStatus.CANCELLED,
+            rejection_result = request.app.state.approvals.reject_and_cancel(
+                approval_id,
+                task_id=task_id,
                 owner_id=user.user_id,
-                expected_version=payload.expected_version,
-                reason="task cancelled after tool action was rejected",
+                expected_task_version=payload.expected_version,
+                tool_name=call.name,
+                call_id=call.call_id,
+                arguments=dict(call.arguments),
             )
+            if rejection_result is None:
+                raise HTTPException(status_code=409, detail="Approval is no longer pending")
+            rejected, updated = rejection_result
         except TaskVersionConflict:
             raise HTTPException(status_code=409, detail="Task version conflict") from None
         except InvalidTaskTransition:
@@ -607,12 +623,10 @@ def create_app(
     ):
         user, _ = identity
         try:
-            task = request.app.state.tasks.transition(
+            task = request.app.state.approvals.cancel_task_and_revoke(
                 task_id,
-                TaskStatus.CANCELLED,
                 owner_id=user.user_id,
-                expected_version=payload.expected_version,
-                reason="cancelled by user",
+                expected_task_version=payload.expected_version,
             )
         except TaskVersionConflict:
             raise HTTPException(status_code=409, detail="Task version conflict") from None
@@ -620,9 +634,6 @@ def create_app(
             raise HTTPException(status_code=409, detail="Task cannot be cancelled in its current state") from None
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
-        request.app.state.approvals.revoke_for_task(
-            task_id, owner_id=user.user_id
-        )
         return _task_payload(task)
 
     return app
