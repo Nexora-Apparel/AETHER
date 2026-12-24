@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import InvalidTaskTransition, TaskRecord, TaskStatus, TaskVersionConflict
 
 
 class ApprovalStatus(StrEnum):
@@ -287,6 +288,182 @@ class SQLiteApprovalRepository:
                 ),
             )
         return cursor.rowcount == 1
+
+    @staticmethod
+    def _transition_task_in_transaction(
+        connection: sqlite3.Connection,
+        task_id: str,
+        owner_id: str,
+        expected_version: int,
+        target: TaskStatus,
+        reason: str,
+    ) -> TaskRecord:
+        row = connection.execute(
+            "SELECT * FROM tasks WHERE task_id = ? AND owner_id = ?",
+            (task_id, owner_id),
+        ).fetchone()
+        if row is None:
+            raise ApprovalError("task not found for this owner")
+        events = connection.execute(
+            """SELECT * FROM task_events WHERE task_id = ?
+               ORDER BY occurred_at, event_id""",
+            (task_id,),
+        ).fetchall()
+        current = SQLiteTaskRepository._to_record(row, events)
+        updated = current.transition(
+            target, expected_version=expected_version, reason=reason
+        )
+        cursor = connection.execute(
+            """UPDATE tasks SET status = ?, version = ?, updated_at = ?
+               WHERE task_id = ? AND owner_id = ? AND version = ?""",
+            (
+                updated.status.value, updated.version, updated.updated_at.isoformat(),
+                task_id, owner_id, expected_version,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise TaskVersionConflict("task changed during approval transition")
+        SQLiteTaskRepository._insert_event(connection, updated.events[-1])
+        return updated
+
+    def approve_and_requeue(
+        self,
+        approval_id: str,
+        *,
+        task_id: str,
+        owner_id: str,
+        expected_task_version: int,
+        tool_name: str,
+        call_id: str,
+        arguments: Mapping[str, Any],
+        now: datetime | None = None,
+    ) -> tuple[ApprovalRecord, TaskRecord] | None:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        digest = _arguments_digest(arguments)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT a.*, t.status AS task_status
+                   FROM tool_approvals a JOIN tasks t ON t.task_id = a.task_id
+                   WHERE a.approval_id = ? AND a.task_id = ? AND a.owner_id = ?""",
+                (approval_id, task_id, owner_id),
+            ).fetchone()
+            if row is None:
+                return None
+            if (
+                row["tool_name"] != tool_name
+                or row["call_id"] != call_id
+                or row["arguments_digest"] != digest
+            ):
+                raise ApprovalConflict("approval does not match the exact tool call and arguments")
+            if row["task_status"] != TaskStatus.WAITING_FOR_APPROVAL.value:
+                raise ApprovalConflict("task is not waiting for approval")
+            if row["status"] not in {
+                ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value,
+            }:
+                return None
+            if current >= datetime.fromisoformat(row["expires_at"]):
+                connection.execute(
+                    "UPDATE tool_approvals SET status = ? WHERE approval_id = ?",
+                    (ApprovalStatus.EXPIRED.value, approval_id),
+                )
+                return None
+            if row["status"] == ApprovalStatus.PENDING.value:
+                connection.execute(
+                    """UPDATE tool_approvals SET status = ?, approved_at = ?
+                       WHERE approval_id = ? AND status = ?""",
+                    (
+                        ApprovalStatus.APPROVED.value, current.isoformat(),
+                        approval_id, ApprovalStatus.PENDING.value,
+                    ),
+                )
+            updated_task = self._transition_task_in_transaction(
+                connection, task_id, owner_id, expected_task_version,
+                TaskStatus.QUEUED, "tool action approved; task requeued",
+            )
+            updated_approval = connection.execute(
+                "SELECT * FROM tool_approvals WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+        return self._to_record(updated_approval), updated_task
+
+    def reject_and_cancel(
+        self,
+        approval_id: str,
+        *,
+        task_id: str,
+        owner_id: str,
+        expected_task_version: int,
+        tool_name: str,
+        call_id: str,
+        arguments: Mapping[str, Any],
+    ) -> tuple[ApprovalRecord, TaskRecord] | None:
+        digest = _arguments_digest(arguments)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT a.*, t.status AS task_status
+                   FROM tool_approvals a JOIN tasks t ON t.task_id = a.task_id
+                   WHERE a.approval_id = ? AND a.task_id = ? AND a.owner_id = ?""",
+                (approval_id, task_id, owner_id),
+            ).fetchone()
+            if row is None:
+                return None
+            if (
+                row["tool_name"] != tool_name
+                or row["call_id"] != call_id
+                or row["arguments_digest"] != digest
+            ):
+                raise ApprovalConflict("approval does not match the exact tool call and arguments")
+            if row["task_status"] != TaskStatus.WAITING_FOR_APPROVAL.value:
+                raise ApprovalConflict("task is not waiting for approval")
+            if row["status"] not in {
+                ApprovalStatus.PENDING.value, ApprovalStatus.REJECTED.value,
+            }:
+                return None
+            if row["status"] == ApprovalStatus.PENDING.value:
+                connection.execute(
+                    "UPDATE tool_approvals SET status = ? WHERE approval_id = ?",
+                    (ApprovalStatus.REJECTED.value, approval_id),
+                )
+            updated_task = self._transition_task_in_transaction(
+                connection, task_id, owner_id, expected_task_version,
+                TaskStatus.CANCELLED, "task cancelled after tool action was rejected",
+            )
+            updated_approval = connection.execute(
+                "SELECT * FROM tool_approvals WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+        return self._to_record(updated_approval), updated_task
+
+    def cancel_task_and_revoke(
+        self,
+        task_id: str,
+        *,
+        owner_id: str,
+        expected_task_version: int,
+    ) -> TaskRecord:
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            updated_task = self._transition_task_in_transaction(
+                connection, task_id, owner_id, expected_task_version,
+                TaskStatus.CANCELLED, "cancelled by user",
+            )
+            connection.execute(
+                """UPDATE tool_approvals SET status = ?
+                   WHERE task_id = ? AND owner_id = ?
+                     AND status IN (?, ?)""",
+                (
+                    ApprovalStatus.REJECTED.value,
+                    task_id,
+                    owner_id,
+                    ApprovalStatus.PENDING.value,
+                    ApprovalStatus.APPROVED.value,
+                ),
+            )
+        return updated_task
 
     def revoke_for_task(self, task_id: str, *, owner_id: str) -> int:
         """Invalidate all unconsumed approvals after task cancellation."""
