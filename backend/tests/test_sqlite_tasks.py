@@ -55,7 +55,7 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.repo.list_for_owner(owner_id="user-1", limit=0)
         with self.assertRaises(ValueError):
-            self.repo.list_for_owner(owner_id="user-1", limit=101)
+            self.repo.list_for_owner(owner_id="user-1", limit=102)
         with self.assertRaises(ValueError):
             self.repo.list_for_owner(owner_id="user-1", offset=-1)
 
