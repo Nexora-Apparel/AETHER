@@ -1,0 +1,128 @@
+"""Validated, provider-neutral model registry and zero-budget routing policy.
+
+The registry stores capabilities and operator-supplied cost/quota facts. It does
+not assume that open weights, a free signup, or a free trial means free inference.
+No provider model IDs, prices, or quotas are hard-coded here.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Iterable
+
+from .contracts import ModelCapabilities
+
+
+class CostClass(StrEnum):
+    FREE = "free"
+    PAID = "paid"
+    UNKNOWN = "unknown"
+
+
+class DataClass(StrEnum):
+    PUBLIC = "public"
+    INTERNAL = "internal"
+    CONFIDENTIAL = "confidential"
+    SECRET = "secret"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRecord:
+    provider: str
+    model_id: str
+    capabilities: ModelCapabilities
+    cost_class: CostClass = CostClass.UNKNOWN
+    # True only after the operator has verified current terms and quota.
+    free_tier_verified: bool = False
+    # None means unknown, not unlimited.
+    remaining_free_requests: int | None = None
+    context_window_tokens: int | None = None
+    max_output_tokens: int | None = None
+    accepted_data_classes: frozenset[DataClass] = frozenset({DataClass.PUBLIC})
+    enabled: bool = True
+    region: str | None = None
+    notes: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.provider.strip() or not self.model_id.strip():
+            raise ValueError("provider and model_id must be non-empty")
+        if self.remaining_free_requests is not None and self.remaining_free_requests < 0:
+            raise ValueError("remaining_free_requests cannot be negative")
+        if self.context_window_tokens is not None and self.context_window_tokens <= 0:
+            raise ValueError("context_window_tokens must be positive")
+        if self.max_output_tokens is not None and self.max_output_tokens <= 0:
+            raise ValueError("max_output_tokens must be positive")
+        if self.free_tier_verified and self.cost_class is not CostClass.FREE:
+            raise ValueError("verified free tier requires cost_class=FREE")
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingPolicy:
+    zero_budget_only: bool = True
+    allow_unknown_cost: bool = False
+    require_verified_free_tier: bool = True
+    require_known_remaining_quota: bool = True
+    allowed_data_classes: frozenset[DataClass] = frozenset({DataClass.PUBLIC})
+    minimum_context_tokens: int = 1
+
+    def __post_init__(self) -> None:
+        if self.minimum_context_tokens <= 0:
+            raise ValueError("minimum_context_tokens must be positive")
+
+
+class ModelRegistry:
+    """In-memory registry; persistence belongs to AETHER's storage layer."""
+
+    def __init__(self, records: Iterable[ModelRecord] = ()) -> None:
+        self._records: dict[tuple[str, str], ModelRecord] = {}
+        for record in records:
+            self.register(record)
+
+    def register(self, record: ModelRecord) -> None:
+        key = (record.provider.casefold(), record.model_id.casefold())
+        if key in self._records:
+            raise ValueError(f"duplicate model registration: {record.provider}/{record.model_id}")
+        self._records[key] = record
+
+    def get(self, provider: str, model_id: str) -> ModelRecord | None:
+        return self._records.get((provider.casefold(), model_id.casefold()))
+
+    def eligible(
+        self,
+        policy: RoutingPolicy,
+        *,
+        required_data_class: DataClass = DataClass.PUBLIC,
+        required_context_tokens: int = 1,
+        require_tool_calling: bool = False,
+        require_vision: bool = False,
+    ) -> tuple[ModelRecord, ...]:
+        if required_context_tokens <= 0:
+            raise ValueError("required_context_tokens must be positive")
+        if required_data_class not in policy.allowed_data_classes:
+            return ()
+        matches: list[ModelRecord] = []
+        for record in self._records.values():
+            if not record.enabled or required_data_class not in record.accepted_data_classes:
+                continue
+            if record.context_window_tokens is not None and record.context_window_tokens < max(
+                required_context_tokens, policy.minimum_context_tokens
+            ):
+                continue
+            if record.context_window_tokens is None and required_context_tokens > policy.minimum_context_tokens:
+                continue
+            if require_tool_calling and not record.capabilities.tool_calling:
+                continue
+            if require_vision and not record.capabilities.vision:
+                continue
+            if policy.zero_budget_only and record.cost_class is not CostClass.FREE:
+                continue
+            if record.cost_class is CostClass.UNKNOWN and not policy.allow_unknown_cost:
+                continue
+            if policy.require_verified_free_tier and not record.free_tier_verified:
+                continue
+            if policy.require_known_remaining_quota and record.remaining_free_requests is None:
+                continue
+            if record.remaining_free_requests == 0:
+                continue
+            matches.append(record)
+        return tuple(matches)
