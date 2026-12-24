@@ -119,6 +119,15 @@ class OpenAICompatibleChatProvider:
         self._endpoint = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
         self._is_local = is_local
+        accepted = accepted_data_classes
+        if accepted is None:
+            accepted = (
+                frozenset({"public", "internal", "confidential"})
+                if is_local else frozenset({"public"})
+            )
+        if not accepted or not accepted <= {"public", "internal", "confidential"}:
+            raise ValueError("accepted_data_classes must contain supported non-secret classes")
+        self._accepted_data_classes = frozenset(accepted)
         self._transport = transport or UrllibJsonTransport()
         self._timeout_seconds = timeout_seconds
 
@@ -128,6 +137,11 @@ class OpenAICompatibleChatProvider:
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         validate_request_shape(request)
+        if request.data_class not in self._accepted_data_classes:
+            raise ModelProviderError(
+                ProviderErrorKind.POLICY,
+                "provider endpoint is not approved for this request data classification",
+            )
         if request.provider_state is not None:
             raise ValueError("this adapter does not accept provider-specific continuation state")
         payload: dict[str, Any] = {
