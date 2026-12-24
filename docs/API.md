@@ -75,6 +75,9 @@ provider and is only an end-to-end smoke test, not real model inference.
 - API task creation is rate/capacity bounded per owner.
 - Tool approval is bound to exact canonical arguments and is atomically
   consumed once; changed arguments and replay attempts do not match.
+- Write-capable tool handlers must accept a task-scoped idempotency context and
+  forward its stable key to the downstream provider. A durable cross-provider
+  operation ledger is still outstanding.
 - SQLite is for local single-instance development. Multi-instance operation
   requires a transactional shared database and separate review.
 - The API does not provide a public deployment configuration, production
