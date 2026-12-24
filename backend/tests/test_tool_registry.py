@@ -144,6 +144,26 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, ModelToolExecutionStatus.INVALID_ARGUMENTS)
         self.assertEqual(executed, [])
 
+    async def test_invalid_side_effect_arguments_are_rejected_before_approval(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: PublishArguments) -> str:
+            executed.append(arguments.content)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=PublishArguments,
+            handler=publish,
+        )
+        result = await registry.execute(
+            ToolCall("call-invalid", "publish", {"unexpected": "field"}),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, ModelToolExecutionStatus.INVALID_ARGUMENTS)
+        self.assertEqual(executed, [])
+
     async def test_unknown_tool_is_not_executed(self):
         registry = ModelToolRegistry()
         result = await registry.execute(
