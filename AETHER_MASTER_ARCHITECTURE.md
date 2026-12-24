@@ -306,22 +306,16 @@ The Android app is the user's control plane, not a privileged hidden remote-cont
 
 ## 12. API outline
 
-Initial versioned API surface (final schemas to be defined in OpenAPI):
-- `POST /v1/auth/register`
-- `POST /v1/auth/login`
-- `POST /v1/auth/refresh`
-- `POST /v1/tasks`
-- `GET /v1/tasks/{task_id}`
-- `POST /v1/tasks/{task_id}/cancel`
-- `POST /v1/tasks/{task_id}/approvals/{approval_id}`
-- `GET /v1/tasks/{task_id}/events`
-- `GET /v1/memory`
-- `PATCH /v1/memory/{memory_id}`
-- `DELETE /v1/memory/{memory_id}`
-- `GET /v1/vault/objects`
-- `POST /v1/vault/objects`
-- `GET /v1/vault/objects/{object_id}`
-- `DELETE /v1/vault/objects/{object_id}`
+Implemented local API surface (all task/result/approval routes require an authenticated owner session):
+- `POST /v1/auth/bootstrap` — one-time first account creation.
+- `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`.
+- `POST /v1/auth/recovery-codes`, `POST /v1/auth/recover`.
+- `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{task_id}`.
+- `POST /v1/tasks/{task_id}/cancel`, `POST /v1/tasks/{task_id}/resume`.
+- `GET /v1/tasks/{task_id}/approvals`.
+- `POST /v1/tasks/{task_id}/approvals/{approval_id}/approve` and `/reject`.
+- `GET /v1/tasks/{task_id}/result` — completed result from the owner's encrypted checkpoint.
+- Task event streaming, memory, vault, and upload endpoints are planned, not implemented.
 
 All endpoints require ownership checks, schema validation, rate limiting, and audit events. Streaming uses authenticated, resumable task event delivery; do not place long-running work inside a single HTTP request.
 
@@ -488,49 +482,37 @@ This is the target structure, not a requirement to create every directory before
 6. Add the first read-only tool and end-to-end task test.
 7. Design vault cryptography and recovery before accepting private uploads.
 
-**Current implementation status:** the backend now has initial model contracts, an offline mock provider, a standard-library OpenAI-compatible adapter, task orchestration primitives, local SQLite persistence, account/session primitives, and an initial FastAPI account/task API. It remains an early development build; no Android application, real tool executor, encrypted vault, production database, or production deployment is claimed.
-
+**Current implementation status:** AETHER has a working local FastAPI + SQLite development backend, a deterministic mock-provider worker entry point, an authenticated task lifecycle, encrypted checkpoints, persistent exact-call approvals, and owner-scoped result retrieval. This is an early development build, not a production-ready or hosted service.
 
 ## 20. Current implementation snapshot (2026-12-24)
 
-The following foundations have been committed and checked into the repository:
+Committed backend foundations:
 
-- `backend/app/models/contracts.py`: provider-neutral request, response, capability, usage, tool-call, and normalized error contracts.
-- `backend/app/models/registry.py`: model metadata and strict zero-budget eligibility filtering.
-- `backend/app/models/mock_provider.py`: deterministic offline provider for development and tests.
-- `backend/app/models/openai_compatible.py`: standard-library HTTP adapter for endpoints that implement the OpenAI-compatible Chat Completions contract. This is not a universal adapter for native OpenAI Responses, Anthropic Messages, or Gemini APIs.
-- `backend/app/orchestration/plan.py`: validates dependency-aware execution plans, rejects cycles and unknown dependencies, and identifies ready steps.
-- `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with turn and tool-call limits, structured assistant/tool history, approval stops, and normalized outcomes. It is an in-process primitive; durable checkpoint/resume remains outstanding.
-- `backend/app/orchestration/serialization.py` and `checkpoints.py`: strict bounded serialization of text/image/tool-call conversation history and a typed facade over encrypted checkpoints, including pending-call consistency checks.\n- `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with turn and tool-call limits, typed tool dispatch, assistant/tool message history, approval stops, and normalized provider/tool outcomes. It is an in-process primitive; durable checkpoint/resume and API integration remain outstanding.
-- `backend/app/tasks/state.py`: validated task state transitions, event history, and optimistic version checks.
-- `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, atomic worker leases, heartbeat, expired-lease recovery, and cancellation invalidation. It is for single-instance development, not multi-instance production.
-- `backend/app/persistence/sqlite_checkpoints.py`: owner-scoped AES-256-GCM encrypted JSON checkpoints with authenticated task/owner/version metadata, optimistic concurrency, ciphertext integrity checks, and operator-supplied key material. Key rotation and worker/API integration remain outstanding.
-- `backend/app/persistence/sqlite_approvals.py`: persistent one-time approvals bound to task owner, task state, tool name, provider call ID, canonical argument digest, and expiry; approval is atomically consumed once during RUNNING execution. Authenticated API and worker integration remain outstanding.
-- `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
-- `backend/app/identity/sessions.py`: high-entropy opaque session token issuance, digesting, and expiry checks.
-- `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
-- `backend/app/persistence/sqlite_users.py`: local account records, scrypt verifier checks, persistent per-identity and client-IP login throttles, recovery-attempt throttling, one-time recovery codes, password reset, and atomic session invalidation after recovery.
-- `backend/app/api/app.py`: initial FastAPI API for guarded first-account bootstrap, login, atomic session refresh/logout, recovery-code rotation and password recovery, and owner-scoped task create/list/read/cancel.
-- `backend/app/tools/policy.py`: fail-closed authorization decisions.
-- `backend/app/tools/runtime.py`: deterministic in-process plan runner; checks authorization immediately before each registered handler, pauses for approval, blocks dependent steps after failures, and avoids persisting exception messages. This is not a sandbox and only trusted local functions may be registered.
-- `backend/app/tools/registry.py`: provider-facing typed model tool registry; derives JSON schemas from Pydantic argument models, validates model-supplied arguments, and delegates authorization to the central fail-closed policy. It executes only trusted application handlers and is not a sandbox.
-- `backend/app/tasks/worker.py`: bounded asynchronous task worker with a stoppable polling loop, lease heartbeats, cooperative cancellation on lease loss, and persisted task outcomes. Lease recovery is at-least-once, not exactly-once.
-- `backend/app/tasks/agent_handler.py`: adapts worker task contexts to the model loop, resumes pending approved calls, and persists encrypted checkpoints at bounded run boundaries.
-- `backend/app/tasks/factory.py` and `backend/app/api/mock_app.py`: construct an explicitly local, deterministic mock-worker ASGI app without hosted inference; `scripts/run_local_mock_worker.sh` binds only to loopback.\n- `backend/app/tools/registry.py`: provider-facing model tool registry; derives JSON schemas from Pydantic argument models, validates model-supplied arguments, and delegates authorization to the central fail-closed tool policy. It executes only trusted application handlers and is not a sandbox.\n- `backend/app/tasks/worker.py`: bounded asynchronous task worker with a stoppable polling loop, lease heartbeats, cooperative handler cancellation on lease loss, and persisted task outcomes. Lease recovery is at-least-once, not exactly-once.
-- `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
-- `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
-- `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
-- `docs/LOCAL_DEVELOPMENT.md` and `scripts/run_local.sh`: local SQLite/FastAPI setup for desktop or Android Termux, with loopback-only defaults and no paid provider requirement.
+- `backend/app/models/contracts.py`, `registry.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, strict zero-budget eligibility metadata, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter. The hosted adapter is not enabled by the default app.
+- `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with validated tool calls, structured conversation history, turn/tool limits, persistent approval stops, and exact-call resumption.
+- `backend/app/orchestration/serialization.py` and `checkpoints.py`: bounded conversation serialization and typed checkpoint facade.
+- `backend/app/persistence/sqlite_tasks.py`: owner-scoped task/event persistence, optimistic concurrency, atomic worker leases, heartbeats, expired-lease recovery, and cancellation invalidation. Single-instance local SQLite only.
+- `backend/app/persistence/sqlite_checkpoints.py`: owner-scoped AES-256-GCM encrypted checkpoints with authenticated task/owner/version metadata and optimistic version checks. Key rotation and recovery are outstanding.
+- `backend/app/persistence/sqlite_approvals.py`: persistent approvals bound to owner, task, tool, provider call ID, canonical argument digest, and expiry; atomic one-time consumption.
+- `backend/app/persistence/sqlite_users.py`, `sqlite_sessions.py`, and `backend/app/identity/`: local accounts, scrypt password verifiers, throttling, one-time recovery codes, hashed opaque sessions, rotation, and revocation.
+- `backend/app/api/app.py`: authenticated account, task, approval/rejection, resume, cancel, and completed-result endpoints. Results and approval arguments are read from the owner's encrypted checkpoint.
+- `backend/app/tools/policy.py` and `tools/registry.py`: fail-closed authorization, Pydantic JSON-schema dispatch, and trusted registered handlers only. This is not an OS/container sandbox.
+- `backend/app/tasks/worker.py`, `agent_handler.py`, and `factory.py`: lease-aware asynchronous worker, bounded model-loop adapter, checkpoint persistence, and deterministic mock-worker factory.
+- `backend/app/api/mock_app.py` and `scripts/run_local_mock_worker.sh`: explicit local mock-worker ASGI app with FastAPI startup/shutdown lifecycle, loopback-only binding, no API key, and no external prompt transmission. It returns a fixed mock answer, not real reasoning.
+- `backend/tests/` and `.github/workflows/python-tests.yml`: automated compile, shell syntax, and unit/integration checks.
 
-**Verified CI:** GitHub Actions run [51597565280](https://github.com/Nexora-Apparel/AETHER/actions/runs/51597565280) completed successfully on Python 3.11 with authenticated approval endpoints and FastAPI worker lifecycle tests. Backend compilation, launcher shell validation, and all **162 unit tests** passed.
+The ordinary `backend.app.api.app:app` entry point does not start a worker by default. The local mock app explicitly injects one. No hosted inference, production database, Android app, encrypted personal vault, browser automation, isolated coding sandbox, or always-on hosting is delivered.
 
-### Remaining blockers before a usable application
+**Verified CI:** previous baseline run [51597164270](https://github.com/Nexora-Apparel/AETHER/actions/runs/51597164270) passed all 160 tests. The latest result-endpoint change is under verification; its current run will be recorded after completion.
 
-- The lease-aware worker, model-driven tool loop, encrypted checkpoint store, persistent approval repository, and AgentTaskHandler are connected as local library components; a managed worker service and authenticated API workflow are still outstanding.
-- No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
-- No isolated coding/browser sandbox; the model tool registry dispatches only trusted in-process application handlers.
-- No memory service or full encrypted personal vault; the encrypted agent-checkpoint repository exists, but key rotation, recovery, and worker/API integration remain outstanding.
-- No Android client.
-- No production deployment or verified always-free hosting plan.
+### Remaining engineering work
 
-The next implementation sequence is durable orchestration integration: connect the typed encrypted checkpoint store to worker execution, wire the persistent approval repository into the worker and add authenticated API approval endpoints, then add authenticated task event streaming. The model loop is currently in-process and does not yet survive a process restart. The current API is development-only. FastAPI supports injected worker startup/shutdown, but the default module-level app remains workerless until an explicit provider/handler factory is configured. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
+1. Add per-step checkpoint commits and crash-safe model/tool continuation.
+2. Improve approval/rejection transaction boundaries and add idempotency/reconciliation tests.
+3. Add authenticated task event polling/streaming.
+4. Add model-provider routing behind strict free-quota checks; do not enable paid inference.
+5. Design a real isolated tool sandbox before registering browser, shell, or coding tools.
+6. Add Android client only after the API contract stabilizes.
+7. Plan key rotation, backup/restore, and user-controlled checkpoint recovery.
+
+SQLite remains single-instance local storage. Worker lease recovery is at-least-once, not exactly-once. External writes require idempotency or reconciliation; sensitive actions remain approval-gated.
