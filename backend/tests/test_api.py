@@ -61,7 +61,7 @@ class AetherApiTests(unittest.TestCase):
 
     def test_task_endpoints_require_authentication_and_are_owner_scoped(self):
         unauthorized = self.client.post("/v1/tasks", json={"title": "No auth"})
-        self.assertEqual(unauthorized.status_code, 401)
+        self.assertEqual(unauthorized.status_code, 401, unauthorized.text)
         token = self.bootstrap_and_login()
         headers = {"Authorization": f"Bearer {token}"}
         created = self.client.post(
@@ -92,7 +92,7 @@ class AetherApiTests(unittest.TestCase):
         self.client.post("/v1/tasks", headers=headers, json={"title": "First"})
         self.client.post("/v1/tasks", headers=headers, json={"title": "Second"})
         unauthenticated = self.client.get("/v1/tasks")
-        self.assertEqual(unauthenticated.status_code, 401)
+        self.assertEqual(unauthenticated.status_code, 401, unauthenticated.text)
         page = self.client.get("/v1/tasks?limit=1&offset=0", headers=headers)
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(len(page.json()["items"]), 1)
@@ -113,13 +113,13 @@ class AetherApiTests(unittest.TestCase):
         task = self.client.post(
             "/v1/tasks", headers=new_headers, json={"title": "Fresh session"},
         )
-        self.assertEqual(task.status_code, 201)
+        self.assertEqual(task.status_code, 201, task.text)
 
     def test_logout_revokes_bearer_token(self):
         token = self.bootstrap_and_login()
         headers = {"Authorization": f"Bearer {token}"}
         response = self.client.post("/v1/auth/logout", headers=headers)
-        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.status_code, 204, response.text)
         again = self.client.post("/v1/tasks", headers=headers, json={"title": "Blocked"})
         self.assertEqual(again.status_code, 401)
 
@@ -127,7 +127,7 @@ class AetherApiTests(unittest.TestCase):
         token = self.bootstrap_and_login()
         headers = {"Authorization": f"Bearer {token}"}
         codes_response = self.client.post("/v1/auth/recovery-codes", headers=headers)
-        self.assertEqual(codes_response.status_code, 200)
+        self.assertEqual(codes_response.status_code, 200, codes_response.text)
         code = codes_response.json()["recovery_codes"][0]
         recovered = self.client.post(
             "/v1/auth/recover",
