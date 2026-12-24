@@ -40,6 +40,26 @@ class SQLiteUserRepositoryTests(unittest.TestCase):
         ))
         self.assertIsNone(self.repo.authenticate("person@example.com", "correct password"))
 
+    def test_persistent_login_lockout_blocks_repeated_failures_and_expires(self):
+        repo = SQLiteUserRepository(
+            self.path,
+            max_failed_attempts=2,
+            lockout_duration=__import__("datetime").timedelta(minutes=5),
+        )
+        user = repo.create_user("locked@example.com", "correct password")
+        now = __import__("datetime").datetime(2026, 12, 24, tzinfo=__import__("datetime").timezone.utc)
+        self.assertIsNone(repo.authenticate("locked@example.com", "wrong", now=now))
+        self.assertIsNone(repo.authenticate("locked@example.com", "wrong", now=now))
+        self.assertIsNone(repo.authenticate("locked@example.com", "correct password", now=now))
+        self.assertEqual(
+            repo.authenticate(
+                "locked@example.com",
+                "correct password",
+                now=now + __import__("datetime").timedelta(minutes=5),
+            ).user_id,
+            user.user_id,
+        )
+
     def test_user_lookup_is_scoped_by_user_id(self):
         user = self.repo.create_user("person@example.com", "password")
         self.assertEqual(self.repo.get_by_id(user.user_id).email, user.email)
