@@ -297,7 +297,8 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 owner_id="owner-1", expected_version=1,
             )
             approvals = SQLiteApprovalRepository(database)
-            registry = self.make_registry()
+            operations = SQLiteToolOperationRepository(database, b"o" * 32)
+            registry = ModelToolRegistry(operation_repository=operations)
             executed = []
 
             async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -360,14 +361,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 approvals.get(approval.approval_id, owner_id="owner-1").status,
                 ApprovalStatus.CONSUMED,
             )
-            with self.assertRaises(ApprovalConflict):
-                await loop.resume_after_approval(
-                    first.messages,
-                    pending_tool_call_id="crash-call",
-                    authorization=AuthorizationContext(),
-                    task_id=task.task_id,
-                    owner_id="owner-1",
-                )
+            recovered = await loop.resume_after_approval(
+                first.messages,
+                pending_tool_call_id="crash-call",
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(recovered.status, AgentRunStatus.COMPLETED)
+            self.assertEqual(recovered.final_text, "done")
             self.assertEqual(executed, ["draft"])
 
     async def test_pending_tool_call_remains_blocked_without_exact_approval(self):
@@ -394,6 +396,8 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             history,
             pending_tool_call_id="call-pending",
             authorization=AuthorizationContext(),
+            task_id=self.task.task_id,
+            owner_id="owner-1",
         )
         self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
         self.assertEqual(executed, [])
