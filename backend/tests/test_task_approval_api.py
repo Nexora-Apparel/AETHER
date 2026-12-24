@@ -147,6 +147,20 @@ class TaskApprovalApiTests(unittest.TestCase):
         )
         self.assertEqual(approved.status_code, 409, approved.text)
 
+    def test_cancelling_task_revokes_pending_approvals(self):
+        task_id, owner_id, approval, waiting = self.create_waiting_approval()
+        cancelled = self.client.post(
+            f"/v1/tasks/{task_id}/cancel",
+            headers=self.headers,
+            json={"expected_version": waiting.version},
+        )
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+        self.assertEqual(cancelled.json()["status"], "cancelled")
+        self.assertEqual(
+            self.app.state.approvals.get(approval.approval_id, owner_id=owner_id).status,
+            ApprovalStatus.REJECTED,
+        )
+
     def test_resume_endpoint_requeues_paused_task(self):
         created = self.client.post(
             "/v1/tasks", headers=self.headers, json={"title": "Resume me"}
