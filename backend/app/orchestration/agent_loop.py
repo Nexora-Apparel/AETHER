@@ -292,6 +292,8 @@ class ModelAgentLoop:
         *,
         pending_tool_call_id: str,
         authorization: AuthorizationContext,
+        task_id: str | None = None,
+        owner_id: str | None = None,
     ) -> AgentRunResult:
         """Execute one previously paused call under a fresh exact-call grant."""
         if not pending_tool_call_id.strip():
