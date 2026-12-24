@@ -44,14 +44,20 @@ python -m pip install -e '.[dev]'
 
 ## Configure the first account
 
+Copy the safe template to a local, ignored `.env` file, then replace the bootstrap placeholder with a high-entropy secret. The launcher loads this local file automatically:
+
+```bash
+cp .env.example .env
+nano .env
+```
+
 Generate a high-entropy bootstrap secret:
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Set it in the current shell. Do not paste it into GitHub, source files, issues,
-screenshots, or chat logs.
+Set it in the local `.env` file or current shell. Do not paste it into GitHub, source files, issues, screenshots, or chat logs.
 
 ```bash
 export AETHER_BOOTSTRAP_TOKEN='paste-generated-secret-here'
