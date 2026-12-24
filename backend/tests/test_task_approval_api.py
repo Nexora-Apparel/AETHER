@@ -147,6 +147,37 @@ class TaskApprovalApiTests(unittest.TestCase):
         )
         self.assertEqual(approved.status_code, 409, approved.text)
 
+    def test_resume_endpoint_requeues_paused_task(self):
+        created = self.client.post(
+            "/v1/tasks", headers=self.headers, json={"title": "Resume me"}
+        )
+        task_id = created.json()["task_id"]
+        task = self.app.state.tasks.transition(
+            task_id, TaskStatus.PLANNING, owner_id=self.owner_id, expected_version=0
+        )
+        task = self.app.state.tasks.transition(
+            task_id, TaskStatus.RUNNING, owner_id=self.owner_id, expected_version=1
+        )
+        paused = self.app.state.tasks.transition(
+            task_id, TaskStatus.PAUSED, owner_id=self.owner_id, expected_version=2
+        )
+        resumed = self.client.post(
+            f"/v1/tasks/{task_id}/resume",
+            headers=self.headers,
+            json={"expected_version": paused.version},
+        )
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(resumed.json()["status"], "queued")
+
+    def test_resume_endpoint_cannot_bypass_pending_approval(self):
+        task_id, _, _, waiting = self.create_waiting_approval()
+        resumed = self.client.post(
+            f"/v1/tasks/{task_id}/resume",
+            headers=self.headers,
+            json={"expected_version": waiting.version},
+        )
+        self.assertEqual(resumed.status_code, 409, resumed.text)
+
     def test_approval_review_requires_checkpoint_encryption_key(self):
         other_db = Path(self.temp_dir.name) / "no-key.sqlite3"
         app = create_app(database_path=other_db, bootstrap_token=self.bootstrap_token)
