@@ -479,6 +479,12 @@
 
   $("#refresh-memory").addEventListener("click", refreshMemory);
 
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      // The control panel remains usable without offline shell caching.
+    });
+  }
+
   if (token) {
     api("/v1/tasks?limit=1&offset=0").then(() => showWorkspace("Signed-in account")).catch(() => {
       token = "";
