@@ -29,7 +29,29 @@ class WorkerOutcome(StrEnum):
     LEASE_LOST = "lease_lost"
 
 
-Handler = Callable[[TaskRecord], Awaitable[TaskStatus]]
+@dataclass(frozen=True, slots=True)
+class TaskExecutionContext:
+    task: TaskRecord
+    owner_id: str
+
+    @property
+    def task_id(self) -> str:
+        return self.task.task_id
+
+    @property
+    def title(self) -> str:
+        return self.task.title
+
+    @property
+    def status(self) -> TaskStatus:
+        return self.task.status
+
+    @property
+    def version(self) -> int:
+        return self.task.version
+
+
+Handler = Callable[[TaskExecutionContext], Awaitable[TaskStatus]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +124,8 @@ class TaskWorker:
     async def _execute_claim(
         self, claim: TaskLeaseClaim, running: TaskRecord
     ) -> WorkerOutcome:
-        work = asyncio.create_task(self._handler(running))
+        context = TaskExecutionContext(task=running, owner_id=claim.owner_id)
+        work = asyncio.create_task(self._handler(context))
         heartbeat = asyncio.create_task(self._watch_lease(claim))
         try:
             done, _ = await asyncio.wait(
