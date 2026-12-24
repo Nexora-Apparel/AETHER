@@ -427,6 +427,25 @@ class SQLiteToolOperationRepository:
             ).fetchone()
         return self._to_record(row)
 
+    @staticmethod
+    def matches_call(
+        record: ToolOperationRecord,
+        *,
+        tool_name: str,
+        call_id: str,
+        arguments: Mapping[str, Any],
+    ) -> bool:
+        """Verify a stored operation against the exact encrypted checkpoint call."""
+        try:
+            digest = _arguments_digest(arguments)
+        except ValueError:
+            return False
+        return (
+            record.tool_name == tool_name
+            and record.call_id == call_id
+            and record.arguments_digest == digest
+        )
+
     def list_for_task(self, task_id: str, *, owner_id: str) -> tuple[ToolOperationRecord, ...]:
         with self._connect() as connection:
             rows = connection.execute(
