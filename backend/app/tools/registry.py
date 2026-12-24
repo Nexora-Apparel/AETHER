@@ -43,6 +43,7 @@ class ToolExecutionContext:
     owner_id: str
     call_id: str
     idempotency_key: str
+    data_class: str = "confidential"
 
 
 ToolHandler = (
@@ -135,6 +136,7 @@ class ModelToolRegistry:
         approval_repository: SQLiteApprovalRepository | None = None,
         task_id: str | None = None,
         owner_id: str | None = None,
+        data_class: str = "confidential",
         operation_repository: SQLiteToolOperationRepository | None = None,
     ) -> ModelToolExecutionResult:
         operation_repository = operation_repository or self._operation_repository
@@ -157,6 +159,11 @@ class ModelToolRegistry:
                 call.call_id, call.name, ModelToolExecutionStatus.INVALID_ARGUMENTS,
                 "Tool arguments did not match the registered schema.",
             )
+        if data_class not in {"public", "internal", "confidential"}:
+            return ModelToolExecutionResult(
+                call.call_id, call.name, ModelToolExecutionStatus.DENIED,
+                "Unsupported task data classification.",
+            )
         idempotency_key = None
         if registered.spec.risk is not ToolRisk.READ_ONLY and registered.accepts_context:
             if not task_id or not owner_id:
@@ -177,6 +184,16 @@ class ModelToolRegistry:
                 f"{task_id}:{call.call_id}".encode("utf-8")
             ).hexdigest()
 
+        execution_context = (
+            ToolExecutionContext(
+                task_id=task_id,
+                owner_id=owner_id,
+                call_id=call.call_id,
+                idempotency_key=idempotency_key,
+                data_class=data_class,
+            )
+            if registered.accepts_context else None
+        )
         decision = authorize_tool(registered.spec, authorization, call_id=call.call_id)
         if decision.decision is Decision.DENY:
             return ModelToolExecutionResult(
@@ -184,7 +201,6 @@ class ModelToolRegistry:
                 decision.reason,
             )
 
-        execution_context = None
         operation = None
         reconciled_retry = False
         is_write = registered.spec.risk is not ToolRisk.READ_ONLY
@@ -207,6 +223,7 @@ class ModelToolRegistry:
                 owner_id=owner_id,
                 call_id=call.call_id,
                 idempotency_key=idempotency_key,
+                data_class=data_class,
             )
             try:
                 operation = operation_repository.lookup(
