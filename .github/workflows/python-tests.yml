@@ -35,6 +35,8 @@ jobs:
           python -c "import glob,zipfile; z=zipfile.ZipFile(glob.glob('/tmp/aether-wheel/*.whl')[0]); names=z.namelist(); required=['backend/app/api/static/index.html','backend/app/api/static/app.js','backend/app/api/static/style.css','backend/app/api/static/sw.js','backend/app/api/static/manifest.webmanifest','backend/app/api/static/icon.svg']; missing=[name for name in required if name not in names]; assert not missing, f'missing packaged assets: {missing}'"
       - name: Validate local launcher syntax
         run: bash -n scripts/run_local.sh && bash -n scripts/run_local_mock_worker.sh && bash -n scripts/run_local_openrouter_worker.sh
+      - name: Validate Codespaces setup
+        run: python -m py_compile scripts/codespaces_prepare.py && bash -n scripts/codespaces_start.sh && python -c "import json; json.load(open('.devcontainer/devcontainer.json', encoding='utf-8'))"
       - name: Validate control panel JavaScript syntax
         run: node --check backend/app/api/static/app.js && node --check backend/app/api/static/sw.js
       - name: Run unit test suite
