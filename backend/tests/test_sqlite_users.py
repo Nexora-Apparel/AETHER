@@ -16,6 +16,22 @@ class SQLiteUserRepositoryTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_first_account_bootstrap_is_one_time_and_returns_recovery_codes(self):
+        user, codes = self.repo.bootstrap_first_user(
+            "owner@example.com", "strong owner password", recovery_code_count=3,
+        )
+        self.assertEqual(self.repo.count_users(), 1)
+        self.assertEqual(len(codes), 3)
+        self.assertEqual(
+            self.repo.authenticate("owner@example.com", "strong owner password").user_id,
+            user.user_id,
+        )
+        self.assertTrue(self.repo.reset_password_with_recovery(
+            "owner@example.com", codes[0], "new owner password",
+        ))
+        with self.assertRaises(ValueError):
+            self.repo.bootstrap_first_user("other@example.com", "another password")
+
     def test_create_and_authenticate_normalized_email(self):
         user = self.repo.create_user(" Person@Example.com ", "strong test password")
         self.assertEqual(user.email, "person@example.com")
