@@ -261,6 +261,45 @@ the API nor worker is an always-on cloud service.
   production persistence, backups, and a security review.
 
 
+## Optional OpenRouter free worker (public data only)
+
+AETHER includes an optional OpenRouter worker using a pinned `:free` model.
+It is not enabled by the default API or mock launcher. The free endpoint is
+rate-limited and its provider terms prohibit confidential or personal data.
+AETHER therefore defaults every task to `confidential`; only choose
+`data_class: "public"` when the entire task and its context are genuinely
+public. AETHER does not automatically detect personal information.
+
+1. Create an OpenRouter account and an API key. Do not buy credits or add a
+   payment method for this free-model path.
+2. Copy `.env.example` to `.env` and set `AETHER_BOOTSTRAP_TOKEN`,
+   `AETHER_CHECKPOINT_KEY`, and `OPENROUTER_API_KEY`. Keep the file local;
+   never commit it or paste the key into source code.
+3. Keep `OPENROUTER_MODEL_ID` on a pinned model ID ending in `:free`.
+4. Start the worker:
+
+```bash
+bash scripts/run_local_openrouter_worker.sh
+```
+
+The worker checks the key's live daily free-model quota before each inference
+request and stops if that quota cannot be verified. It never falls back to a
+paid model. OpenRouter also enforces its platform rate limits and may return
+429 responses when a provider is busy or the free quota is exhausted.
+
+To opt a task into this public-only route, create it with an explicit public
+classification:
+
+```json
+{"title":"Summarize public documentation","data_class":"public"}
+```
+
+Do not include private conversations, personal documents, account data,
+recovery codes, API keys, or any confidential information in such a task.
+Use the default confidential classification for ordinary personal tasks.
+The free model endpoint's provider logs request data under its published terms;
+this route is not suitable for private assistant memory or sensitive work.
+
 ## Optional local model inference (no hosted API key)
 
 AETHER's OpenAI-compatible adapter can connect to an OpenAI-compatible server
