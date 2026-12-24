@@ -1,8 +1,10 @@
 """Fail-closed model routing for operator-verified free inference quotas."""
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
+from collections.abc import Awaitable, Callable
 from typing import Mapping
 
 from .contracts import (
@@ -35,6 +37,7 @@ class ModelRouter:
         providers: Mapping[tuple[str, str], ModelProvider],
         *,
         policy: RoutingPolicy | None = None,
+        quota_sources: Mapping[str, Callable[[], Awaitable[int]]] | None = None,
     ) -> None:
         self._registry = registry
         self._providers = {
@@ -50,6 +53,11 @@ class ModelRouter:
                 )
             self._provider_by_model[model_id] = provider
         self._policy = policy or RoutingPolicy()
+        self._quota_sources = {
+            provider.casefold(): source
+            for provider, source in (quota_sources or {}).items()
+        }
+        self._quota_lock = asyncio.Lock()
 
     async def health_check(self) -> bool:
         """Check local configuration only; never make a network/billable probe."""
@@ -58,6 +66,20 @@ class ModelRouter:
             is not None
             for record in self._registry.eligible(self._policy)
         )
+
+    async def _dispatch(
+        self, record, adapter: ModelProvider, request: ModelRequest
+    ) -> ModelResponse:
+        # No automatic provider/model fallback: continuation state, privacy,
+        # and quota semantics must remain explicit and auditable.
+        routed_request = replace(request, model=record.model_id)
+        response = await adapter.generate(routed_request)
+        if response.model.casefold() != record.model_id.casefold():
+            raise ModelProviderError(
+                ProviderErrorKind.UNKNOWN,
+                "provider returned a model ID different from the selected model",
+            )
+        return response
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         validate_request_shape(request)
@@ -101,21 +123,37 @@ class ModelRouter:
             )
             if adapter is None:
                 continue
+            if record.quota_refresh_required:
+                quota_source = self._quota_sources.get(record.provider.casefold())
+                if quota_source is None:
+                    continue
+                # Keep refresh, local reservation, and dispatch serialized so a
+                # stale quota snapshot cannot be reused by concurrent requests.
+                async with self._quota_lock:
+                    try:
+                        live_remaining = await quota_source()
+                        self._registry.refresh_free_quota(
+                            record.provider, record.model_id, live_remaining
+                        )
+                    except Exception:
+                        raise ModelProviderError(
+                            ProviderErrorKind.UNAVAILABLE,
+                            "live free-model quota could not be verified; dispatch blocked",
+                            retryable=True,
+                        ) from None
+                    reserved = self._registry.reserve_request(
+                        record.provider, record.model_id
+                    )
+                    if reserved is None:
+                        continue
+                    return await self._dispatch(record, adapter, request)
+
             reserved = self._registry.reserve_request(
                 record.provider, record.model_id
             )
             if reserved is None:
                 continue
-            # No automatic provider/model fallback: continuation state, privacy,
-            # and quota semantics must remain explicit and auditable.
-            routed_request = replace(request, model=record.model_id)
-            response = await adapter.generate(routed_request)
-            if response.model.casefold() != record.model_id.casefold():
-                raise ModelProviderError(
-                    ProviderErrorKind.UNKNOWN,
-                    "provider returned a model ID different from the selected model",
-                )
-            return response
+            return await self._dispatch(record, adapter, request)
 
         raise ModelProviderError(
             ProviderErrorKind.UNAVAILABLE,
