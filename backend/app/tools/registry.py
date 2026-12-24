@@ -193,6 +193,16 @@ class ModelToolRegistry:
                             "External operation outcome is uncertain; manual reconciliation is required.",
                         )
 
+        if registered.accepts_context and idempotency_key is None:
+            if not task_id or not owner_id:
+                return ModelToolExecutionResult(
+                    call.call_id, call.name, ModelToolExecutionStatus.DENIED,
+                    "Task identity is required for context-aware tool execution.",
+                )
+            idempotency_key = "aether:" + hashlib.sha256(
+                f"{task_id}:{call.call_id}".encode("utf-8")
+            ).hexdigest()
+
         decision = authorize_tool(registered.spec, authorization, call_id=call.call_id)
         if decision.decision is Decision.DENY:
             return ModelToolExecutionResult(
@@ -223,7 +233,8 @@ class ModelToolRegistry:
                     decision.reason,
                 )
         operation_started = False
-        if operation_repository is not None and idempotency_key is not None:
+        if (operation_repository is not None and idempotency_key is not None
+                and registered.spec.risk is not ToolRisk.READ_ONLY):
             try:
                 operation_repository.begin(
                     idempotency_key,
