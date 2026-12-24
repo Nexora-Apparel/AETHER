@@ -397,5 +397,3 @@ class ModelToolRegistry:
             call.call_id, call.name, ModelToolExecutionStatus.SUCCEEDED, output
         )
 
-            call.call_id, call.name, ModelToolExecutionStatus.SUCCEEDED, output
-        )
