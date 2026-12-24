@@ -61,6 +61,31 @@ class SQLiteUserRepositoryTests(unittest.TestCase):
             user.user_id,
         )
 
+    def test_ip_throttle_limits_repeated_failures_across_accounts(self):
+        repo = SQLiteUserRepository(
+            self.path,
+            max_failed_attempts=10,
+            max_ip_failed_attempts=2,
+            ip_lockout_duration=timedelta(minutes=5),
+        )
+        repo.create_user("first@example.com", "first password")
+        second = repo.create_user("second@example.com", "second password")
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        repo.authenticate("first@example.com", "wrong", now=now, client_ip="192.0.2.10")
+        repo.authenticate("first@example.com", "wrong", now=now, client_ip="192.0.2.10")
+        self.assertIsNone(repo.authenticate(
+            "second@example.com", "second password", now=now, client_ip="192.0.2.10",
+        ))
+        self.assertEqual(
+            repo.authenticate(
+                "second@example.com",
+                "second password",
+                now=now + timedelta(minutes=5),
+                client_ip="192.0.2.10",
+            ).user_id,
+            second.user_id,
+        )
+
     def test_recovery_code_resets_password_once_and_revokes_sessions(self):
         user = self.repo.create_user("recover@example.com", "old password")
         codes = self.repo.issue_recovery_codes(user.user_id, count=2)
