@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Mapping, Sequence
+from typing import Awaitable, Callable, Mapping, Sequence
 
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.models.contracts import (
@@ -28,6 +28,9 @@ from backend.app.tools.registry import (
     ModelToolExecutionStatus,
     ModelToolRegistry,
 )
+
+
+CheckpointCallback = Callable[[tuple[ModelMessage, ...], Mapping[str, object] | None, str | None], Awaitable[None]]
 
 
 class AgentRunStatus(StrEnum):
@@ -95,6 +98,7 @@ class ModelAgentLoop:
         task_id: str | None = None,
         owner_id: str | None = None,
         provider_state: Mapping[str, object] | None = None,
+        checkpoint_callback: CheckpointCallback | None = None,
     ) -> AgentRunResult:
         if self._approval_repository is not None and (
             not task_id or not owner_id
@@ -123,6 +127,8 @@ class ModelAgentLoop:
         output_tokens = 0
         cached_tokens = 0
         available_approvals = set(authorization.approved_tool_calls)
+        if checkpoint_callback is not None:
+            await checkpoint_callback(tuple(history), provider_state, None)
 
         for _ in range(self._max_turns):
             request = ModelRequest(
@@ -214,7 +220,9 @@ class ModelAgentLoop:
                     )
                 history.append(assistant_tool_message)
                 seen_call_ids.update(call_ids)
-                for call in calls:
+                for call_index, call in enumerate(calls):
+                    if checkpoint_callback is not None:
+                        await checkpoint_callback(tuple(history), provider_state, call.call_id)
                     if tool_calls_count >= self._max_tool_calls:
                         return self._result(
                             AgentRunStatus.TOOL_LIMIT_REACHED, history, results,
@@ -262,6 +270,14 @@ class ModelAgentLoop:
                         name=call.name,
                         tool_call_id=call.call_id,
                     ))
+                    if checkpoint_callback is not None:
+                        next_pending = (
+                            calls[call_index + 1].call_id
+                            if call_index + 1 < len(calls) else None
+                        )
+                        await checkpoint_callback(
+                            tuple(history), provider_state, next_pending
+                        )
                     if result.status is ModelToolExecutionStatus.FAILED:
                         return self._result(
                             AgentRunStatus.TOOL_FAILED, history, results,
@@ -277,6 +293,8 @@ class ModelAgentLoop:
                     cached_tokens, error_kind="missing_assistant_message",
                 )
             history.append(response_message)
+            if checkpoint_callback is not None:
+                await checkpoint_callback(tuple(history), provider_state, None)
             final_text = "".join(
                 part.text for part in response_message.content
                 if isinstance(part, TextPart)
@@ -303,6 +321,7 @@ class ModelAgentLoop:
         task_id: str | None = None,
         owner_id: str | None = None,
         provider_state: Mapping[str, object] | None = None,
+        checkpoint_callback: CheckpointCallback | None = None,
     ) -> AgentRunResult:
         """Execute one previously paused call under a fresh exact-call grant."""
         if not pending_tool_call_id.strip():
@@ -359,9 +378,11 @@ class ModelAgentLoop:
             name=call.name,
             tool_call_id=call.call_id,
         ))
+        if checkpoint_callback is not None:
+            await checkpoint_callback(tuple(history), provider_state, None)
         return await self.run(
             history, authorization=authorization, task_id=task_id, owner_id=owner_id,
-            provider_state=provider_state,
+            provider_state=provider_state, checkpoint_callback=checkpoint_callback,
         )
 
     @staticmethod
