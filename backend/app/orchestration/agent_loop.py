@@ -288,7 +288,7 @@ class ModelAgentLoop:
         result = await self._tools.execute(call, authorization=authorization)
         if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
             return self._result(
-                AgentRunStatus.APPROVAL_REQUIRED, history, [result], 0, 0, 0, 0, 0,
+                AgentRunStatus.APPROVAL_REQUIRED, history, [result], 0, 1, 0, 0, 0,
                 pending_tool=result,
             )
         if result.status is ModelToolExecutionStatus.FAILED:
