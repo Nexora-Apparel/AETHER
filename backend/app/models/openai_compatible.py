@@ -170,8 +170,10 @@ class OpenAICompatibleChatProvider:
 
     @staticmethod
     def _serialize_message(message: ModelMessage) -> dict[str, Any]:
-        if all(isinstance(part, TextPart) for part in message.content):
-            content: Any = "".join(part.text for part in message.content if isinstance(part, TextPart))
+        if not message.content and message.tool_calls:
+            content: Any = None
+        elif all(isinstance(part, TextPart) for part in message.content):
+            content = "".join(part.text for part in message.content if isinstance(part, TextPart))
         else:
             content = []
             for part in message.content:
