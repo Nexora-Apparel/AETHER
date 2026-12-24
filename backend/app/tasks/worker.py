@@ -80,6 +80,25 @@ class TaskWorker:
                 claim.task.task_id, claim.worker_id, claim.token
             )
 
+    async def run_forever(
+        self,
+        stop_event: asyncio.Event,
+        *,
+        idle_poll_interval: float = 2.0,
+    ) -> None:
+        """Poll until stopped; cancellation propagates to the active handler."""
+        if idle_poll_interval <= 0:
+            raise ValueError("idle_poll_interval must be positive")
+        while not stop_event.is_set():
+            outcome = await self.run_once()
+            if outcome is WorkerOutcome.IDLE:
+                try:
+                    await asyncio.wait_for(
+                        stop_event.wait(), timeout=idle_poll_interval
+                    )
+                except TimeoutError:
+                    pass
+
     async def _execute_claim(
         self, claim: TaskLeaseClaim, running: TaskRecord
     ) -> WorkerOutcome:
@@ -89,12 +108,10 @@ class TaskWorker:
             done, _ = await asyncio.wait(
                 {work, heartbeat}, return_when=asyncio.FIRST_COMPLETED
             )
-            if heartbeat in done:
-                lease_valid = heartbeat.result()
-                if not lease_valid:
-                    work.cancel()
-                    await asyncio.gather(work, return_exceptions=True)
-                    return WorkerOutcome.LEASE_LOST
+            if heartbeat in done and not heartbeat.result():
+                work.cancel()
+                await asyncio.gather(work, return_exceptions=True)
+                return WorkerOutcome.LEASE_LOST
 
             heartbeat.cancel()
             await asyncio.gather(heartbeat, return_exceptions=True)
@@ -144,9 +161,7 @@ class TaskWorker:
     def _transition(
         self, claim: TaskLeaseClaim, target: TaskStatus, reason: str
     ) -> TaskRecord | None:
-        current = self._repository.get(
-            claim.task.task_id, owner_id=claim.owner_id
-        )
+        current = self._repository.get(claim.task.task_id, owner_id=claim.owner_id)
         if current is None:
             return None
         return self._repository.transition_claimed(
