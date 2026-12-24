@@ -236,3 +236,22 @@ The provider-neutral model loop in `backend/app/orchestration/agent_loop.py`
 bounds model turns, tool-call count, and tool-result size. It is in-process and
 does not yet persist conversation checkpoints. The typed registry and local
 worker are not sandboxes; only trusted application-owned handlers may run.
+
+
+## Encrypted agent checkpoints
+
+`backend/app/persistence/sqlite_checkpoints.py` encrypts JSON checkpoint
+payloads with AES-256-GCM using the vetted `cryptography` package. The
+256-bit key is supplied by local configuration, is not persisted by the
+repository, and must be backed up offline by the operator. A fresh 96-bit
+nonce is generated for each save. Owner ID, task ID, and checkpoint version
+are authenticated as associated data, and optimistic version checks prevent
+stale writers from replacing newer checkpoints. Ciphertext tampering or use
+of the wrong key fails authentication.
+
+The database file remains protected by local filesystem permissions, but
+encryption does not protect a running process after its key is loaded into
+memory. Losing the key makes checkpoints unrecoverable. Key rotation, secure
+key recovery, and integration with the worker/API are not yet implemented;
+do not store production private conversations until those controls are
+designed and tested.
