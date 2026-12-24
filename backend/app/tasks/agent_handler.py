@@ -17,9 +17,10 @@ AuthorizationFactory = Callable[[TaskExecutionContext], AuthorizationContext]
 class AgentTaskHandler:
     """Connect task execution to model orchestration and encrypted checkpoints.
 
-    The loop and approval repository must share the same SQLite database. The
-    checkpoint store encrypts conversation state; this adapter saves at the end
-    of each bounded run, not after every individual model/tool sub-step.
+    The loop, approval repository, and operation ledger must share the same
+    SQLite database. The checkpoint store encrypts conversation state; the
+    loop's checkpoint callback persists before provider calls, before pending
+    approvals, and after tool results, then this adapter saves the final state.
     """
 
     def __init__(
