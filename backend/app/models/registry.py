@@ -1,7 +1,7 @@
 """Validated, provider-neutral model registry and zero-budget routing policy.
 
-The registry stores capabilities and operator-supplied cost/quota facts. It does
-not assume that open weights, a free signup, or a free trial means free inference.
+The registry stores model capabilities, verified cost metadata, and cached quotas
+that may be refreshed from an authoritative provider endpoint before dispatch.
 No provider model IDs, prices, or quotas are hard-coded here.
 """
 from __future__ import annotations
@@ -59,6 +59,10 @@ class ModelRecord:
             raise ValueError("max_output_tokens must be positive")
         if self.free_tier_verified and self.cost_class is not CostClass.FREE:
             raise ValueError("verified free tier requires cost_class=FREE")
+        if self.quota_refresh_required and (
+            self.cost_class is not CostClass.FREE or not self.free_tier_verified
+        ):
+            raise ValueError("live quota refresh requires a verified free model")
         if self.cost_class is CostClass.LOCAL and not self.local_execution:
             raise ValueError("local cost class requires local_execution=True")
         if self.local_execution and self.cost_class is not CostClass.LOCAL:
