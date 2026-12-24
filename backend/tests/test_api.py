@@ -59,6 +59,28 @@ class AetherApiTests(unittest.TestCase):
         )
         self.assertEqual(second.status_code, 409)
 
+    def test_task_submission_is_rate_limited_without_unbounded_queue_growth(self):
+        token = self.bootstrap_and_login()
+        headers = {"Authorization": f"Bearer {token}"}
+        for index in range(5):
+            created = self.client.post(
+                "/v1/tasks",
+                headers=headers,
+                json={"title": f"Task {index + 1}"},
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+        limited = self.client.post(
+            "/v1/tasks",
+            headers=headers,
+            json={"title": "Task beyond per-minute limit"},
+        )
+        self.assertEqual(limited.status_code, 429, limited.text)
+        self.assertEqual(limited.headers["retry-after"], "60")
+        self.assertEqual(
+            limited.json()["detail"],
+            "Task queue capacity or submission rate limit reached",
+        )
+
     def test_task_endpoints_require_authentication_and_are_owner_scoped(self):
         unauthorized = self.client.post("/v1/tasks", json={"title": "No auth"})
         self.assertEqual(unauthorized.status_code, 401, unauthorized.text)
