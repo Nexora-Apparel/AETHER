@@ -489,3 +489,32 @@ This is the target structure, not a requirement to create every directory before
 7. Design vault cryptography and recovery before accepting private uploads.
 
 **Current implementation status:** architecture baseline only. No backend, Android application, model provider, database, or vault is claimed to be implemented by this document.
+
+
+## 20. Current implementation snapshot (2026-12-24)
+
+The following foundations have been committed and checked into the repository:
+
+- `backend/app/models/contracts.py`: provider-neutral request, response, capability, usage, tool-call, and normalized error contracts.
+- `backend/app/models/registry.py`: model metadata and strict zero-budget eligibility filtering.
+- `backend/app/models/mock_provider.py`: deterministic offline provider for development and tests.
+- `backend/app/models/openai_compatible.py`: standard-library HTTP adapter for endpoints that implement the OpenAI-compatible Chat Completions contract. This is not a universal adapter for native OpenAI Responses, Anthropic Messages, or Gemini APIs.
+- `backend/app/tasks/state.py`: validated task state transitions, append-only in-memory event history, and optimistic version checks. Durable database persistence is not yet connected.
+- `backend/app/tools/policy.py`: fail-closed authorization decisions; this policy layer does not execute tools.
+- `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
+- `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
+- `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
+
+**Verified CI:** GitHub Actions run [51588158411](https://github.com/Nexora-Apparel/AETHER/actions/runs/51588158411) completed successfully on Python 3.11. It compiled the backend and ran **32 unit tests**, all passing.
+
+### Remaining blockers before a usable application
+
+- No FastAPI application or authentication flow.
+- No database-backed task/event persistence or worker.
+- No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
+- No real tool executor or isolated coding/browser sandbox.
+- No memory service or encrypted vault implementation.
+- No Android client.
+- No production deployment or verified always-free hosting plan.
+
+The next implementation sequence is database-independent orchestration interfaces and persistence contracts, followed by a minimal API and local SQLite development path. PostgreSQL and hosting are production decisions and must not introduce a paid dependency.
