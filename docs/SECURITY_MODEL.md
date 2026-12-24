@@ -255,3 +255,20 @@ memory. Losing the key makes checkpoints unrecoverable. Key rotation, secure
 key recovery, and integration with the worker/API are not yet implemented;
 do not store production private conversations until those controls are
 designed and tested.
+
+
+## Persistent approval records
+
+`backend/app/persistence/sqlite_approvals.py` stores pending approvals without
+storing raw tool arguments. Each record binds the owner, task, tool name,
+provider call ID, SHA-256 digest of canonical JSON arguments, and expiry.
+Approval can be granted only while the task is waiting for approval; a grant
+can be consumed only while the task is running. Consumption is an atomic
+one-time state transition, and changed arguments or replayed calls do not
+match the stored digest/identifier. Requests for queued or terminal tasks are
+rejected.
+
+This is a persistence primitive, not yet an authenticated API workflow or
+worker integration. The encrypted checkpoint is the source for displaying
+the pending action; do not expose the argument digest as if it were a human
+review summary.
