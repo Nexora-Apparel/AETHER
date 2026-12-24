@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
-from backend.app.persistence.sqlite_approvals import ApprovalConflict, SQLiteApprovalRepository
+from backend.app.persistence.sqlite_approvals import ApprovalConflict, ApprovalStatus, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
@@ -369,14 +369,13 @@ def create_app(
         checkpoint = checkpoint_store.load(task_id, owner_id=user.user_id)
         if checkpoint is None:
             raise HTTPException(status_code=409, detail="Pending action checkpoint is unavailable")
-        calls = {
-            call.call_id: call
-            for message in checkpoint.messages
-            for call in message.tool_calls
-        }
+        all_calls = [
+            call for message in checkpoint.messages for call in message.tool_calls
+        ]
         items = []
         for record in records:
-            call = calls.get(record.call_id)
+            matches = [call for call in all_calls if call.call_id == record.call_id]
+            call = matches[0] if len(matches) == 1 else None
             if call is None or not request.app.state.approvals.matches_call(
                 record,
                 tool_name=call.name,
@@ -481,8 +480,11 @@ def create_app(
         record = request.app.state.approvals.get(approval_id, owner_id=user.user_id)
         if record is None or record.task_id != task_id:
             raise HTTPException(status_code=404, detail="Approval not found")
-        if not request.app.state.approvals.reject(approval_id, owner_id=user.user_id):
-            raise HTTPException(status_code=409, detail="Approval is no longer pending")
+        if task.version != payload.expected_version:
+            raise HTTPException(status_code=409, detail="Task version conflict")
+        if record.status is not ApprovalStatus.REJECTED:
+            if not request.app.state.approvals.reject(approval_id, owner_id=user.user_id):
+                raise HTTPException(status_code=409, detail="Approval is no longer pending")
         try:
             updated = request.app.state.tasks.transition(
                 task_id,
