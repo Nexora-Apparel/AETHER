@@ -7,6 +7,7 @@ from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_tool_operations import (
     SQLiteToolOperationRepository,
     ToolOperationConflict,
+    ToolOperationError,
     ToolOperationIntegrityError,
     ToolOperationStatus,
 )
@@ -100,15 +101,15 @@ class SQLiteToolOperationRepositoryTests(unittest.TestCase):
 
     def test_owner_scope_and_wrong_encryption_key_fail_closed(self):
         self.begin()
-        with self.assertRaises(ToolOperationError):
+        self.repository.complete(
+            "aether-idempotency-1", "secret result", owner_id="owner-1"
+        )
+        with self.assertRaises(ToolOperationConflict):
             self.repository.lookup(
                 "aether-idempotency-1",
                 **{**self.identity, "owner_id": "owner-2"},
             )
         wrong_key = SQLiteToolOperationRepository(self.database, b"x" * 32)
-        self.repository.complete(
-            "aether-idempotency-1", "secret result", owner_id="owner-1"
-        )
         with self.assertRaises(ToolOperationIntegrityError):
             wrong_key.lookup("aether-idempotency-1", **self.identity)
 
