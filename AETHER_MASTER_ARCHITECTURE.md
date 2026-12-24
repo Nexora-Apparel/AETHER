@@ -505,6 +505,7 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/tasks/state.py`: validated task state transitions, event history, and optimistic version checks.
 - `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, atomic worker leases, heartbeat, expired-lease recovery, and cancellation invalidation. It is for single-instance development, not multi-instance production.
 - `backend/app/persistence/sqlite_checkpoints.py`: owner-scoped AES-256-GCM encrypted JSON checkpoints with authenticated task/owner/version metadata, optimistic concurrency, ciphertext integrity checks, and operator-supplied key material. Key rotation and worker/API integration remain outstanding.
+- `backend/app/persistence/sqlite_approvals.py`: persistent one-time approvals bound to task owner, task state, tool name, provider call ID, canonical argument digest, and expiry; approval is atomically consumed once during RUNNING execution. Authenticated API and worker integration remain outstanding.
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
 - `backend/app/identity/sessions.py`: high-entropy opaque session token issuance, digesting, and expiry checks.
 - `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
@@ -530,4 +531,4 @@ The following foundations have been committed and checked into the repository:
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
-The next implementation sequence is durable orchestration integration: connect the typed encrypted checkpoint store to worker execution, add persistent approval records and API approval endpoints, then add authenticated task event streaming. The model loop is currently in-process and does not yet survive a process restart. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
+The next implementation sequence is durable orchestration integration: connect the typed encrypted checkpoint store to worker execution, wire the persistent approval repository into the worker and add authenticated API approval endpoints, then add authenticated task event streaming. The model loop is currently in-process and does not yet survive a process restart. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
