@@ -116,11 +116,18 @@ class SQLiteTaskRepository:
                 )
 
     def create(
-        self, title: str, *, owner_id: str, data_class: str = "confidential"
+        self,
+        title: str,
+        *,
+        owner_id: str,
+        data_class: str = "confidential",
+        initial_status: TaskStatus = TaskStatus.QUEUED,
     ) -> TaskRecord:
         if not owner_id.strip():
             raise ValueError("owner_id must not be empty")
-        task = TaskRecord.create(title, data_class=data_class)
+        task = TaskRecord.create(
+            title, data_class=data_class, initial_status=initial_status
+        )
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
@@ -143,6 +150,7 @@ class SQLiteTaskRepository:
         max_active_tasks: int = 10,
         max_created_per_minute: int = 5,
         data_class: str = "confidential",
+        initial_status: TaskStatus = TaskStatus.QUEUED,
         now: datetime | None = None,
     ) -> TaskRecord:
         """Atomically enforce per-owner queue and submission limits."""
@@ -171,7 +179,9 @@ class SQLiteTaskRepository:
             ).fetchone()[0]
             if recent_count >= max_created_per_minute:
                 raise TaskCapacityExceeded("task submission rate limit reached")
-            task = TaskRecord.create(title, data_class=data_class)
+            task = TaskRecord.create(
+                title, data_class=data_class, initial_status=initial_status
+            )
             connection.execute(
                 """INSERT INTO tasks
                    (task_id, owner_id, title, data_class, status, version, created_at, updated_at)
