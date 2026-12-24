@@ -72,6 +72,17 @@ class ControlPanelTests(unittest.TestCase):
                 self.assertEqual(worker.headers["service-worker-allowed"], "/")
                 self.assertIn('url.pathname.startsWith("/v1/")', worker.text)
 
+    def test_codespaces_environment_is_private_and_phone_browser_ready(self):
+        root = Path(__file__).resolve().parents[2]
+        config = json.loads((root / ".devcontainer" / "devcontainer.json").read_text())
+        self.assertEqual(config["forwardPorts"], [8000])
+        self.assertEqual(config["portsAttributes"]["8000"]["visibility"], "private")
+        self.assertEqual(config["portsAttributes"]["8000"]["onAutoForward"], "openBrowser")
+        self.assertIn("scripts/codespaces_prepare.py", config["postCreateCommand"])
+        self.assertIn("scripts/codespaces_start.sh", config["postStartCommand"])
+        self.assertTrue((root / "scripts" / "codespaces_prepare.py").is_file())
+        self.assertTrue((root / "scripts" / "codespaces_start.sh").is_file())
+
     def test_control_panel_does_not_expose_api_documentation(self):
         with tempfile.TemporaryDirectory() as directory:
             app = create_app(database_path=Path(directory) / "panel.sqlite3")
