@@ -94,6 +94,36 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
             SQLiteCheckpointRepository(self.database, b"c" * 32)
         )
 
+    async def test_missing_encrypted_instruction_never_falls_back_to_short_title(self):
+        task = self.tasks.create(
+            "Short metadata title",
+            owner_id="owner-1",
+            data_class="public",
+            initial_status=TaskStatus.PAUSED,
+        )
+        task = self.tasks.transition(
+            task.task_id, TaskStatus.QUEUED,
+            owner_id="owner-1", expected_version=0,
+        )
+        task = self.tasks.transition(
+            task.task_id, TaskStatus.PLANNING,
+            owner_id="owner-1", expected_version=1,
+        )
+        task = self.tasks.transition(
+            task.task_id, TaskStatus.RUNNING,
+            owner_id="owner-1", expected_version=2,
+        )
+        inputs = SQLiteTaskInputRepository(self.database, b"i" * 32)
+        provider = ScriptedProvider(final_response("Should never run."))
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model")
+        handler = AgentTaskHandler(
+            loop, self.checkpoints, model="test-model",
+            task_input_repository=inputs,
+        )
+        with self.assertRaisesRegex(ValueError, "encrypted task instruction is missing"):
+            await handler(TaskExecutionContext(task, "owner-1"))
+        self.assertEqual(provider.requests, [])
+
     async def test_handler_uses_encrypted_long_form_task_instruction(self):
         task = self.tasks.create(
             "Short task title", owner_id="owner-1", data_class="public"
