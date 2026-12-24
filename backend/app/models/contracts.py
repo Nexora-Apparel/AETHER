@@ -170,8 +170,8 @@ def validate_request_shape(request: ModelRequest) -> None:
         raise ValueError("at least one message is required")
     if request.max_output_tokens is not None and request.max_output_tokens <= 0:
         raise ValueError("max_output_tokens must be positive")
-    if request.data_class not in {"public", "internal", "confidential", "secret"}:
-        raise ValueError("data_class must be public, internal, confidential, or secret")
+    if request.data_class not in {"public", "internal", "confidential"}:
+        raise ValueError("data_class must be public, internal, or confidential; secrets are not model input")
     if request.temperature is not None and not 0 <= request.temperature <= 2:
         raise ValueError("temperature must be between 0 and 2")
     names = [tool.name for tool in request.tools]
