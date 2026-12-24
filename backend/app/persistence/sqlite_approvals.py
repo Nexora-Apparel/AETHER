@@ -140,11 +140,13 @@ class SQLiteApprovalRepository:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             task = connection.execute(
-                "SELECT task_id FROM tasks WHERE task_id = ? AND owner_id = ?",
+                "SELECT task_id, status FROM tasks WHERE task_id = ? AND owner_id = ?",
                 (task_id, owner_id),
             ).fetchone()
             if task is None:
                 raise ApprovalError("task not found for this owner")
+            if task["status"] not in {"running", "waiting_for_approval"}:
+                raise ApprovalError("task is not in a state that can request approval")
             existing = connection.execute(
                 """SELECT * FROM tool_approvals
                    WHERE task_id = ? AND tool_name = ? AND call_id = ?""",
