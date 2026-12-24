@@ -17,7 +17,7 @@ Security is a system property. A prompt saying "be secure" is not a security con
 | Confidential | Chats, task descriptions, drafts, personal documents, private correspondence | Default model-request classification; local/private provider only |
 | Secret | Passwords, API tokens, refresh tokens, private keys, vault key material | Never place in ordinary model context or logs |
 
-Every task and stored object must carry an owner ID and classification. The current model contract carries a request-level `data_class`; it defaults to `confidential`, and the model router checks it against the selected model's accepted data classes. Task-level classification, user controls, and automatic content classification are not yet implemented. Secrets must still be filtered before model context construction. Access checks must happen server-side on every read and mutation.
+Every task and stored object must carry an owner ID and classification. The current model contract carries a request-level `data_class`; it defaults to `confidential`, and the model router checks it against the selected model's accepted data classes. Task-level classification is persisted and exposed through the authenticated task API, defaulting to confidential; users may explicitly opt a task into public routing. Automatic content classification and a dedicated user-interface control are not yet implemented. Secrets must still be filtered before model context construction. The OpenAI-compatible remote adapter independently defaults to accepting only public requests; local loopback endpoints accept public, internal, and confidential requests unless configured more narrowly. Access checks must happen server-side on every read and mutation.
 
 ## 3. Threat actors and trust boundaries
 
