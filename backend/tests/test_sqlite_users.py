@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.app.persistence.sqlite_users import SQLiteUserRepository
@@ -44,10 +44,10 @@ class SQLiteUserRepositoryTests(unittest.TestCase):
         repo = SQLiteUserRepository(
             self.path,
             max_failed_attempts=2,
-            lockout_duration=__import__("datetime").timedelta(minutes=5),
+            lockout_duration=timedelta(minutes=5),
         )
         user = repo.create_user("locked@example.com", "correct password")
-        now = __import__("datetime").datetime(2026, 12, 24, tzinfo=__import__("datetime").timezone.utc)
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
         self.assertIsNone(repo.authenticate("locked@example.com", "wrong", now=now))
         self.assertIsNone(repo.authenticate("locked@example.com", "wrong", now=now))
         self.assertIsNone(repo.authenticate("locked@example.com", "correct password", now=now))
@@ -55,7 +55,7 @@ class SQLiteUserRepositoryTests(unittest.TestCase):
             repo.authenticate(
                 "locked@example.com",
                 "correct password",
-                now=now + __import__("datetime").timedelta(minutes=5),
+                now=now + timedelta(minutes=5),
             ).user_id,
             user.user_id,
         )
