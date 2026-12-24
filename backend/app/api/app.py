@@ -22,6 +22,12 @@ from backend.app.persistence.sqlite_approvals import ApprovalConflict, SQLiteApp
 from backend.app.persistence.sqlite_checkpoints import CheckpointError, SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskCapacityExceeded
+from backend.app.persistence.sqlite_tool_operations import (
+    SQLiteToolOperationRepository,
+    ToolOperationConflict,
+    ToolOperationError,
+    ToolOperationStatus,
+)
 from backend.app.persistence.sqlite_users import SQLiteUserRepository, UserRecord
 from backend.app.tasks.worker import TaskWorker
 from backend.app.tasks.state import (
@@ -66,6 +72,17 @@ class ResumeTaskInput(StrictModel):
 
 
 class ApprovalActionInput(StrictModel):
+    expected_version: int = Field(ge=0)
+
+
+class ReconcileSucceededInput(StrictModel):
+    confirmed: Literal[True]
+    expected_version: int = Field(ge=0)
+    result: str = Field(max_length=262_144)
+
+
+class ReconcileNotExecutedInput(StrictModel):
+    confirmed: Literal[True]
     expected_version: int = Field(ge=0)
 
 
@@ -117,13 +134,20 @@ def create_app(
         checkpoint_key if checkpoint_key is not None
         else os.environ.get("AETHER_CHECKPOINT_KEY")
     )
+    decoded_checkpoint_key = (
+        decode_checkpoint_key(configured_checkpoint_key)
+        if configured_checkpoint_key else None
+    )
     checkpoints = (
         AgentCheckpointStore(
-            SQLiteCheckpointRepository(
-                db_path, decode_checkpoint_key(configured_checkpoint_key)
-            )
+            SQLiteCheckpointRepository(db_path, decoded_checkpoint_key)
         )
-        if configured_checkpoint_key
+        if decoded_checkpoint_key is not None
+        else None
+    )
+    operations = (
+        SQLiteToolOperationRepository(db_path, decoded_checkpoint_key)
+        if decoded_checkpoint_key is not None
         else None
     )
 
@@ -154,6 +178,7 @@ def create_app(
     app.state.tasks = tasks
     app.state.approvals = approvals
     app.state.checkpoints = checkpoints
+    app.state.operations = operations
     app.state.worker = worker
     app.state.bootstrap_token = configured_bootstrap
 
