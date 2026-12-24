@@ -88,6 +88,14 @@ class ModelAgentLoop:
         if not history:
             raise ValueError("at least one conversation message is required")
         results: list[ModelToolExecutionResult] = []
+        seen_call_ids = {
+            call.call_id
+            for message in history
+            for call in message.tool_calls
+        }
+        seen_call_ids.update(
+            message.tool_call_id for message in history if message.tool_call_id is not None
+        )
         model_calls = 0
         tool_calls_count = 0
         input_tokens = 0
@@ -147,6 +155,13 @@ class ModelAgentLoop:
                         model_calls, tool_calls_count, input_tokens, output_tokens,
                         cached_tokens,
                     )
+                call_ids = [call.call_id for call in calls]
+                if len(call_ids) != len(set(call_ids)) or seen_call_ids.intersection(call_ids):
+                    return self._result(
+                        AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                        model_calls, tool_calls_count, input_tokens, output_tokens,
+                        cached_tokens, error_kind="reused_tool_call_id",
+                    )
                 if response_message is not None and response_message.role is not MessageRole.ASSISTANT:
                     return self._result(
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
@@ -171,6 +186,7 @@ class ModelAgentLoop:
                         cached_tokens, error_kind="malformed_tool_call",
                     )
                 history.append(assistant_tool_message)
+                seen_call_ids.update(call_ids)
                 for call in calls:
                     if tool_calls_count >= self._max_tool_calls:
                         return self._result(
