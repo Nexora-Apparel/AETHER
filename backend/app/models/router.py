@@ -82,7 +82,7 @@ class ModelRouter:
         )
         candidates = self._registry.eligible(
             self._policy,
-            required_data_class=DataClass.PUBLIC,
+            required_data_class=DataClass(request.data_class),
             required_context_tokens=required_context,
             require_tool_calling=bool(request.tools),
             require_vision=image_required,
