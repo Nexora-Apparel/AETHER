@@ -11,16 +11,16 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Cost-aware model registry that rejects paid, unknown-cost, unverified, and exhausted-quota models under the strict zero-budget policy.
 - Deterministic mock provider for offline tests.
 - Standard-library OpenAI-compatible Chat Completions adapter.
+- FastAPI HTTP API for first-account bootstrap, login, session refresh/logout, recovery-code rotation/recovery, and owner-scoped task create/list/read/cancel.
 - SQLite task/event repository for local single-instance development, with owner scoping and private database-file permissions.
 - Versioned scrypt password hashing and opaque session-token primitives.
 - SQLite persistence for task events and hashed sessions, including atomic token rotation and revocation.
 - Local account persistence with scrypt password verifiers, persistent login throttling, one-time recovery codes, and session invalidation on password recovery.
-- Standard-library OpenAI-compatible Chat Completions adapter.
 - Guarded task lifecycle state machine with event history and optimistic version checks.
 - Fail-closed tool authorization policy.
 - Automated Python compile and unit-test workflow.
 
-The FastAPI application, account/login endpoints, production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and real tool execution sandbox are **not implemented yet**. SQLite persistence currently covers task records/events and hashed sessions for local single-instance development only.
+The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, task worker, and real tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
 
 ## Hard operating constraint: ₦0
 
@@ -37,7 +37,7 @@ See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
 
 ## Run tests locally
 
-Requires Python 3.11 or newer. The current test suite uses only the Python standard library.
+Requires Python 3.11 or newer. Install the small API/test dependencies with `python -m pip install -e '.[dev]'` before running tests.
 
 ```bash
 python -m compileall -q backend
