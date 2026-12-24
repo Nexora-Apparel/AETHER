@@ -25,6 +25,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - AES-256-GCM encrypted, owner-scoped checkpoint persistence with optimistic versioning and integrity checks, plus typed conversation serialization; key management remains operator-controlled.
 - Persistent exact-call approval records with owner/task scoping, argument digests, expiry, and atomic one-time consumption.
 - Authenticated task approval, rejection, and safe requeue endpoints that verify the encrypted pending action before approval.
+- Phone-first local mock-worker launcher (`scripts/run_local_mock_worker.sh`) for a zero-cost end-to-end smoke test; it is deterministic, not real model inference.
 - Automated Python compile and unit-test workflow.
 
 The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. The worker and model-driven tool loop are local library components; checkpoint persistence is now implemented as an encrypted local repository, but worker integration, approval resumption, key rotation, and managed-service integration are not yet implemented. The in-process tool runtime and model tool registry are not OS/container sandboxes and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
