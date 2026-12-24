@@ -21,6 +21,9 @@ from backend.app.orchestration.serialization import ConversationSerializationErr
 from backend.app.persistence.sqlite_approvals import ApprovalConflict, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import CheckpointError, SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
+from backend.app.persistence.sqlite_memory import (
+    MemoryConflict, MemoryError, MemoryKind, MemorySensitivity, SQLiteMemoryRepository,
+)
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskCapacityExceeded
 from backend.app.persistence.sqlite_tool_operations import (
     SQLiteToolOperationRepository,
@@ -61,6 +64,28 @@ class RecoveryInput(StrictModel):
 class CreateTaskInput(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     data_class: Literal["public", "internal", "confidential"] = "confidential"
+
+
+class CreateMemoryInput(StrictModel):
+    kind: Literal["semantic", "episodic", "procedural"]
+    sensitivity: Literal["public", "internal", "confidential"] = "confidential"
+    title: str = Field(min_length=1, max_length=512)
+    content: str = Field(min_length=1, max_length=65_536)
+    source: str = Field(min_length=1, max_length=256)
+    provenance: str = Field(min_length=1, max_length=2048)
+    share_with_model: bool = False
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class UpdateMemoryInput(StrictModel):
+    expected_version: int = Field(ge=0)
+    sensitivity: Literal["public", "internal", "confidential"]
+    title: str = Field(min_length=1, max_length=512)
+    content: str = Field(min_length=1, max_length=65_536)
+    source: str = Field(min_length=1, max_length=256)
+    provenance: str = Field(min_length=1, max_length=2048)
+    share_with_model: bool
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class CancelTaskInput(StrictModel):
@@ -114,6 +139,23 @@ def _task_payload(task: TaskRecord) -> dict[str, Any]:
     }
 
 
+def _memory_payload(record) -> dict[str, Any]:
+    return {
+        "memory_id": record.memory_id,
+        "kind": record.kind.value,
+        "sensitivity": record.sensitivity.value,
+        "title": record.title,
+        "content": record.content,
+        "source": record.source,
+        "provenance": record.provenance,
+        "share_with_model": record.share_with_model,
+        "retention_until": record.retention_until,
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+        "version": record.version,
+    }
+
+
 def create_app(
     *,
     database_path: str | Path | None = None,
@@ -150,6 +192,11 @@ def create_app(
         if decoded_checkpoint_key is not None
         else None
     )
+    memory = (
+        SQLiteMemoryRepository(db_path, decoded_checkpoint_key)
+        if decoded_checkpoint_key is not None
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -179,6 +226,7 @@ def create_app(
     app.state.approvals = approvals
     app.state.checkpoints = checkpoints
     app.state.operations = operations
+    app.state.memory = memory
     app.state.worker = worker
     app.state.bootstrap_token = configured_bootstrap
 
@@ -583,6 +631,116 @@ def create_app(
                 detail="External operation does not match its encrypted checkpoint",
             )
         return matches[0]
+
+    def require_memory_repository(request: Request):
+        repository = request.app.state.memory
+        if repository is None:
+            raise HTTPException(
+                status_code=503,
+                detail="AETHER_CHECKPOINT_KEY is required for encrypted memory",
+            )
+        return repository
+
+    @app.post("/v1/memory", status_code=201)
+    def create_memory(
+        payload: CreateMemoryInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        repository = require_memory_repository(request)
+        try:
+            record = repository.create(
+                owner_id=user.user_id,
+                kind=payload.kind,
+                sensitivity=payload.sensitivity,
+                title=payload.title,
+                content=payload.content,
+                source=payload.source,
+                provenance=payload.provenance,
+                share_with_model=payload.share_with_model,
+                retention_days=payload.retention_days,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return {"memory": _memory_payload(record)}
+
+    @app.get("/v1/memory")
+    def list_memory(
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        kind: Literal["semantic", "episodic", "procedural"] | None = None,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        repository = require_memory_repository(request)
+        records = repository.list_for_owner(
+            owner_id=user.user_id, limit=limit, offset=offset, kind=kind
+        )
+        return {"items": [_memory_payload(item) for item in records]}
+
+    @app.get("/v1/memory/{memory_id}")
+    def get_memory(
+        memory_id: str,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        repository = require_memory_repository(request)
+        record = repository.get(memory_id, owner_id=user.user_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Memory record not found")
+        return {"memory": _memory_payload(record)}
+
+    @app.put("/v1/memory/{memory_id}")
+    def update_memory(
+        memory_id: str,
+        payload: UpdateMemoryInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        repository = require_memory_repository(request)
+        try:
+            record = repository.update(
+                memory_id,
+                owner_id=user.user_id,
+                expected_version=payload.expected_version,
+                title=payload.title,
+                content=payload.content,
+                source=payload.source,
+                provenance=payload.provenance,
+                sensitivity=payload.sensitivity,
+                share_with_model=payload.share_with_model,
+                retention_days=payload.retention_days,
+            )
+        except MemoryConflict:
+            raise HTTPException(status_code=409, detail="Memory version conflict") from None
+        except MemoryError:
+            raise HTTPException(status_code=404, detail="Memory record not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return {"memory": _memory_payload(record)}
+
+    @app.delete("/v1/memory/{memory_id}")
+    def delete_memory(
+        memory_id: str,
+        request: Request,
+        expected_version: int = Query(ge=0),
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        repository = require_memory_repository(request)
+        try:
+            deleted = repository.delete(
+                memory_id, owner_id=user.user_id, expected_version=expected_version
+            )
+        except MemoryConflict:
+            raise HTTPException(status_code=409, detail="Memory version conflict") from None
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Memory record not found")
+        return {"deleted": True, "memory_id": memory_id}
 
     @app.get("/v1/tasks/{task_id}/operations")
     def list_task_operations(
