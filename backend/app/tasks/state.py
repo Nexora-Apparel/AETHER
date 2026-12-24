@@ -84,26 +84,39 @@ class TaskRecord:
     events: tuple[TaskEvent, ...] = ()
 
     @classmethod
-    def create(cls, title: str, *, data_class: str = "confidential") -> "TaskRecord":
+    def create(
+        cls,
+        title: str,
+        *,
+        data_class: str = "confidential",
+        initial_status: TaskStatus = TaskStatus.QUEUED,
+    ) -> "TaskRecord":
         clean_title = title.strip()
         if not clean_title:
             raise ValueError("task title must not be empty")
         if data_class not in {"public", "internal", "confidential"}:
             raise ValueError("task data_class must be public, internal, or confidential")
+        if initial_status not in {TaskStatus.QUEUED, TaskStatus.PAUSED}:
+            raise ValueError("tasks may only be created queued or paused")
         now = datetime.now(timezone.utc)
         task_id = str(uuid4())
         event = TaskEvent(
             event_id=str(uuid4()),
             task_id=task_id,
             from_status=None,
-            to_status=TaskStatus.QUEUED,
+            to_status=initial_status,
             occurred_at=now,
-            reason="task created",
+            reason=(
+                "task created"
+                if initial_status is TaskStatus.QUEUED
+                else "task created paused for encrypted input"
+            ),
         )
         return cls(
             task_id=task_id,
             title=clean_title,
             data_class=data_class,
+            status=initial_status,
             created_at=now,
             updated_at=now,
             events=(event,),
