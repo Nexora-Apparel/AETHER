@@ -202,6 +202,7 @@
         method: "POST",
         body: JSON.stringify({
           title: String(form.get("title")).trim(),
+          instruction: String(form.get("instruction") || "").trim() || null,
           data_class: String(form.get("data_class")),
         }),
       });
