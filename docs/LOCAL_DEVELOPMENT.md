@@ -185,9 +185,10 @@ lost, encrypted checkpoints cannot be decrypted; there is no provider-side
 recovery. Never commit the key, include it in screenshots, or send it in chat.
 Do not enable checkpoint persistence until the key has been backed up safely.
 
-The repository is currently a persistence primitive and is not yet wired into
-the task worker or HTTP API. Key rotation and user-facing recovery workflows
-remain outstanding.
+The encrypted checkpoint repository is wired into `AgentTaskHandler` and the
+local mock-worker ASGI entry point. The authenticated API can return completed
+assistant results only to the owning account. Key rotation and a user-facing
+recovery workflow for lost checkpoint keys remain outstanding.
 
 ## Starting an injected worker with FastAPI
 
