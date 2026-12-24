@@ -18,6 +18,12 @@ from pydantic import BaseModel, ValidationError
 
 from backend.app.models.contracts import ToolCall, ToolDefinition
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
+from backend.app.persistence.sqlite_tool_operations import (
+    SQLiteToolOperationRepository,
+    ToolOperationConflict,
+    ToolOperationError,
+    ToolOperationStatus,
+)
 from backend.app.tools.policy import (
     AuthorizationContext,
     Decision,
@@ -52,6 +58,7 @@ class ModelToolExecutionStatus(StrEnum):
     INVALID_ARGUMENTS = "invalid_arguments"
     NOT_FOUND = "not_found"
     FAILED = "failed"
+    RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,6 +127,7 @@ class ModelToolRegistry:
         approval_repository: SQLiteApprovalRepository | None = None,
         task_id: str | None = None,
         owner_id: str | None = None,
+        operation_repository: SQLiteToolOperationRepository | None = None,
     ) -> ModelToolExecutionResult:
         registered = self._tools.get(call.name)
         if registered is None:
@@ -140,6 +148,51 @@ class ModelToolRegistry:
                 call.call_id, call.name, ModelToolExecutionStatus.INVALID_ARGUMENTS,
                 "Tool arguments did not match the registered schema.",
             )
+        idempotency_key = None
+        if registered.spec.risk is not ToolRisk.READ_ONLY and registered.accepts_context:
+            if not task_id or not owner_id:
+                return ModelToolExecutionResult(
+                    call.call_id, call.name, ModelToolExecutionStatus.DENIED,
+                    "Task identity is required for idempotent write execution.",
+                )
+            idempotency_key = "aether:" + hashlib.sha256(
+                f"{task_id}:{call.call_id}".encode("utf-8")
+            ).hexdigest()
+            if operation_repository is not None:
+                try:
+                    existing_operation = operation_repository.lookup(
+                        idempotency_key,
+                        task_id=task_id,
+                        owner_id=owner_id,
+                        tool_name=call.name,
+                        call_id=call.call_id,
+                        arguments=dict(call.arguments),
+                    )
+                except ToolOperationConflict:
+                    return ModelToolExecutionResult(
+                        call.call_id, call.name, ModelToolExecutionStatus.DENIED,
+                        "Idempotency key does not match the registered operation.",
+                    )
+                except ToolOperationError:
+                    return ModelToolExecutionResult(
+                        call.call_id, call.name, ModelToolExecutionStatus.FAILED,
+                        "Operation ledger could not be read.",
+                    )
+                if existing is not None:
+                    if existing.status is ToolOperationStatus.SUCCEEDED:
+                        return ModelToolExecutionResult(
+                            call.call_id, call.name, ModelToolExecutionStatus.SUCCEEDED,
+                            existing.result or "",
+                        )
+                    if existing.status in {
+                        ToolOperationStatus.STARTED, ToolOperationStatus.UNCERTAIN,
+                    }:
+                        return ModelToolExecutionResult(
+                            call.call_id, call.name,
+                            ModelToolExecutionStatus.RECONCILIATION_REQUIRED,
+                            "External operation outcome is uncertain; manual reconciliation is required.",
+                        )
+
         decision = authorize_tool(registered.spec, authorization, call_id=call.call_id)
         if decision.decision is Decision.DENY:
             return ModelToolExecutionResult(
@@ -169,34 +222,96 @@ class ModelToolRegistry:
                     call.call_id, call.name, ModelToolExecutionStatus.APPROVAL_REQUIRED,
                     decision.reason,
                 )
+        operation_started = False
+        if operation_repository is not None and idempotency_key is not None:
+            try:
+                operation_repository.begin(
+                    idempotency_key,
+                    task_id=task_id,
+                    owner_id=owner_id,
+                    tool_name=call.name,
+                    call_id=call.call_id,
+                    arguments=dict(call.arguments),
+                )
+                operation_started = True
+            except ToolOperationConflict:
+                existing_operation = operation_repository.lookup(
+                    idempotency_key,
+                    task_id=task_id,
+                    owner_id=owner_id,
+                    tool_name=call.name,
+                    call_id=call.call_id,
+                    arguments=dict(call.arguments),
+                )
+                if existing_operation is not None and existing_operation.status is ToolOperationStatus.SUCCEEDED:
+                    return ModelToolExecutionResult(
+                        call.call_id, call.name, ModelToolExecutionStatus.SUCCEEDED,
+                        existing_operation.result or "",
+                    )
+                return ModelToolExecutionResult(
+                    call.call_id, call.name,
+                    ModelToolExecutionStatus.RECONCILIATION_REQUIRED,
+                    "External operation is already recorded and requires reconciliation.",
+                )
+            except ToolOperationError:
+                return ModelToolExecutionResult(
+                    call.call_id, call.name, ModelToolExecutionStatus.FAILED,
+                    "Operation ledger could not start the external action.",
+                )
+
         try:
             if registered.accepts_context:
-                if not task_id or not owner_id:
-                    return ModelToolExecutionResult(
-                        call.call_id, call.name, ModelToolExecutionStatus.DENIED,
-                        "Task identity is required for idempotent write execution.",
-                    )
                 execution_context = ToolExecutionContext(
                     task_id=task_id,
                     owner_id=owner_id,
                     call_id=call.call_id,
-                    idempotency_key="aether:" + hashlib.sha256(
-                        f"{task_id}:{call.call_id}".encode("utf-8")
-                    ).hexdigest(),
+                    idempotency_key=idempotency_key,
                 )
                 output = await registered.handler(arguments, execution_context)
             else:
                 output = await registered.handler(arguments)
         except Exception:
+            if operation_started:
+                operation_repository.mark_uncertain(
+                    idempotency_key, owner_id=owner_id
+                )
+                return ModelToolExecutionResult(
+                    call.call_id, call.name,
+                    ModelToolExecutionStatus.RECONCILIATION_REQUIRED,
+                    "External operation failed with an uncertain outcome; manual reconciliation is required.",
+                )
             return ModelToolExecutionResult(
                 call.call_id, call.name, ModelToolExecutionStatus.FAILED,
                 "Tool execution failed; sensitive exception details were withheld.",
             )
         if not isinstance(output, str):
+            if operation_started:
+                operation_repository.mark_uncertain(
+                    idempotency_key, owner_id=owner_id
+                )
+                return ModelToolExecutionResult(
+                    call.call_id, call.name,
+                    ModelToolExecutionStatus.RECONCILIATION_REQUIRED,
+                    "External operation returned an invalid result; manual reconciliation is required.",
+                )
             return ModelToolExecutionResult(
                 call.call_id, call.name, ModelToolExecutionStatus.FAILED,
                 "Tool handler returned an invalid result type.",
             )
+        if operation_started:
+            try:
+                operation_repository.complete(
+                    idempotency_key, output, owner_id=owner_id
+                )
+            except ToolOperationError:
+                operation_repository.mark_uncertain(
+                    idempotency_key, owner_id=owner_id
+                )
+                return ModelToolExecutionResult(
+                    call.call_id, call.name,
+                    ModelToolExecutionStatus.RECONCILIATION_REQUIRED,
+                    "External action returned but its result could not be committed; reconciliation is required.",
+                )
         return ModelToolExecutionResult(
             call.call_id, call.name, ModelToolExecutionStatus.SUCCEEDED, output
         )
