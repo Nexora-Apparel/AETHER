@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import stat
 import tempfile
 import unittest
@@ -30,6 +31,61 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
         self.assertEqual(loaded.status, TaskStatus.PLANNING)
         self.assertEqual(loaded.version, 1)
         self.assertEqual(len(loaded.events), 2)
+
+    def test_task_data_classification_persists_across_restart(self):
+        task = self.repo.create(
+            "Public research", owner_id="user-1", data_class="public"
+        )
+        reopened = SQLiteTaskRepository(self.db_path)
+        loaded = reopened.get(task.task_id, owner_id="user-1")
+        self.assertEqual(loaded.data_class, "public")
+
+    def test_existing_database_migrates_tasks_to_confidential_by_default(self):
+        legacy_path = Path(self.temp_dir.name) / "legacy.sqlite3"
+        with sqlite3.connect(legacy_path) as connection:
+            connection.execute("""
+                CREATE TABLE tasks (
+                    task_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE task_events (
+                    event_id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    from_status TEXT,
+                    to_status TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    reason TEXT
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE task_leases (
+                    task_id TEXT PRIMARY KEY,
+                    worker_id TEXT NOT NULL,
+                    token_digest TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                )
+            """)
+        migrated = SQLiteTaskRepository(legacy_path)
+        task = migrated.create("Legacy-safe default", owner_id="user-1")
+        self.assertEqual(task.data_class, "confidential")
+        with sqlite3.connect(legacy_path) as connection:
+            column_names = {
+                row[1] for row in connection.execute("PRAGMA table_info(tasks)")
+            }
+        self.assertIn("data_class", column_names)
+
+    def test_invalid_task_data_classification_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "data_class"):
+            self.repo.create(
+                "Unsafe classification", owner_id="user-1", data_class="secret"
+            )
 
     def test_owner_scope_prevents_cross_user_reads_and_writes(self):
         task = self.repo.create("Private task", owner_id="owner-a")
