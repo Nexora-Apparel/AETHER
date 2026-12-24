@@ -15,6 +15,7 @@ from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.agent_handler import AgentTaskHandler
 from backend.app.tasks.worker import TaskWorker, WorkerConfig
+from backend.app.tools.builtin import register_builtin_tools
 from backend.app.tools.registry import ModelToolRegistry
 
 
@@ -42,6 +43,7 @@ def build_agent_worker(
     )
     operations = SQLiteToolOperationRepository(database_path, checkpoint_key)
     tools = ModelToolRegistry(operation_repository=operations)
+    register_builtin_tools(tools)
     if register_tools is not None:
         register_tools(tools)
     loop = ModelAgentLoop(
