@@ -373,6 +373,12 @@ class SQLiteTaskRepository:
             if cursor.rowcount != 1:
                 raise TaskVersionConflict("task changed during transition")
             self._insert_event(connection, updated.events[-1])
+            if (target in TERMINAL_STATUSES or target in {
+                TaskStatus.WAITING_FOR_APPROVAL,
+                TaskStatus.WAITING_FOR_RESOURCE,
+                TaskStatus.PAUSED,
+            }):
+                connection.execute("DELETE FROM task_leases WHERE task_id = ?", (task_id,))
         return updated
 
     @staticmethod
