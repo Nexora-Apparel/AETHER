@@ -62,6 +62,27 @@ Rejecting a required action cancels the task rather than silently continuing
 without that action. A task with a pending approval cannot be resumed through
 the generic resume endpoint.
 
+## Personal memory
+
+| Method and path | Purpose |
+|---|---|
+| `POST /v1/memory` | Save a user-approved semantic, episodic, or procedural memory. |
+| `GET /v1/memory?limit=50&offset=0` | List the authenticated owner's non-expired memories. |
+| `GET /v1/memory/{memory_id}` | Read one owner-scoped memory. |
+| `PUT /v1/memory/{memory_id}` | Edit a memory using `expected_version` and an explicit retention choice. |
+| `DELETE /v1/memory/{memory_id}?expected_version=0` | Delete a memory using optimistic version checking. |
+
+All memory routes require authentication and `AETHER_CHECKPOINT_KEY`.
+Payloads are encrypted with AES-256-GCM at rest. Model sharing is disabled by
+default and requires explicit `share_with_model: true`. Even then, the worker
+only retrieves memories whose sensitivity is allowed by the task's data
+classification. Public tasks can receive public memories; internal tasks can
+receive public and internal memories; confidential tasks can receive all
+three classes. The OpenRouter remote adapter still accepts public tasks only.
+Retention is optional on creation; updates require an explicit retention
+choice so an edit cannot silently change the record's expiry policy. Expired
+records are excluded from reads and can be purged.
+
 ## External operation reconciliation
 
 | Method and path | Purpose |
@@ -95,8 +116,8 @@ requires `OPENROUTER_API_KEY`, `AETHER_CHECKPOINT_KEY`, and
 
 ## Security and limits
 
-- Every task, event, result, checkpoint, and approval lookup is owner-scoped.
-- API task creation is rate/capacity bounded per owner.
+- Every task, event, result, checkpoint, approval, operation, and memory lookup is owner-scoped.
+- API task creation is rate/capacity bounded per owner. Memory access requires an encryption key, explicit model-sharing consent, and task-classification filtering.
 - Tool approval is bound to exact canonical arguments and is atomically
   consumed once; changed arguments and replay attempts do not match.
 - Write-capable tool handlers must accept a task-scoped idempotency context and
