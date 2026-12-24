@@ -40,13 +40,13 @@ _ALLOWED_TRANSITIONS: dict[TaskStatus, frozenset[TaskStatus]] = {
         TaskStatus.PAUSED, TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED,
     }),
     TaskStatus.WAITING_FOR_APPROVAL: frozenset({
-        TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.CANCELLED,
+        TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.CANCELLED,
     }),
     TaskStatus.WAITING_FOR_RESOURCE: frozenset({
-        TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.FAILED, TaskStatus.CANCELLED,
+        TaskStatus.QUEUED, TaskStatus.RUNNING, TaskStatus.PAUSED, TaskStatus.FAILED, TaskStatus.CANCELLED,
     }),
     TaskStatus.PAUSED: frozenset({
-        TaskStatus.PLANNING, TaskStatus.RUNNING, TaskStatus.CANCELLED,
+        TaskStatus.QUEUED, TaskStatus.PLANNING, TaskStatus.RUNNING, TaskStatus.CANCELLED,
     }),
     TaskStatus.SUCCEEDED: frozenset(),
     TaskStatus.FAILED: frozenset(),
