@@ -20,6 +20,7 @@ from backend.app.tasks.agent_handler import AgentTaskHandler
 from backend.app.tasks.worker import TaskWorker, WorkerConfig
 from backend.app.tools.builtin import register_builtin_tools
 from backend.app.tools.registry import ModelToolRegistry
+from backend.app.tools.wikipedia import register_public_research_tool
 
 
 def build_agent_worker(
@@ -95,11 +96,17 @@ def build_openrouter_worker(
 ) -> TaskWorker:
     """Compose the optional public-data-only OpenRouter free inference worker."""
     provider = build_openrouter_free_router(api_key, model_id=model_id)
+
+    def register_openrouter_tools(registry: ModelToolRegistry) -> None:
+        register_public_research_tool(registry)
+        if register_tools is not None:
+            register_tools(registry)
+
     return build_agent_worker(
         database_path,
         checkpoint_key,
         provider=provider,
         model=model_id,
         worker_id=worker_id,
-        register_tools=register_tools,
+        register_tools=register_openrouter_tools,
     )
