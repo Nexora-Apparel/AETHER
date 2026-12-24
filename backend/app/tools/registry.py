@@ -26,7 +26,20 @@ from backend.app.tools.policy import (
 
 
 Arguments = TypeVar("Arguments", bound=BaseModel)
-ToolHandler = Callable[[BaseModel], Awaitable[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolExecutionContext:
+    task_id: str
+    owner_id: str
+    call_id: str
+    idempotency_key: str
+
+
+ToolHandler = (
+    Callable[[BaseModel], Awaitable[str]]
+    | Callable[[BaseModel, ToolExecutionContext], Awaitable[str]]
+)
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 
 
@@ -53,6 +66,7 @@ class _RegisteredModelTool:
     spec: ToolSpec
     arguments_model: type[BaseModel]
     handler: ToolHandler
+    accepts_context: bool
 
 
 class ModelToolRegistry:
@@ -66,8 +80,14 @@ class ModelToolRegistry:
         *,
         spec: ToolSpec,
         arguments_model: type[Arguments],
-        handler: Callable[[Arguments], Awaitable[str]],
+        handler: Callable[..., Awaitable[str]],
+        accepts_context: bool = False,
     ) -> None:
+        if spec.risk is not ToolRisk.READ_ONLY:
+            if not spec.supports_idempotency_key:
+                raise ValueError("write-capable tools must declare idempotency-key support")
+            if not accepts_context:
+                raise ValueError("write-capable tools must accept ToolExecutionContext")
         if not _TOOL_NAME.fullmatch(spec.name):
             raise ValueError("tool name must be lowercase snake_case, at most 64 characters")
         if spec.name in self._tools:
@@ -84,6 +104,7 @@ class ModelToolRegistry:
             spec=spec,
             arguments_model=arguments_model,
             handler=handler,
+            accepts_context=accepts_context,
         )
 
     def definitions(self) -> tuple[ToolDefinition, ...]:
@@ -147,7 +168,21 @@ class ModelToolRegistry:
                     decision.reason,
                 )
         try:
-            output = await registered.handler(arguments)
+            if registered.accepts_context:
+                if not task_id or not owner_id:
+                    return ModelToolExecutionResult(
+                        call.call_id, call.name, ModelToolExecutionStatus.DENIED,
+                        "Task identity is required for idempotent write execution.",
+                    )
+                execution_context = ToolExecutionContext(
+                    task_id=task_id,
+                    owner_id=owner_id,
+                    call_id=call.call_id,
+                    idempotency_key=f"aether:{task_id}:{call.call_id}",
+                )
+                output = await registered.handler(arguments, execution_context)
+            else:
+                output = await registered.handler(arguments)
         except Exception:
             return ModelToolExecutionResult(
                 call.call_id, call.name, ModelToolExecutionStatus.FAILED,
