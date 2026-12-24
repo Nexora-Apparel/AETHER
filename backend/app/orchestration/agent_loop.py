@@ -97,7 +97,12 @@ class ModelAgentLoop:
             message.tool_call_id for message in history if message.tool_call_id is not None
         )
         model_calls = 0
-        tool_calls_count = 0
+        tool_calls_count = sum(len(message.tool_calls) for message in history)
+        if tool_calls_count > self._max_tool_calls:
+            return self._result(
+                AgentRunStatus.TOOL_LIMIT_REACHED, history, results, model_calls,
+                tool_calls_count, 0, 0, 0,
+            )
         input_tokens = 0
         output_tokens = 0
         cached_tokens = 0
@@ -256,6 +261,50 @@ class ModelAgentLoop:
             AgentRunStatus.TURN_LIMIT_REACHED, history, results, model_calls,
             tool_calls_count, input_tokens, output_tokens, cached_tokens,
         )
+
+    async def resume_after_approval(
+        self,
+        messages: Sequence[ModelMessage],
+        *,
+        pending_tool_call_id: str,
+        authorization: AuthorizationContext,
+    ) -> AgentRunResult:
+        """Execute one previously paused call under a fresh exact-call grant."""
+        if not pending_tool_call_id.strip():
+            raise ValueError("pending_tool_call_id must not be empty")
+        history = list(messages)
+        matches = [
+            call
+            for message in history
+            for call in message.tool_calls
+            if call.call_id == pending_tool_call_id
+        ]
+        already_answered = any(
+            message.tool_call_id == pending_tool_call_id for message in history
+        )
+        if len(matches) != 1 or already_answered:
+            raise ValueError("pending tool call is missing, duplicated, or already answered")
+        call = matches[0]
+        result = await self._tools.execute(call, authorization=authorization)
+        if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+            return self._result(
+                AgentRunStatus.APPROVAL_REQUIRED, history, [result], 0, 0, 0, 0, 0,
+                pending_tool=result,
+            )
+        if result.status is ModelToolExecutionStatus.FAILED:
+            return self._result(
+                AgentRunStatus.TOOL_FAILED, history, [result], 0, 1, 0, 0, 0,
+            )
+        content = result.content[:self._max_tool_result_chars]
+        if len(result.content) > self._max_tool_result_chars:
+            content += "\n[tool output truncated]"
+        history.append(ModelMessage(
+            role=MessageRole.TOOL,
+            content=(TextPart(content),),
+            name=call.name,
+            tool_call_id=call.call_id,
+        ))
+        return await self.run(history, authorization=authorization)
 
     @staticmethod
     def _result(
