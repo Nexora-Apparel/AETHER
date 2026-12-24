@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101714">
+  <meta name="description" content="AETHER local-first personal AI control panel">
+  <title>AETHER</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="AETHER home"><span class="brand-mark">A</span><span>AETHER</span></a>
+    <span id="connection" class="connection">LOCAL CONTROL PANEL</span>
+    <button id="logout" class="quiet hidden" type="button">Sign out</button>
+  </header>
+
+  <main>
+    <section id="auth-view" class="auth-wrap">
+      <div class="intro">
+        <p class="eyebrow">LOCAL-FIRST PERSONAL AI</p>
+        <h1>Work that persists.<br><span>Control that stays yours.</span></h1>
+        <p class="muted">AETHER runs against your configured local backend. This panel does not upload your account credentials to a third-party frontend.</p>
+      </div>
+      <div class="auth-grid">
+        <form id="login-form" class="panel">
+          <h2>Sign in</h2>
+          <label>Email<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
+          <button class="primary" type="submit">Sign in</button>
+          <p id="login-error" class="error" role="alert"></p>
+        </form>
+        <form id="bootstrap-form" class="panel subdued">
+          <h2>First account setup</h2>
+          <p class="muted small">Only works before the first account exists. Your bootstrap token stays in this form and is sent only to this local API.</p>
+          <label>Bootstrap token<input name="token" type="password" autocomplete="off" required minlength="32"></label>
+          <label>Email<input name="email" type="email" required maxlength="254"></label>
+          <label>Password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
+          <button class="secondary" type="submit">Create first account</button>
+          <p id="bootstrap-error" class="error" role="alert"></p>
+        </form>
+      </div>
+    </section>
+
+    <section id="app-view" class="hidden">
+      <div class="welcome-row">
+        <div><p class="eyebrow">AETHER WORKSPACE</p><h1>Control center</h1><p class="muted">Tasks, approvals and memory — stored on your configured backend.</p></div>
+        <span id="user-email" class="user-chip"></span>
+      </div>
+      <nav class="tabs" aria-label="Workspace sections">
+        <button class="tab active" data-tab="tasks" type="button">Tasks</button>
+        <button class="tab" data-tab="memory" type="button">Memory</button>
+      </nav>
+
+      <section id="tasks-tab" class="tab-panel">
+        <div class="section-head"><div><p class="eyebrow">EXECUTION QUEUE</p><h2>New task</h2></div><span class="muted small">Max 200 characters</span></div>
+        <form id="task-form" class="panel task-form">
+          <label>What should AETHER do?<input name="title" required maxlength="200" placeholder="Summarize a public research topic…"></label>
+          <label>Data classification
+            <select name="data_class">
+              <option value="confidential" selected>Confidential — safest default</option>
+              <option value="internal">Internal — non-public operational notes</option>
+              <option value="public">Public — only non-sensitive information</option>
+            </select>
+          </label>
+          <button class="primary" type="submit">Queue task</button>
+        </form>
+        <div class="section-head"><div><p class="eyebrow">PERSISTENT WORK</p><h2>Your tasks</h2></div><button id="refresh-tasks" class="secondary compact" type="button">Refresh</button></div>
+        <div id="task-list" class="stack-list"><p class="muted">Sign in to load tasks.</p></div>
+        <section id="task-detail" class="panel hidden" aria-live="polite"></section>
+      </section>
+
+      <section id="memory-tab" class="tab-panel hidden">
+        <div class="section-head"><div><p class="eyebrow">USER-CONTROLLED CONTEXT</p><h2>Personal memory</h2></div><span class="muted small">Encrypted at rest</span></div>
+        <form id="memory-form" class="panel">
+          <label>Memory title<input name="title" required maxlength="512" placeholder="Preferred answer style"></label>
+          <label>Memory content<textarea name="content" required maxlength="65536" rows="3" placeholder="A stable preference or useful fact…"></textarea></label>
+          <div class="form-grid">
+            <label>Category<select name="kind"><option value="semantic">Semantic fact / preference</option><option value="episodic">Past decision / outcome</option><option value="procedural">Reusable workflow</option></select></label>
+            <label>Sensitivity<select name="sensitivity"><option value="confidential" selected>Confidential</option><option value="internal">Internal</option><option value="public">Public</option></select></label>
+          </div>
+          <label>Source<input name="source" value="user-approved" required maxlength="256"></label>
+          <label>Provenance<input name="provenance" value="Entered by account owner" required maxlength="2048"></label>
+          <label class="checkline"><input name="share_with_model" type="checkbox"> Allow AETHER to use this memory in model context</label>
+          <p class="muted small">Sharing is off by default. Task classification still limits which memories can reach a model.</p>
+          <label>Retention<select name="retention_days"><option value="">No automatic expiry</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
+          <button class="primary" type="submit">Save encrypted memory</button>
+        </form>
+        <div class="section-head"><div><p class="eyebrow">STORED RECORDS</p><h2>Your memory</h2></div><button id="refresh-memory" class="secondary compact" type="button">Refresh</button></div>
+        <div id="memory-list" class="stack-list"><p class="muted">No memory loaded.</p></div>
+      </section>
+    </section>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </main>
+  <footer><span>AETHER · LOCAL-FIRST</span><span>Zero paid services required for mock mode</span></footer>
+</body>
+</html>
