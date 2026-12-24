@@ -517,7 +517,7 @@ The following foundations have been committed and checked into the repository:
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
 - `docs/LOCAL_DEVELOPMENT.md` and `scripts/run_local.sh`: local SQLite/FastAPI setup for desktop or Android Termux, with loopback-only defaults and no paid provider requirement.
 
-**Verified CI:** GitHub Actions run [51593798740](https://github.com/Nexora-Apparel/AETHER/actions/runs/51593798740) completed successfully on Python 3.11 after the worker, typed model-tool registry, model-driven loop, and adapter-history changes. Backend compilation, launcher shell validation, and the full unit-test step all passed.
+**Verified CI:** GitHub Actions run [51594188281](https://github.com/Nexora-Apparel/AETHER/actions/runs/51594188281) completed successfully on Python 3.11 after the exact-call approval and tool-call replay protections. Backend compilation, launcher shell validation, and all **119 unit tests** passed.
 
 ### Remaining blockers before a usable application
 
