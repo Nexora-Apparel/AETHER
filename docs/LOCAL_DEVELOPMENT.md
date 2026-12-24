@@ -253,13 +253,45 @@ the API nor worker is an always-on cloud service.
   storage, bandwidth, or electricity.
 - Local SQLite is single-instance development storage, not a multi-device sync
   database and not a backup.
-- The lease-aware worker and bounded model/tool loop are implemented as local
-  library components. Durable conversation checkpoints, approval resumption,
-  encrypted private vault, Android app, and production hosting are not yet implemented.
+- The lease-aware worker, bounded model/tool loop, encrypted conversation
+  checkpoints, exact-call approval resumption, encrypted memory, and phone-first
+  web control panel are implemented. A native Android app, encrypted file vault,
+  isolated execution sandbox, and production hosting are not yet implemented.
 - Do not expose this API to the public internet. Public deployment requires
   HTTPS, trusted-proxy-aware rate limiting, abuse monitoring, email verification,
   production persistence, backups, and a security review.
 
+
+## Phone-first control panel
+
+The local API serves a responsive control panel at the same origin as the API.
+On the Android phone running Termux, start the deterministic mock worker:
+
+```bash
+bash scripts/run_local_mock_worker.sh
+```
+
+Open `http://127.0.0.1:8000` in the phone's browser. Use the first-account
+setup form with the local `AETHER_BOOTSTRAP_TOKEN`, then sign in. The bootstrap
+flow displays one-time recovery codes before login; copy them and store them
+offline before continuing. Do not screenshot or share the codes.
+
+The browser panel supports task submission, status/history, cancellation and
+resume, exact tool approvals, external-operation reconciliation, and encrypted
+memory create/read/edit/delete. Model sharing for memory is off by default.
+The panel can be installed from the browser's Add to Home screen / Install app
+menu.
+
+The service worker caches only the static interface shell so the panel can
+open without a network connection. It deliberately bypasses every `/v1/` API
+request: task data, account information, credentials, and memory are never
+cached by the service worker. The backend process must still be running for
+sign-in, task execution, or data access. Offline shell availability is not
+offline inference, cloud storage, or offline task execution.
+
+The default mock provider returns a fixed test response. It verifies the
+end-to-end worker lifecycle but is not a conversational AI model. The optional
+OpenRouter worker is separate and only accepts explicitly public tasks.
 
 ## Optional OpenRouter free worker (public data only)
 
