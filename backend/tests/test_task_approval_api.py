@@ -173,7 +173,7 @@ class TaskApprovalApiTests(unittest.TestCase):
             task_id, TaskStatus.RUNNING, owner_id=self.owner_id, expected_version=1
         )
         page = self.client.get(
-            f"/v1/tasks/{task_id}/events?limit=2&offset=1",
+            f"/v1/tasks/{task_id}/events?limit=2&after_index=1",
             headers=self.headers,
         )
         self.assertEqual(page.status_code, 200, page.text)
@@ -182,7 +182,8 @@ class TaskApprovalApiTests(unittest.TestCase):
             ["planning", "running"],
         )
         self.assertTrue(page.json()["has_more"])
-        self.assertEqual(page.json()["offset"], 1)
+        self.assertEqual(page.json()["after_index"], 1)
+        self.assertEqual(page.json()["next_index"], 3)
 
     def test_resume_endpoint_requeues_paused_task(self):
         created = self.client.post(
