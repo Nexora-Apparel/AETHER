@@ -119,8 +119,8 @@ class SQLiteTaskRepository:
     ) -> tuple[TaskRecord, ...]:
         if not owner_id.strip():
             raise ValueError("owner_id must not be empty")
-        if not 1 <= limit <= 100 or offset < 0:
-            raise ValueError("limit must be 1..100 and offset must be non-negative")
+        if not 1 <= limit <= 101 or offset < 0:
+            raise ValueError("limit must be 1..101 and offset must be non-negative")
         with self._connect() as connection:
             rows = connection.execute(
                 """SELECT * FROM tasks WHERE owner_id = ?
