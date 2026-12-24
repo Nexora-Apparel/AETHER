@@ -1,4 +1,5 @@
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 from backend.app.models.contracts import ModelCapabilities
 from backend.app.models.registry import (
@@ -58,6 +59,19 @@ class ModelRegistryTests(unittest.TestCase):
         self.assertEqual(
             registry.eligible(RoutingPolicy(), required_data_class=DataClass.CONFIDENTIAL),
             (),
+        )
+
+    def test_concurrent_free_quota_reservations_never_overdraw(self):
+        registry = ModelRegistry([free_model(remaining_free_requests=3)])
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            reservations = list(pool.map(
+                lambda _: registry.consume_free_request("example", "free-model"),
+                range(8),
+            ))
+        self.assertEqual(sum(item is not None for item in reservations), 3)
+        self.assertEqual(
+            registry.get("example", "free-model").remaining_free_requests,
+            0,
         )
 
     def test_duplicate_registration_is_rejected_case_insensitively(self):
