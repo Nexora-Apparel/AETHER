@@ -11,6 +11,7 @@ from backend.app.tools.policy import (
 from backend.app.tools.registry import (
     ModelToolExecutionStatus,
     ModelToolRegistry,
+    ToolExecutionContext,
 )
 
 
@@ -47,14 +48,15 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: PublishArguments) -> str:
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.content)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish approved content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish approved content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=PublishArguments,
             handler=publish,
+            accepts_context=True,
         )
         result = await registry.execute(
             ToolCall("call-2", "publish", {"content": "hello"}),
@@ -67,34 +69,39 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: PublishArguments) -> str:
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.content)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish approved content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish approved content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=PublishArguments,
             handler=publish,
+            accepts_context=True,
         )
         result = await registry.execute(
             ToolCall("call-3", "publish", {"content": "approved"}),
             authorization=AuthorizationContext(approved_tool_calls=frozenset({("publish", "call-3")})),
+            task_id="task-1",
+            owner_id="owner-1",
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.SUCCEEDED)
         self.assertEqual(executed, ["approved"])
+        self.assertEqual(context.idempotency_key, "aether:task-1:call-3")
 
     async def test_named_plan_approval_cannot_authorize_model_tool_call(self):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: PublishArguments) -> str:
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.content)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=PublishArguments,
             handler=publish,
+            accepts_context=True,
         )
         result = await registry.execute(
             ToolCall("call-not-approved", "publish", {"content": "draft"}),
@@ -108,13 +115,14 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
     async def test_approval_for_different_call_id_does_not_authorize(self):
         registry = ModelToolRegistry()
 
-        async def publish(arguments: PublishArguments) -> str:
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=PublishArguments,
             handler=publish,
+            accepts_context=True,
         )
         result = await registry.execute(
             ToolCall("call-current", "publish", {"content": "draft"}),
@@ -148,14 +156,15 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: PublishArguments) -> str:
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.content)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=PublishArguments,
             handler=publish,
+            accepts_context=True,
         )
         result = await registry.execute(
             ToolCall("call-invalid", "publish", {"unexpected": "field"}),
