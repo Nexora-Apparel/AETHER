@@ -137,7 +137,13 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
             owner_id="owner-1", expected_version=self.task.version,
         )
-        approved = self.approvals.approve(approvals[0].approval_id, owner_id="owner-1")
+        approved = self.approvals.approve(
+            approvals[0].approval_id,
+            owner_id="owner-1",
+            tool_name="publish",
+            call_id="approval-call",
+            arguments={"content": "draft"},
+        )
         self.assertEqual(approved.status, ApprovalStatus.APPROVED)
         running = self.tasks.transition(
             self.task.task_id, TaskStatus.RUNNING,
