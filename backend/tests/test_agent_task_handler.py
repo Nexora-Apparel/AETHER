@@ -21,7 +21,7 @@ from backend.app.tasks.agent_handler import AgentTaskHandler
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.worker import TaskExecutionContext
 from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
-from backend.app.tools.registry import ModelToolRegistry
+from backend.app.tools.registry import ModelToolRegistry, ToolExecutionContext
 
 
 class PublishArguments(BaseModel):
@@ -105,14 +105,15 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: PublishArguments) -> str:
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.content)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=PublishArguments,
             handler=publish,
+            accepts_context=True,
         )
         provider = ScriptedProvider(
             tool_response(ToolCall("approval-call", "publish", {"content": "draft"})),
