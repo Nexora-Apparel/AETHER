@@ -1,0 +1,57 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import TaskStatus, TaskVersionConflict
+
+
+class SQLiteTaskRepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.temp_dir.name) / "aether.sqlite3"
+        self.repo = SQLiteTaskRepository(self.db_path)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_task_and_event_history_survive_repository_restart(self):
+        task = self.repo.create("Persist me", owner_id="user-1")
+        task = self.repo.transition(
+            task.task_id, TaskStatus.PLANNING,
+            owner_id="user-1", expected_version=0,
+        )
+        reopened = SQLiteTaskRepository(self.db_path)
+        loaded = reopened.get(task.task_id, owner_id="user-1")
+        self.assertIsNotNone(loaded)
+        self.assertEqual(loaded.status, TaskStatus.PLANNING)
+        self.assertEqual(loaded.version, 1)
+        self.assertEqual(len(loaded.events), 2)
+
+    def test_owner_scope_prevents_cross_user_reads_and_writes(self):
+        task = self.repo.create("Private task", owner_id="owner-a")
+        self.assertIsNone(self.repo.get(task.task_id, owner_id="owner-b"))
+        self.assertIsNone(self.repo.transition(
+            task.task_id, TaskStatus.CANCELLED,
+            owner_id="owner-b", expected_version=0,
+        ))
+
+    def test_stale_version_is_rejected(self):
+        task = self.repo.create("Concurrent", owner_id="user-1")
+        self.repo.transition(
+            task.task_id, TaskStatus.PLANNING,
+            owner_id="user-1", expected_version=0,
+        )
+        with self.assertRaises(TaskVersionConflict):
+            self.repo.transition(
+                task.task_id, TaskStatus.CANCELLED,
+                owner_id="user-1", expected_version=0,
+            )
+
+    def test_empty_owner_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.repo.create("No owner", owner_id=" ")
+
+
+if __name__ == "__main__":
+    unittest.main()
