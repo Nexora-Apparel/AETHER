@@ -185,6 +185,32 @@ class TaskApprovalApiTests(unittest.TestCase):
         self.assertEqual(page.json()["after_index"], 1)
         self.assertEqual(page.json()["next_index"], 3)
 
+    def test_task_event_stream_emits_history_and_terminal_event(self):
+        created = self.client.post(
+            "/v1/tasks", headers=self.headers, json={"title": "Stream events"}
+        )
+        task_id = created.json()["task_id"]
+        task = self.app.state.tasks.transition(
+            task_id, TaskStatus.PLANNING, owner_id=self.owner_id, expected_version=0
+        )
+        task = self.app.state.tasks.transition(
+            task_id, TaskStatus.RUNNING, owner_id=self.owner_id, expected_version=1
+        )
+        self.app.state.tasks.transition(
+            task_id, TaskStatus.SUCCEEDED, owner_id=self.owner_id, expected_version=2
+        )
+        with self.client.stream(
+            "GET",
+            f"/v1/tasks/{task_id}/events/stream?after_index=1",
+            headers=self.headers,
+        ) as response:
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("text/event-stream", response.headers["content-type"])
+            body = response.read().decode("utf-8")
+        self.assertIn("event: task_event", body)
+        self.assertIn("event: done", body)
+        self.assertIn('"status":"succeeded"', body)
+
     def test_resume_endpoint_requeues_paused_task(self):
         created = self.client.post(
             "/v1/tasks", headers=self.headers, json={"title": "Resume me"}
