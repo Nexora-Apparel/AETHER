@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.app.models.contracts import MessageRole, TextPart
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.orchestration.serialization import ConversationSerializationError
-from backend.app.persistence.sqlite_approvals import ApprovalConflict, ApprovalStatus, SQLiteApprovalRepository
+from backend.app.persistence.sqlite_approvals import ApprovalConflict, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import CheckpointError, SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
@@ -573,11 +573,11 @@ def create_app(
             )
             if rejection_result is None:
                 raise HTTPException(status_code=409, detail="Approval is no longer pending")
-            rejected, updated = rejection_result
+            _, updated = rejection_result
         except TaskVersionConflict:
             raise HTTPException(status_code=409, detail="Task version conflict") from None
         except InvalidTaskTransition:
-            raise HTTPException(status_code=409, detail="Task cannot be paused") from None
+            raise HTTPException(status_code=409, detail="Task cannot be cancelled") from None
         if updated is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return {"approval_id": approval_id, "status": "rejected", "task": _task_payload(updated)}
