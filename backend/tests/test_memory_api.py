@@ -104,7 +104,7 @@ class MemoryApiTests(unittest.TestCase):
                 "data_class": "public",
             },
         )
-        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.status_code, 201, response.text)
         task = response.json()
         self.assertEqual(task["status"], "queued")
         self.assertEqual(task["version"], 1)
