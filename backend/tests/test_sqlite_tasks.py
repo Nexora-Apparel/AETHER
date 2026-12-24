@@ -38,6 +38,27 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
             owner_id="owner-b", expected_version=0,
         ))
 
+    def test_owner_task_listing_is_paginated_and_private(self):
+        first = self.repo.create("Owner one task A", owner_id="owner-1")
+        self.repo.create("Owner two private task", owner_id="owner-2")
+        self.repo.create("Owner one task B", owner_id="owner-1")
+        page = self.repo.list_for_owner(owner_id="owner-1", limit=1, offset=0)
+        self.assertEqual(len(page), 1)
+        self.assertEqual(page[0].title, "Owner one task B")
+        second_page = self.repo.list_for_owner(owner_id="owner-1", limit=1, offset=1)
+        self.assertEqual(len(second_page), 1)
+        self.assertEqual(second_page[0].title, "Owner one task A")
+        self.assertEqual(len(self.repo.list_for_owner(owner_id="owner-1")), 2)
+        self.assertEqual(self.repo.list_for_owner(owner_id="owner-2")[0].title, "Owner two private task")
+
+    def test_task_listing_rejects_invalid_pagination(self):
+        with self.assertRaises(ValueError):
+            self.repo.list_for_owner(owner_id="user-1", limit=0)
+        with self.assertRaises(ValueError):
+            self.repo.list_for_owner(owner_id="user-1", limit=101)
+        with self.assertRaises(ValueError):
+            self.repo.list_for_owner(owner_id="user-1", offset=-1)
+
     def test_stale_version_is_rejected(self):
         task = self.repo.create("Concurrent", owner_id="user-1")
         self.repo.transition(
