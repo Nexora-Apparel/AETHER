@@ -1,5 +1,8 @@
 import unittest
 
+from pathlib import Path
+import tempfile
+
 from pydantic import BaseModel, ConfigDict
 
 from backend.app.models.contracts import (
@@ -14,6 +17,9 @@ from backend.app.models.contracts import (
     ToolCall,
 )
 from backend.app.orchestration.agent_loop import AgentRunStatus, ModelAgentLoop
+from backend.app.persistence.sqlite_approvals import ApprovalStatus, SQLiteApprovalRepository
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import TaskStatus
 from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
 from backend.app.tools.registry import ModelToolRegistry
 
@@ -212,6 +218,77 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
         self.assertEqual(executed, [])
+
+    async def test_persistent_approval_is_requested_consumed_and_resumed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "agent.sqlite3"
+            tasks = SQLiteTaskRepository(database)
+            task = tasks.create("publish task", owner_id="owner-1")
+            task = tasks.transition(
+                task.task_id, TaskStatus.PLANNING,
+                owner_id="owner-1", expected_version=0,
+            )
+            task = tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=1,
+            )
+            approvals = SQLiteApprovalRepository(database)
+            registry = ModelToolRegistry()
+            executed = []
+
+            async def publish(arguments: SearchArguments) -> str:
+                executed.append(arguments.query)
+                return "published"
+
+            registry.register(
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                arguments_model=SearchArguments,
+                handler=publish,
+            )
+            provider = ScriptedProvider(
+                tool_response(ToolCall("persistent-call", "publish", {"query": "draft"})),
+                final_response("Publication complete."),
+            )
+            loop = ModelAgentLoop(
+                provider, registry, model="test-model",
+                approval_repository=approvals,
+            )
+            first = await loop.run(
+                (ModelMessage(MessageRole.USER, (TextPart("Publish the draft"),)),),
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(first.status, AgentRunStatus.APPROVAL_REQUIRED)
+            self.assertIsNotNone(first.approval_id)
+            approval = approvals.get(first.approval_id, owner_id="owner-1")
+            self.assertEqual(approval.status, ApprovalStatus.PENDING)
+
+            task = tasks.transition(
+                task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
+                owner_id="owner-1", expected_version=2,
+            )
+            approved = approvals.approve(first.approval_id, owner_id="owner-1")
+            self.assertEqual(approved.status, ApprovalStatus.APPROVED)
+            tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=3,
+            )
+
+            resumed = await loop.resume_after_approval(
+                first.messages,
+                pending_tool_call_id="persistent-call",
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(resumed.status, AgentRunStatus.COMPLETED)
+            self.assertEqual(resumed.final_text, "Publication complete.")
+            self.assertEqual(executed, ["draft"])
+            self.assertEqual(
+                approvals.get(first.approval_id, owner_id="owner-1").status,
+                ApprovalStatus.CONSUMED,
+            )
 
     async def test_tool_call_limit_is_checked_before_any_call_in_batch_runs(self):
         registry = ModelToolRegistry()
