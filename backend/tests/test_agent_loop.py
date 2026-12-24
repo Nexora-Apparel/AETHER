@@ -530,9 +530,11 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(second.status, AgentRunStatus.APPROVAL_REQUIRED)
             self.assertEqual(second.pending_tool.call_id, "notify-call")
-            second_approval = approvals.list_for_task(
-                task.task_id, owner_id="owner-1"
-            )[1]
+            self.assertIsNotNone(second.approval_id)
+            second_approval = approvals.get(
+                second.approval_id, owner_id="owner-1"
+            )
+            self.assertEqual(second_approval.status, ApprovalStatus.PENDING)
             task = tasks.transition(
                 task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
                 owner_id="owner-1", expected_version=4,
