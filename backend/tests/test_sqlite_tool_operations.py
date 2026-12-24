@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import TaskStatus
 from backend.app.persistence.sqlite_tool_operations import (
     SQLiteToolOperationRepository,
     ToolOperationConflict,
@@ -20,9 +21,19 @@ class SQLiteToolOperationRepositoryTests(unittest.TestCase):
         self.database = Path(self.temp_dir.name) / "operations.sqlite3"
         self.key = bytes(range(32))
         self.repository = SQLiteToolOperationRepository(self.database, self.key)
-        self.task = SQLiteTaskRepository(self.database).create(
-            "external action", owner_id="owner-1"
-        )
+        self.tasks = SQLiteTaskRepository(self.database)
+        self.task = self.tasks.create("external action", owner_id="owner-1")
+        for target in (
+            TaskStatus.PLANNING,
+            TaskStatus.RUNNING,
+            TaskStatus.WAITING_FOR_RESOURCE,
+        ):
+            self.task = self.tasks.transition(
+                self.task.task_id,
+                target,
+                owner_id="owner-1",
+                expected_version=self.task.version,
+            )
         self.arguments = {"recipient": "customer-1", "amount": 25}
         self.identity = {
             "task_id": self.task.task_id,
@@ -74,7 +85,9 @@ class SQLiteToolOperationRepositoryTests(unittest.TestCase):
         self.begin()
         self.assertEqual(self.lookup().status, ToolOperationStatus.UNCERTAIN)
         retryable = self.repository.reconcile_not_executed(
-            "aether-idempotency-1", owner_id="owner-1"
+            "aether-idempotency-1",
+            owner_id="owner-1",
+            expected_task_version=self.task.version,
         )
         self.assertEqual(retryable.status, ToolOperationStatus.RETRYABLE)
         restarted = self.begin()
@@ -87,9 +100,27 @@ class SQLiteToolOperationRepositoryTests(unittest.TestCase):
             "aether-idempotency-1",
             "verified at provider dashboard",
             owner_id="owner-1",
+            expected_task_version=self.task.version,
         )
         self.assertEqual(reconciled.status, ToolOperationStatus.SUCCEEDED)
         self.assertEqual(self.lookup().result, "verified at provider dashboard")
+
+    def test_reconciliation_rejects_stale_task_version(self):
+        self.begin()
+        self.lookup()
+        with self.assertRaises(ToolOperationConflict):
+            self.repository.reconcile_not_executed(
+                "aether-idempotency-1",
+                owner_id="owner-1",
+                expected_task_version=self.task.version - 1,
+            )
+
+    def test_reconciliation_requires_explicit_task_version(self):
+        self.begin()
+        with self.assertRaises(TypeError):
+            self.repository.reconcile_not_executed(
+                "aether-idempotency-1", owner_id="owner-1"
+            )
 
     def test_idempotency_key_cannot_be_rebound_to_other_arguments(self):
         self.begin()
