@@ -104,7 +104,7 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(saved.pending_tool_call_id)
 
     async def test_handler_persists_pending_approval_then_resumes_after_approval(self):
-        registry = ModelToolRegistry()
+        registry = ModelToolRegistry(operation_repository=self.operations)
         executed = []
 
         async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
