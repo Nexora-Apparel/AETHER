@@ -499,6 +499,7 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/models/registry.py`: model metadata and strict zero-budget eligibility filtering.
 - `backend/app/models/mock_provider.py`: deterministic offline provider for development and tests.
 - `backend/app/models/openai_compatible.py`: standard-library HTTP adapter for endpoints that implement the OpenAI-compatible Chat Completions contract. This is not a universal adapter for native OpenAI Responses, Anthropic Messages, or Gemini APIs.
+- `backend/app/orchestration/plan.py`: validates dependency-aware execution plans, rejects cycles and unknown dependencies, and identifies ready steps.
 - `backend/app/tasks/state.py`: validated task state transitions, event history, and optimistic version checks.
 - `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, and restrictive database-file permissions. It is for single-instance development, not multi-instance production.
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
@@ -509,7 +510,7 @@ The following foundations have been committed and checked into the repository:
 - `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
 
-**Verified CI:** GitHub Actions run [51588894760](https://github.com/Nexora-Apparel/AETHER/actions/runs/51588894760) completed successfully on Python 3.11. It compiled the backend and ran **51 unit tests**, all passing.
+**Verified CI:** GitHub Actions run [51589043579](https://github.com/Nexora-Apparel/AETHER/actions/runs/51589043579) completed successfully on Python 3.11. It compiled the backend and ran **56 unit tests**, all passing.
 
 ### Remaining blockers before a usable application
 
@@ -521,4 +522,4 @@ The following foundations have been committed and checked into the repository:
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
-The next implementation sequence is account/session lifecycle and a minimal authenticated API around the existing task repository. SQLite remains a local single-instance development backend; PostgreSQL and hosting are production decisions and must not introduce a paid dependency.
+The next implementation sequence is a minimal authenticated API around the existing task and session repositories, with persistent login throttling and account recovery designed before public exposure. SQLite remains a local single-instance development backend; PostgreSQL and hosting are production decisions and must not introduce a paid dependency.
