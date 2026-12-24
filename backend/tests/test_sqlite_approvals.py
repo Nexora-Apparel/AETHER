@@ -160,6 +160,72 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
                 now=self.now,
             )
 
+    def test_atomic_approve_and_requeue_rolls_back_on_task_version_conflict(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="atomic-approve", arguments=self.arguments, now=self.now,
+        )
+        with self.assertRaises(Exception):
+            self.approvals.approve_and_requeue(
+                pending.approval_id,
+                task_id=self.task.task_id,
+                owner_id="owner-a",
+                expected_task_version=999,
+                tool_name="publish",
+                call_id="atomic-approve",
+                arguments=self.arguments,
+                now=self.now,
+            )
+        self.assertEqual(
+            self.approvals.get(pending.approval_id, owner_id="owner-a").status,
+            ApprovalStatus.PENDING,
+        )
+        approved, queued = self.approvals.approve_and_requeue(
+            pending.approval_id,
+            task_id=self.task.task_id,
+            owner_id="owner-a",
+            expected_task_version=self.task.version,
+            tool_name="publish",
+            call_id="atomic-approve",
+            arguments=self.arguments,
+            now=self.now,
+        )
+        self.assertEqual(approved.status, ApprovalStatus.APPROVED)
+        self.assertEqual(queued.status, TaskStatus.QUEUED)
+
+    def test_atomic_reject_cancels_task_and_records_rejection(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="atomic-reject", arguments=self.arguments, now=self.now,
+        )
+        rejected, cancelled = self.approvals.reject_and_cancel(
+            pending.approval_id,
+            task_id=self.task.task_id,
+            owner_id="owner-a",
+            expected_task_version=self.task.version,
+            tool_name="publish",
+            call_id="atomic-reject",
+            arguments=self.arguments,
+        )
+        self.assertEqual(rejected.status, ApprovalStatus.REJECTED)
+        self.assertEqual(cancelled.status, TaskStatus.CANCELLED)
+
+    def test_atomic_cancel_revokes_all_unconsumed_approvals(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="atomic-cancel", arguments=self.arguments, now=self.now,
+        )
+        cancelled = self.approvals.cancel_task_and_revoke(
+            self.task.task_id,
+            owner_id="owner-a",
+            expected_task_version=self.task.version,
+        )
+        self.assertEqual(cancelled.status, TaskStatus.CANCELLED)
+        self.assertEqual(
+            self.approvals.get(pending.approval_id, owner_id="owner-a").status,
+            ApprovalStatus.REJECTED,
+        )
+
     def test_task_owner_is_required_when_requesting_approval(self):
         with self.assertRaises(ApprovalError):
             self.approvals.request(
