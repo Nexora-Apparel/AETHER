@@ -43,6 +43,7 @@ See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
 - [Security model](docs/SECURITY_MODEL.md)
 - [Zero-budget operating plan](docs/ZERO_BUDGET_OPERATING_PLAN.md)
 - [Local development guide (including Android Termux)](docs/LOCAL_DEVELOPMENT.md)
+- [HTTP API reference](docs/API.md)
 
 ## Run the local API
 
