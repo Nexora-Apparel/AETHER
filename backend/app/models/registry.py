@@ -44,6 +44,7 @@ class ModelRecord:
     enabled: bool = True
     # True only when inference runs on the user's own device/host.
     local_execution: bool = False
+    quota_refresh_required: bool = False
     region: str | None = None
     notes: str | None = None
 
@@ -122,6 +123,28 @@ class ModelRegistry:
             self._records[key] = updated
             return updated
 
+    def refresh_free_quota(
+        self, provider: str, model_id: str, remaining_requests: int
+    ) -> ModelRecord:
+        """Replace a cached free quota with a provider-reported live value."""
+        if isinstance(remaining_requests, bool) or not isinstance(remaining_requests, int):
+            raise ValueError("remaining_requests must be a non-negative integer")
+        if remaining_requests < 0:
+            raise ValueError("remaining_requests must be a non-negative integer")
+        key = (provider.casefold(), model_id.casefold())
+        with self._lock:
+            record = self._records.get(key)
+            if (
+                record is None
+                or record.cost_class is not CostClass.FREE
+                or not record.free_tier_verified
+                or not record.quota_refresh_required
+            ):
+                raise ValueError("model is not configured for live free-quota refresh")
+            updated = replace(record, remaining_free_requests=remaining_requests)
+            self._records[key] = updated
+            return updated
+
     def consume_free_request(self, provider: str, model_id: str) -> ModelRecord | None:
         """Backward-compatible alias for quota reservation."""
         return self.reserve_request(provider, model_id)
@@ -165,9 +188,13 @@ class ModelRegistry:
                     continue
                 if policy.require_verified_free_tier and not record.free_tier_verified:
                     continue
-                if policy.require_known_remaining_quota and record.remaining_free_requests is None:
+                if (
+                    policy.require_known_remaining_quota
+                    and record.remaining_free_requests is None
+                    and not record.quota_refresh_required
+                ):
                     continue
-                if record.remaining_free_requests == 0:
+                if record.remaining_free_requests == 0 and not record.quota_refresh_required:
                     continue
             matches.append(record)
         return tuple(matches)
