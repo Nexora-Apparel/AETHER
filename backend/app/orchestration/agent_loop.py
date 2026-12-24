@@ -338,48 +338,81 @@ class ModelAgentLoop:
         )
         if len(matches) != 1 or already_answered:
             raise ValueError("pending tool call is missing, duplicated, or already answered")
-        call = matches[0]
         if self._approval_repository is not None and (
             not task_id or not owner_id
         ):
             raise ValueError("task_id and owner_id are required when persistent approvals are enabled")
-        result = await self._tools.execute(
-            call,
-            authorization=authorization,
-            approval_repository=self._approval_repository,
-            task_id=task_id,
-            owner_id=owner_id,
-        )
-        if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
-            approval_id = None
-            if self._approval_repository is not None:
-                approval = self._approval_repository.request(
-                    task_id,
-                    owner_id=owner_id,
-                    tool_name=call.name,
-                    call_id=call.call_id,
-                    arguments=dict(call.arguments),
+
+        all_calls = [
+            tool_call for message in history for tool_call in message.tool_calls
+        ]
+        answered_ids = {
+            message.tool_call_id for message in history
+            if message.tool_call_id is not None
+        }
+        unanswered = [
+            tool_call for tool_call in all_calls
+            if tool_call.call_id not in answered_ids
+        ]
+        if not unanswered or unanswered[0].call_id != pending_tool_call_id:
+            raise ValueError("pending tool call is not the next unanswered call")
+
+        results: list[ModelToolExecutionResult] = []
+        for index, call in enumerate(unanswered):
+            result = await self._tools.execute(
+                call,
+                authorization=authorization,
+                approval_repository=self._approval_repository,
+                task_id=task_id,
+                owner_id=owner_id,
+            )
+            results.append(result)
+            if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+                approval_id = None
+                if self._approval_repository is not None:
+                    approval = self._approval_repository.request(
+                        task_id,
+                        owner_id=owner_id,
+                        tool_name=call.name,
+                        call_id=call.call_id,
+                        arguments=dict(call.arguments),
+                    )
+                    approval_id = approval.approval_id
+                if checkpoint_callback is not None:
+                    await checkpoint_callback(
+                        tuple(history), provider_state, call.call_id
+                    )
+                return self._result(
+                    AgentRunStatus.APPROVAL_REQUIRED, history, results, 0,
+                    len(results), 0, 0, 0,
+                    pending_tool=result, approval_id=approval_id,
+                    provider_state=provider_state,
                 )
-                approval_id = approval.approval_id
-            return self._result(
-                AgentRunStatus.APPROVAL_REQUIRED, history, [result], 0, 1, 0, 0, 0,
-                pending_tool=result, approval_id=approval_id,
+            if result.status is ModelToolExecutionStatus.FAILED:
+                return self._result(
+                    AgentRunStatus.TOOL_FAILED, history, results, 0,
+                    len(results), 0, 0, 0,
+                    provider_state=provider_state,
+                )
+
+            content = result.content[:self._max_tool_result_chars]
+            if len(result.content) > self._max_tool_result_chars:
+                content += "\\n[tool output truncated]"
+            history.append(ModelMessage(
+                role=MessageRole.TOOL,
+                content=(TextPart(content),),
+                name=call.name,
+                tool_call_id=call.call_id,
+            ))
+            next_pending = (
+                unanswered[index + 1].call_id
+                if index + 1 < len(unanswered) else None
             )
-        if result.status is ModelToolExecutionStatus.FAILED:
-            return self._result(
-                AgentRunStatus.TOOL_FAILED, history, [result], 0, 1, 0, 0, 0,
-            )
-        content = result.content[:self._max_tool_result_chars]
-        if len(result.content) > self._max_tool_result_chars:
-            content += "\n[tool output truncated]"
-        history.append(ModelMessage(
-            role=MessageRole.TOOL,
-            content=(TextPart(content),),
-            name=call.name,
-            tool_call_id=call.call_id,
-        ))
-        if checkpoint_callback is not None:
-            await checkpoint_callback(tuple(history), provider_state, None)
+            if checkpoint_callback is not None:
+                await checkpoint_callback(
+                    tuple(history), provider_state, next_pending
+                )
+
         return await self.run(
             history, authorization=authorization, task_id=task_id, owner_id=owner_id,
             provider_state=provider_state, checkpoint_callback=checkpoint_callback,
