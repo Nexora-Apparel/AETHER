@@ -23,7 +23,7 @@ from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.state import TaskStatus
 from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
-from backend.app.tools.registry import ModelToolRegistry
+from backend.app.tools.registry import ModelToolRegistry, ToolExecutionContext
 
 
 class SearchArguments(BaseModel):
@@ -108,14 +108,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: SearchArguments) -> str:
+        async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.query)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=SearchArguments,
             handler=publish,
+            accepts_context=True,
         )
         provider = ScriptedProvider(
             tool_response(ToolCall("call-2", "publish", {"query": "draft"}))
@@ -134,14 +135,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: SearchArguments) -> str:
+        async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.query)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=SearchArguments,
             handler=publish,
+            accepts_context=True,
         )
         provider = ScriptedProvider(
             tool_response(
@@ -231,14 +233,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: SearchArguments) -> str:
+        async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.query)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=SearchArguments,
             handler=publish,
+            accepts_context=True,
         )
         provider = ScriptedProvider(final_response("Publication confirmed."))
         loop = ModelAgentLoop(provider, registry, model="test-model")
@@ -256,6 +259,8 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             authorization=AuthorizationContext(
                 approved_tool_calls=frozenset({("publish", "call-approve")})
             ),
+            task_id="task-approval-resume",
+            owner_id="owner-1",
         )
         self.assertEqual(result.status, AgentRunStatus.COMPLETED)
         self.assertEqual(executed, ["draft"])
@@ -278,14 +283,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             registry = ModelToolRegistry()
             executed = []
 
-            async def publish(arguments: SearchArguments) -> str:
+            async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
                 executed.append(arguments.query)
                 return "published"
 
             registry.register(
-                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
                 arguments_model=SearchArguments,
                 handler=publish,
+            accepts_context=True,
             )
             provider = ScriptedProvider(
                 tool_response(ToolCall("crash-call", "publish", {"query": "draft"})),
@@ -351,14 +357,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         registry = ModelToolRegistry()
         executed = []
 
-        async def publish(arguments: SearchArguments) -> str:
+        async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.query)
             return "published"
 
         registry.register(
-            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
             arguments_model=SearchArguments,
             handler=publish,
+            accepts_context=True,
         )
         loop = ModelAgentLoop(ScriptedProvider(), registry, model="test-model")
         history = (
@@ -391,14 +398,15 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             registry = ModelToolRegistry()
             executed = []
 
-            async def publish(arguments: SearchArguments) -> str:
+            async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
                 executed.append(arguments.query)
                 return "published"
 
             registry.register(
-                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
                 arguments_model=SearchArguments,
                 handler=publish,
+            accepts_context=True,
             )
             provider = ScriptedProvider(
                 tool_response(ToolCall("persistent-call", "publish", {"query": "draft"})),
@@ -468,23 +476,25 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             registry = ModelToolRegistry()
             executed = []
 
-            async def publish(arguments: SearchArguments) -> str:
+            async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
                 executed.append(("publish", arguments.query))
                 return "published"
 
-            async def notify(arguments: SearchArguments) -> str:
+            async def notify(arguments: SearchArguments, context: ToolExecutionContext) -> str:
                 executed.append(("notify", arguments.query))
                 return "notified"
 
             registry.register(
-                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
                 arguments_model=SearchArguments,
                 handler=publish,
+            accepts_context=True,
             )
             registry.register(
-                spec=ToolSpec("notify", "Notify subscribers", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                spec=ToolSpec("notify", "Notify subscribers", ToolRisk.EXTERNAL_SIDE_EFFECT, supports_idempotency_key=True),
                 arguments_model=SearchArguments,
                 handler=notify,
+            accepts_context=True,
             )
             provider = ScriptedProvider(
                 tool_response(
