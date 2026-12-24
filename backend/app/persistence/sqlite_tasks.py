@@ -5,9 +5,13 @@ multi-instance deployment must use a transactional shared database adapter.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.app.tasks.state import (
@@ -15,7 +19,20 @@ from backend.app.tasks.state import (
     TaskRecord,
     TaskStatus,
     TaskVersionConflict,
+    TERMINAL_STATUSES,
 )
+
+
+class TaskLeaseError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class TaskLeaseClaim:
+    task: TaskRecord
+    worker_id: str
+    token: str
+    expires_at: datetime
 
 
 class SQLiteTaskRepository:
@@ -75,6 +92,14 @@ class SQLiteTaskRepository:
                 );
                 CREATE INDEX IF NOT EXISTS idx_task_events_task_time
                     ON task_events(task_id, occurred_at);
+                CREATE TABLE IF NOT EXISTS task_leases (
+                    task_id TEXT PRIMARY KEY REFERENCES tasks(task_id) ON DELETE CASCADE,
+                    worker_id TEXT NOT NULL,
+                    token_digest TEXT NOT NULL,
+                    expires_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_task_leases_expiry
+                    ON task_leases(expires_at);
             """)
 
     def create(self, title: str, *, owner_id: str) -> TaskRecord:
@@ -144,6 +169,170 @@ class SQLiteTaskRepository:
             self._to_record(row, events_by_task[row["task_id"]])
             for row in rows
         )
+
+    def claim_next(
+        self,
+        worker_id: str,
+        *,
+        lease_ttl: timedelta = timedelta(minutes=2),
+        now: datetime | None = None,
+    ) -> TaskLeaseClaim | None:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must not be empty")
+        if lease_ttl.total_seconds() <= 0:
+            raise ValueError("lease_ttl must be positive")
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        token = secrets.token_urlsafe(32)
+        token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        expires_at = current_time + lease_ttl
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """SELECT t.* FROM tasks t
+                   LEFT JOIN task_leases l ON l.task_id = t.task_id
+                   WHERE t.status IN (?, ?)
+                     AND (l.task_id IS NULL OR l.expires_at <= ?)
+                   ORDER BY t.created_at, t.task_id
+                   LIMIT 1""",
+                (TaskStatus.QUEUED.value, TaskStatus.PLANNING.value, current_time.isoformat()),
+            ).fetchone()
+            if row is None:
+                return None
+            event_rows = connection.execute(
+                """SELECT * FROM task_events WHERE task_id = ?
+                   ORDER BY occurred_at, event_id""",
+                (row["task_id"],),
+            ).fetchall()
+            task = self._to_record(row, event_rows)
+            if task.status is TaskStatus.QUEUED:
+                task = task.transition(
+                    TaskStatus.PLANNING,
+                    expected_version=task.version,
+                    reason="claimed by worker",
+                )
+                connection.execute(
+                    """UPDATE tasks SET status = ?, version = ?, updated_at = ?
+                       WHERE task_id = ? AND version = ?""",
+                    (
+                        task.status.value, task.version, task.updated_at.isoformat(),
+                        task.task_id, task.version - 1,
+                    ),
+                )
+                self._insert_event(connection, task.events[-1])
+            connection.execute(
+                """INSERT INTO task_leases (task_id, worker_id, token_digest, expires_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(task_id) DO UPDATE SET
+                     worker_id = excluded.worker_id,
+                     token_digest = excluded.token_digest,
+                     expires_at = excluded.expires_at""",
+                (task.task_id, worker_id, token_digest, expires_at.isoformat()),
+            )
+        return TaskLeaseClaim(task, worker_id, token, expires_at)
+
+    def heartbeat(
+        self,
+        task_id: str,
+        worker_id: str,
+        token: str,
+        *,
+        lease_ttl: timedelta = timedelta(minutes=2),
+        now: datetime | None = None,
+    ) -> datetime | None:
+        if lease_ttl.total_seconds() <= 0:
+            raise ValueError("lease_ttl must be positive")
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        expires_at = current_time + lease_ttl
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT * FROM task_leases WHERE task_id = ? AND worker_id = ?",
+                (task_id, worker_id),
+            ).fetchone()
+            if (row is None or current_time >= datetime.fromisoformat(row["expires_at"])
+                    or not hmac.compare_digest(row["token_digest"], digest)):
+                return None
+            connection.execute(
+                "UPDATE task_leases SET expires_at = ? WHERE task_id = ? AND worker_id = ?",
+                (expires_at.isoformat(), task_id, worker_id),
+            )
+        return expires_at
+
+    def release_claim(self, task_id: str, worker_id: str, token: str) -> bool:
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """DELETE FROM task_leases
+                   WHERE task_id = ? AND worker_id = ? AND token_digest = ?""",
+                (task_id, worker_id, digest),
+            )
+        return cursor.rowcount == 1
+
+    def transition_claimed(
+        self,
+        task_id: str,
+        target: TaskStatus,
+        *,
+        owner_id: str,
+        worker_id: str,
+        token: str,
+        expected_version: int,
+        reason: str | None = None,
+        now: datetime | None = None,
+    ) -> TaskRecord | None:
+        current_time = now or datetime.now(timezone.utc)
+        if current_time.tzinfo is None or current_time.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            lease = connection.execute(
+                "SELECT * FROM task_leases WHERE task_id = ? AND worker_id = ?",
+                (task_id, worker_id),
+            ).fetchone()
+            if (lease is None or current_time >= datetime.fromisoformat(lease["expires_at"])
+                    or not hmac.compare_digest(lease["token_digest"], digest)):
+                raise TaskLeaseError("worker does not hold a valid task lease")
+            row = connection.execute(
+                "SELECT * FROM tasks WHERE task_id = ? AND owner_id = ?",
+                (task_id, owner_id),
+            ).fetchone()
+            if row is None:
+                return None
+            event_rows = connection.execute(
+                """SELECT * FROM task_events WHERE task_id = ?
+                   ORDER BY occurred_at, event_id""",
+                (task_id,),
+            ).fetchall()
+            current = self._to_record(row, event_rows)
+            updated = current.transition(
+                target,
+                expected_version=expected_version,
+                reason=reason,
+            )
+            cursor = connection.execute(
+                """UPDATE tasks SET status = ?, version = ?, updated_at = ?
+                   WHERE task_id = ? AND owner_id = ? AND version = ?""",
+                (
+                    updated.status.value, updated.version, updated.updated_at.isoformat(),
+                    task_id, owner_id, expected_version,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise TaskVersionConflict("task changed during transition")
+            self._insert_event(connection, updated.events[-1])
+            if (target in TERMINAL_STATUSES or target in {
+                TaskStatus.WAITING_FOR_APPROVAL,
+                TaskStatus.WAITING_FOR_RESOURCE,
+                TaskStatus.PAUSED,
+            }):
+                connection.execute("DELETE FROM task_leases WHERE task_id = ?", (task_id,))
+        return updated
 
     def transition(
         self,
