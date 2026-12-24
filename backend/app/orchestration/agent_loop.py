@@ -156,7 +156,13 @@ class ModelAgentLoop:
                         cached_tokens,
                     )
                 call_ids = [call.call_id for call in calls]
-                if len(call_ids) != len(set(call_ids)) or seen_call_ids.intersection(call_ids):
+                if len(call_ids) != len(set(call_ids)):
+                    return self._result(
+                        AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                        model_calls, tool_calls_count, input_tokens, output_tokens,
+                        cached_tokens, error_kind="duplicate_tool_call_id",
+                    )
+                if seen_call_ids.intersection(call_ids):
                     return self._result(
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
