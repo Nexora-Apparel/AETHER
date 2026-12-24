@@ -86,6 +86,7 @@ class AgentTaskHandler:
                 authorization=authorization,
                 task_id=context.task_id,
                 owner_id=context.owner_id,
+                data_class=context.task.data_class,
                 checkpoint_callback=persist_checkpoint,
             )
         elif checkpoint.model != self._model:
@@ -97,6 +98,7 @@ class AgentTaskHandler:
                 authorization=authorization,
                 task_id=context.task_id,
                 owner_id=context.owner_id,
+                data_class=context.task.data_class,
                 provider_state=checkpoint.provider_state,
                 checkpoint_callback=persist_checkpoint,
             )
