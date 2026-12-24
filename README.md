@@ -13,7 +13,8 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Standard-library OpenAI-compatible Chat Completions adapter.
 - SQLite task/event repository for local single-instance development, with owner scoping and private database-file permissions.
 - Versioned scrypt password hashing and opaque session-token primitives.
-- SQLite persistence for task events and hashed sessions, including atomic refresh-token rotation and revocation.
+- SQLite persistence for task events and hashed sessions, including atomic token rotation and revocation.
+- Local account persistence with scrypt password verifiers, persistent login throttling, one-time recovery codes, and session invalidation on password recovery.
 - Standard-library OpenAI-compatible Chat Completions adapter.
 - Guarded task lifecycle state machine with event history and optimistic version checks.
 - Fail-closed tool authorization policy.
