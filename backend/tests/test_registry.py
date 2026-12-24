@@ -91,6 +91,14 @@ class ModelRegistryTests(unittest.TestCase):
             (),
         )
 
+    def test_live_quota_refresh_requires_verified_free_model(self):
+        with self.assertRaisesRegex(ValueError, "verified free model"):
+            free_model(
+                cost_class=CostClass.PAID,
+                free_tier_verified=False,
+                quota_refresh_required=True,
+            )
+
     def test_duplicate_registration_is_rejected_case_insensitively(self):
         registry = ModelRegistry([free_model()])
         with self.assertRaises(ValueError):
