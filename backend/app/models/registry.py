@@ -6,8 +6,9 @@ No provider model IDs, prices, or quotas are hard-coded here.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
+from threading import RLock
 from typing import Iterable
 
 from .contracts import ModelCapabilities
@@ -75,17 +76,41 @@ class ModelRegistry:
 
     def __init__(self, records: Iterable[ModelRecord] = ()) -> None:
         self._records: dict[tuple[str, str], ModelRecord] = {}
+        self._lock = RLock()
         for record in records:
             self.register(record)
 
     def register(self, record: ModelRecord) -> None:
         key = (record.provider.casefold(), record.model_id.casefold())
-        if key in self._records:
-            raise ValueError(f"duplicate model registration: {record.provider}/{record.model_id}")
-        self._records[key] = record
+        with self._lock:
+            if key in self._records:
+                raise ValueError(f"duplicate model registration: {record.provider}/{record.model_id}")
+            self._records[key] = record
 
     def get(self, provider: str, model_id: str) -> ModelRecord | None:
-        return self._records.get((provider.casefold(), model_id.casefold()))
+        with self._lock:
+            return self._records.get((provider.casefold(), model_id.casefold()))
+
+    def consume_free_request(self, provider: str, model_id: str) -> ModelRecord | None:
+        """Atomically reserve one known free request before contacting a provider."""
+        key = (provider.casefold(), model_id.casefold())
+        with self._lock:
+            record = self._records.get(key)
+            if (
+                record is None
+                or not record.enabled
+                or record.cost_class is not CostClass.FREE
+                or not record.free_tier_verified
+                or record.remaining_free_requests is None
+                or record.remaining_free_requests <= 0
+            ):
+                return None
+            updated = replace(
+                record,
+                remaining_free_requests=record.remaining_free_requests - 1,
+            )
+            self._records[key] = updated
+            return updated
 
     def eligible(
         self,
@@ -101,7 +126,9 @@ class ModelRegistry:
         if required_data_class not in policy.allowed_data_classes:
             return ()
         matches: list[ModelRecord] = []
-        for record in self._records.values():
+        with self._lock:
+            records = tuple(self._records.values())
+        for record in records:
             if not record.enabled or required_data_class not in record.accepted_data_classes:
                 continue
             if record.context_window_tokens is not None and record.context_window_tokens < max(
