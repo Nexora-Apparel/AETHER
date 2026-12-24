@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -91,6 +92,34 @@ class MemoryApiTests(unittest.TestCase):
         )
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertTrue(deleted.json()["deleted"])
+
+    def test_long_task_instruction_is_encrypted_before_task_is_queued(self):
+        response = self.client.post(
+            "/v1/tasks",
+            headers=self.headers,
+            json={
+                "title": "Public research report",
+                "instruction": "Compare three sources and cite every factual claim.",
+                "data_class": "public",
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        task = response.json()
+        self.assertEqual(task["status"], "queued")
+        self.assertEqual(task["version"], 1)
+        self.assertEqual(
+            self.app.state.task_inputs.get(task["task_id"], owner_id=self._owner_id()),
+            "Compare three sources and cite every factual claim.",
+        )
+        with sqlite3.connect(self.database) as connection:
+            ciphertext = connection.execute(
+                "SELECT instruction_ciphertext FROM task_inputs WHERE task_id = ?",
+                (task["task_id"],),
+            ).fetchone()[0]
+        self.assertNotIn(b"Compare three sources", ciphertext)
+
+    def _owner_id(self):
+        return self.app.state.users.get_by_email("memory-owner@example.com").user_id
 
     def test_memory_endpoints_require_authentication(self):
         response = self.client.get("/v1/memory")
