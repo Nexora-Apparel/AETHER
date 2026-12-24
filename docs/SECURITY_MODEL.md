@@ -268,7 +268,7 @@ one-time state transition, and changed arguments or replayed calls do not
 match the stored digest/identifier. Requests for queued or terminal tasks are
 rejected.
 
-The model loop now creates these records when a tool requires approval and consumes them during exact-call resumption while the task is RUNNING. The worker-side lifecycle is integrated, but this is still not an authenticated API approval workflow. The encrypted checkpoint is the source for displaying the pending action; do not expose the argument digest as if it were a human review summary.
+The model loop now creates these records when a tool requires approval and consumes them during exact-call resumption while the task is RUNNING. The worker-side lifecycle and authenticated owner-scoped API approval/rejection/requeue endpoints are integrated. The API exposes pending action arguments only after decrypting the owner-scoped checkpoint and verifying the exact tool name, call ID, and canonical argument digest. The encrypted checkpoint is the source for displaying the pending action; do not expose the argument digest as if it were a human review summary.
 
 
 ## Worker-to-agent integration
@@ -279,7 +279,7 @@ pending tool call, and saves the updated conversation at the end of each
 bounded model run. A task requiring approval returns
 `WAITING_FOR_APPROVAL`; provider failures return `WAITING_FOR_RESOURCE`.
 This adapter does not yet persist after every individual model/tool sub-step,
-and no authenticated API currently requeues a task after approval. A crash
+and the authenticated API now requeues a task after approval, but the FastAPI application does not yet start the worker automatically. A crash
 inside a run can therefore replay read-only work; external writes remain
 protected by persistent one-time approval consumption and must additionally
 use idempotency/reconciliation where the external system supports it.
