@@ -407,6 +407,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="Task not found")
         if task.status is not TaskStatus.WAITING_FOR_APPROVAL:
             raise HTTPException(status_code=409, detail="Task is not waiting for approval")
+        if task.version != payload.expected_version:
+            raise HTTPException(status_code=409, detail="Task version conflict")
         record = request.app.state.approvals.get(
             approval_id, owner_id=user.user_id
         )
