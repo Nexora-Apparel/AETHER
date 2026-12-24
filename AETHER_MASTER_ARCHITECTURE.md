@@ -506,7 +506,7 @@ Committed backend foundations:
 
 The ordinary `backend.app.api.app:app` entry point does not start a worker by default. The local mock app explicitly injects one. No hosted inference, production database, Android app, encrypted personal vault, browser automation, isolated coding sandbox, or always-on hosting is delivered.
 
-**Latest verified CI:** GitHub Actions run [51605123105](https://github.com/Nexora-Apparel/AETHER/actions/runs/51605123105) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **206 unit/integration tests** passed, including exact-call approval recovery, sequential multi-call approval, encrypted operation-ledger replay protection, provider-injected worker composition, and bounded offline built-in tools.
+**Latest verified CI:** GitHub Actions run [51605694575](https://github.com/Nexora-Apparel/AETHER/actions/runs/51605694575) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **208 unit/integration tests** passed, including exact-call approval recovery, encrypted operation-ledger replay protection, provider-injected worker composition, bounded offline tools, and confidential-by-default model routing.
 
 ### Remaining engineering work
 
