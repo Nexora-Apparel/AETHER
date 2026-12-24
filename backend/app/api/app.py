@@ -547,6 +547,192 @@ def create_app(
             },
         )
 
+    def verify_operation_checkpoint_call(
+        request: Request,
+        task_id: str,
+        owner_id: str,
+        record,
+    ):
+        checkpoint_store = request.app.state.checkpoints
+        if checkpoint_store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Encrypted checkpoint key is required to review external operations",
+            )
+        checkpoint = checkpoint_store.load(task_id, owner_id=owner_id)
+        if checkpoint is None:
+            raise HTTPException(
+                status_code=409,
+                detail="External operation checkpoint is unavailable",
+            )
+        matches = [
+            call for message in checkpoint.messages for call in message.tool_calls
+            if call.call_id == record.call_id
+        ]
+        if (
+            len(matches) != 1
+            or not request.app.state.operations.matches_call(
+                record,
+                tool_name=matches[0].name if matches else "",
+                call_id=matches[0].call_id if matches else "",
+                arguments=dict(matches[0].arguments) if matches else {},
+            )
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="External operation does not match its encrypted checkpoint",
+            )
+        return matches[0]
+
+    @app.get("/v1/tasks/{task_id}/operations")
+    def list_task_operations(
+        task_id: str,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        operation_repository = request.app.state.operations
+        if operation_repository is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Encrypted checkpoint key is required for operation records",
+            )
+        records = operation_repository.list_for_task(
+            task_id, owner_id=user.user_id
+        )
+        items = []
+        for record in records:
+            call = verify_operation_checkpoint_call(
+                request, task_id, user.user_id, record
+            )
+            items.append({
+                "idempotency_key": record.idempotency_key,
+                "tool_name": record.tool_name,
+                "call_id": record.call_id,
+                "arguments": dict(call.arguments),
+                "arguments_digest": record.arguments_digest,
+                "status": record.status.value,
+                "created_at": record.created_at,
+                "updated_at": record.updated_at,
+                "result": record.result,
+            })
+        return {"items": items}
+
+    def get_reconcilable_operation(
+        task_id: str,
+        idempotency_key: str,
+        payload_version: int,
+        request: Request,
+        user: UserRecord,
+    ):
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.status not in {TaskStatus.WAITING_FOR_RESOURCE, TaskStatus.PAUSED}:
+            raise HTTPException(
+                status_code=409,
+                detail="Task must be paused or waiting for a resource before reconciliation",
+            )
+        if task.version != payload_version:
+            raise HTTPException(status_code=409, detail="Task version conflict")
+        operation_repository = request.app.state.operations
+        if operation_repository is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Encrypted checkpoint key is required for operation reconciliation",
+            )
+        records = operation_repository.list_for_task(
+            task_id, owner_id=user.user_id
+        )
+        record = next(
+            (item for item in records if item.idempotency_key == idempotency_key),
+            None,
+        )
+        if record is None:
+            raise HTTPException(status_code=404, detail="External operation not found")
+        if record.status not in {
+            ToolOperationStatus.STARTED, ToolOperationStatus.UNCERTAIN,
+        }:
+            raise HTTPException(
+                status_code=409,
+                detail="External operation is not in a reconcilable state",
+            )
+        verify_operation_checkpoint_call(
+            request, task_id, user.user_id, record
+        )
+        return task, record, operation_repository
+
+    @app.post("/v1/tasks/{task_id}/operations/{idempotency_key}/reconcile-succeeded")
+    def reconcile_operation_succeeded(
+        task_id: str,
+        idempotency_key: str,
+        payload: ReconcileSucceededInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task, record, operation_repository = get_reconcilable_operation(
+            task_id, idempotency_key, payload.expected_version, request, user
+        )
+        try:
+            updated = operation_repository.reconcile_succeeded(
+                idempotency_key,
+                payload.result,
+                owner_id=user.user_id,
+                expected_task_version=payload.expected_version,
+            )
+        except ToolOperationConflict:
+            raise HTTPException(status_code=409, detail="Task or operation changed; reload and retry") from None
+        except ToolOperationError:
+            raise HTTPException(status_code=404, detail="External operation not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return {
+            "operation": {
+                "idempotency_key": updated.idempotency_key,
+                "status": updated.status.value,
+                "updated_at": updated.updated_at,
+                "result": updated.result,
+            },
+            "task": _task_payload(task),
+            "next_step": "Resume the task using its current expected_version.",
+        }
+
+    @app.post("/v1/tasks/{task_id}/operations/{idempotency_key}/reconcile-not-executed")
+    def reconcile_operation_not_executed(
+        task_id: str,
+        idempotency_key: str,
+        payload: ReconcileNotExecutedInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task, record, operation_repository = get_reconcilable_operation(
+            task_id, idempotency_key, payload.expected_version, request, user
+        )
+        try:
+            updated = operation_repository.reconcile_not_executed(
+                idempotency_key,
+                owner_id=user.user_id,
+                expected_task_version=payload.expected_version,
+            )
+        except ToolOperationConflict:
+            raise HTTPException(status_code=409, detail="Task or operation changed; reload and retry") from None
+        except ToolOperationError:
+            raise HTTPException(status_code=404, detail="External operation not found") from None
+        return {
+            "operation": {
+                "idempotency_key": updated.idempotency_key,
+                "status": updated.status.value,
+                "updated_at": updated.updated_at,
+            },
+            "task": _task_payload(task),
+            "next_step": "Resume the task using its current expected_version.",
+        }
+
     @app.get("/v1/tasks/{task_id}/approvals")
     def list_task_approvals(
         task_id: str,
