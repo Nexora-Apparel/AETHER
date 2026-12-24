@@ -507,8 +507,8 @@ The ordinary `backend.app.api.app:app` entry point does not start a worker by de
 
 ### Remaining engineering work
 
-1. Add per-step checkpoint commits and crash-safe model/tool continuation.
-2. Improve approval/rejection transaction boundaries and add idempotency/reconciliation tests.
+1. Add external-action idempotency keys and operator reconciliation after a crash between side effect and checkpoint commit.
+2. Make approval/task status transitions atomic and add concurrent approve/cancel/consume race tests.
 3. Add authenticated task event polling/streaming.
 4. Add model-provider routing behind strict free-quota checks; do not enable paid inference.
 5. Design a real isolated tool sandbox before registering browser, shell, or coding tools.
