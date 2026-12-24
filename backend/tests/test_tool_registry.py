@@ -78,7 +78,7 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         result = await registry.execute(
             ToolCall("call-3", "publish", {"content": "approved"}),
-            authorization=AuthorizationContext(approved_call_ids=frozenset({"call-3"})),
+            authorization=AuthorizationContext(approved_tool_calls=frozenset({("publish", "call-3")})),
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.SUCCEEDED)
         self.assertEqual(executed, ["approved"])
@@ -119,7 +119,7 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         result = await registry.execute(
             ToolCall("call-current", "publish", {"content": "draft"}),
             authorization=AuthorizationContext(
-                approved_call_ids=frozenset({"call-other"})
+                approved_tool_calls=frozenset({("publish", "call-other")})
             ),
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.APPROVAL_REQUIRED)
