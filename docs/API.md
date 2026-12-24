@@ -62,6 +62,23 @@ Rejecting a required action cancels the task rather than silently continuing
 without that action. A task with a pending approval cannot be resumed through
 the generic resume endpoint.
 
+## External operation reconciliation
+
+| Method and path | Purpose |
+|---|---|
+| `GET /v1/tasks/{task_id}/operations` | Inspect the authenticated owner's external operations and their exact checkpointed tool arguments. |
+| `POST /v1/tasks/{task_id}/operations/{idempotency_key}/reconcile-succeeded` | Confirm that an external action succeeded and store its verified result. |
+| `POST /v1/tasks/{task_id}/operations/{idempotency_key}/reconcile-not-executed` | Confirm that an uncertain action did not execute, making its idempotency record retryable. |
+
+Reconciliation requires the encrypted checkpoint key, exact match with the
+pending checkpoint tool call, explicit confirmation, and the current task
+version. The task must be paused or waiting for a resource. The operation
+ledger stores result text encrypted at rest and never automatically retries
+an uncertain external write. After reconciliation, the owner may resume the
+task using the current task version. These endpoints are recovery controls,
+not proof that an external provider actually performed the action; the owner
+must verify the external outcome before confirming it.
+
 ## Worker lifecycle
 
 `create_app(worker=...)` starts an explicitly injected worker during FastAPI
@@ -83,8 +100,9 @@ requires `OPENROUTER_API_KEY`, `AETHER_CHECKPOINT_KEY`, and
 - Tool approval is bound to exact canonical arguments and is atomically
   consumed once; changed arguments and replay attempts do not match.
 - Write-capable tool handlers must accept a task-scoped idempotency context and
-  forward its stable key to the downstream provider. A durable cross-provider
-  operation ledger is still outstanding.
+  forward its stable key to the downstream provider. The encrypted SQLite
+  operation ledger and authenticated owner-scoped reconciliation endpoints are
+  implemented; automatic verification against third-party providers is not.
 - SQLite is for local single-instance development. Multi-instance operation
   requires a transactional shared database and separate review.
 - The API does not provide a public deployment configuration, production
