@@ -192,11 +192,11 @@ class SQLiteTaskRepository:
             row = connection.execute(
                 """SELECT t.* FROM tasks t
                    LEFT JOIN task_leases l ON l.task_id = t.task_id
-                   WHERE t.status IN (?, ?)
+                   WHERE t.status IN (?, ?, ?)
                      AND (l.task_id IS NULL OR l.expires_at <= ?)
                    ORDER BY t.created_at, t.task_id
                    LIMIT 1""",
-                (TaskStatus.QUEUED.value, TaskStatus.PLANNING.value, current_time.isoformat()),
+                (TaskStatus.QUEUED.value, TaskStatus.PLANNING.value, TaskStatus.RUNNING.value, current_time.isoformat()),
             ).fetchone()
             if row is None:
                 return None
@@ -206,7 +206,34 @@ class SQLiteTaskRepository:
                 (row["task_id"],),
             ).fetchall()
             task = self._to_record(row, event_rows)
-            if task.status is TaskStatus.QUEUED:
+            if task.status is TaskStatus.RUNNING:
+                # A worker died or lost its lease mid-run. Re-enter planning
+                # through PAUSED so the state machine records the recovery.
+                task = task.transition(
+                    TaskStatus.PAUSED,
+                    expected_version=task.version,
+                    reason="worker lease expired; execution requires recovery",
+                )
+                connection.execute(
+                    """UPDATE tasks SET status = ?, version = ?, updated_at = ?
+                       WHERE task_id = ? AND version = ?""",
+                    (task.status.value, task.version, task.updated_at.isoformat(),
+                     task.task_id, task.version - 1),
+                )
+                self._insert_event(connection, task.events[-1])
+                task = task.transition(
+                    TaskStatus.PLANNING,
+                    expected_version=task.version,
+                    reason="reclaimed by worker after lease expiry",
+                )
+                connection.execute(
+                    """UPDATE tasks SET status = ?, version = ?, updated_at = ?
+                       WHERE task_id = ? AND version = ?""",
+                    (task.status.value, task.version, task.updated_at.isoformat(),
+                     task.task_id, task.version - 1),
+                )
+                self._insert_event(connection, task.events[-1])
+            elif task.status is TaskStatus.QUEUED:
                 task = task.transition(
                     TaskStatus.PLANNING,
                     expected_version=task.version,
