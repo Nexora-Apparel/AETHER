@@ -68,9 +68,11 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
     async def test_approved_side_effect_executes(self):
         registry = ModelToolRegistry()
         executed = []
+        idempotency_keys = []
 
         async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
             executed.append(arguments.content)
+            idempotency_keys.append(context.idempotency_key)
             return "published"
 
         registry.register(
@@ -87,7 +89,7 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.SUCCEEDED)
         self.assertEqual(executed, ["approved"])
-        self.assertEqual(context.idempotency_key, "aether:task-1:call-3")
+        self.assertEqual(idempotency_keys, ["aether:task-1:call-3"])
 
     async def test_named_plan_approval_cannot_authorize_model_tool_call(self):
         registry = ModelToolRegistry()
