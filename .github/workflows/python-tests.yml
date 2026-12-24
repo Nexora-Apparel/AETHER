@@ -32,6 +32,6 @@ jobs:
       - name: Validate local launcher syntax
         run: bash -n scripts/run_local.sh && bash -n scripts/run_local_mock_worker.sh && bash -n scripts/run_local_openrouter_worker.sh
       - name: Validate control panel JavaScript syntax
-        run: node --check backend/app/api/static/app.js
+        run: node --check backend/app/api/static/app.js && node --check backend/app/api/static/sw.js
       - name: Run unit test suite
         run: python -m unittest discover -s backend/tests -v
