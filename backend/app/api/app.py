@@ -21,7 +21,7 @@ from backend.app.orchestration.serialization import ConversationSerializationErr
 from backend.app.persistence.sqlite_approvals import ApprovalConflict, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import CheckpointError, SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
-from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskCapacityExceeded
 from backend.app.persistence.sqlite_users import SQLiteUserRepository, UserRecord
 from backend.app.tasks.worker import TaskWorker
 from backend.app.tasks.state import (
@@ -335,7 +335,13 @@ def create_app(
     ):
         user, _ = identity
         try:
-            task = request.app.state.tasks.create(payload.title, owner_id=user.user_id)
+            task = request.app.state.tasks.create_with_limits(payload.title, owner_id=user.user_id)
+        except TaskCapacityExceeded:
+            raise HTTPException(
+                status_code=429,
+                detail="Task queue capacity or submission rate limit reached",
+                headers={"Retry-After": "60"},
+            ) from None
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
         return _task_payload(task)
