@@ -41,6 +41,7 @@ class AgentRunStatus(StrEnum):
     PROVIDER_ERROR = "provider_error"
     INVALID_PROVIDER_RESPONSE = "invalid_provider_response"
     TOOL_FAILED = "tool_failed"
+    RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,7 +255,13 @@ class ModelAgentLoop:
                     # A call-bound approval is single-use within this run.
                     available_approvals.discard((call.name, call.call_id))
                     results.append(result)
-                    if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+                    if result.status is ModelToolExecutionStatus.RECONCILIATION_REQUIRED:
+                    return self._result(
+                        AgentRunStatus.RECONCILIATION_REQUIRED, history, results, model_calls,
+                        tool_calls_count, input_tokens, output_tokens, cached_tokens,
+                        pending_tool=result, provider_state=provider_state,
+                    )
+                if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
                         approval_id = None
                         if self._approval_repository is not None:
                             approval = self._approval_repository.request(
@@ -379,6 +386,12 @@ class ModelAgentLoop:
                 owner_id=owner_id,
             )
             results.append(result)
+            if result.status is ModelToolExecutionStatus.RECONCILIATION_REQUIRED:
+                return self._result(
+                    AgentRunStatus.RECONCILIATION_REQUIRED, history, results, 0,
+                    len(results), 0, 0, 0,
+                    pending_tool=result, provider_state=provider_state,
+                )
             if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
                 approval_id = None
                 if self._approval_repository is not None:
