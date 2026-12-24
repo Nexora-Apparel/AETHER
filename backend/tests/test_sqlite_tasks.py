@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
-from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskLeaseError
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskCapacityExceeded, TaskLeaseError
 from backend.app.tasks.state import TaskStatus, TaskVersionConflict
 
 
@@ -51,6 +51,26 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
         self.assertEqual(second_page[0].title, "Owner one task A")
         self.assertEqual(len(self.repo.list_for_owner(owner_id="owner-1")), 2)
         self.assertEqual(self.repo.list_for_owner(owner_id="owner-2")[0].title, "Owner two private task")
+
+    def test_active_task_capacity_is_atomic_and_owner_scoped(self):
+        self.repo.create_with_limits(
+            "owner one active 1", owner_id="owner-1",
+            max_active_tasks=2, max_created_per_minute=100,
+        )
+        self.repo.create_with_limits(
+            "owner one active 2", owner_id="owner-1",
+            max_active_tasks=2, max_created_per_minute=100,
+        )
+        with self.assertRaises(TaskCapacityExceeded):
+            self.repo.create_with_limits(
+                "owner one active 3", owner_id="owner-1",
+                max_active_tasks=2, max_created_per_minute=100,
+            )
+        other_owner = self.repo.create_with_limits(
+            "owner two active 1", owner_id="owner-2",
+            max_active_tasks=2, max_created_per_minute=100,
+        )
+        self.assertEqual(other_owner.title, "owner two active 1")
 
     def test_task_listing_rejects_invalid_pagination(self):
         with self.assertRaises(ValueError):
