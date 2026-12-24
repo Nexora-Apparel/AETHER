@@ -53,6 +53,7 @@ See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
 - [Free inference provider assessment](docs/PROVIDER_SELECTION.md)
 - [Local development guide (including Android Termux)](docs/LOCAL_DEVELOPMENT.md)
 - [HTTP API reference](docs/API.md)
+- [Current capabilities and limitations](docs/CURRENT_CAPABILITIES.md)
 
 ## Run the local API
 
