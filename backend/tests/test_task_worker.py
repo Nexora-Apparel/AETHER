@@ -25,9 +25,11 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_executes_trusted_handler_and_persists_success(self):
         task = self.repository.create("build module", owner_id="owner-1")
         seen = []
+        seen_owner = []
 
         async def handler(claimed_task):
             seen.append(claimed_task.task_id)
+            seen_owner.append(claimed_task.owner_id)
             return TaskStatus.SUCCEEDED
 
         worker = TaskWorker(
@@ -38,6 +40,7 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await worker.run_once(), WorkerOutcome.SUCCEEDED)
         saved = self.repository.get(task.task_id, owner_id="owner-1")
         self.assertEqual(seen, [task.task_id])
+        self.assertEqual(seen_owner, ["owner-1"])
         self.assertEqual(saved.status, TaskStatus.SUCCEEDED)
 
     async def test_handler_failure_is_recorded(self):
