@@ -248,9 +248,9 @@ Memory is distinct from the encrypted vault.
 4. **Procedural memory:** reusable workflows and tool instructions.
 5. **Retrieval index:** embeddings and metadata pointing to permitted source records.
 
-Every memory record includes owner, source, creation time, sensitivity, retention policy, and provenance. Memory retrieval must be user-scoped and permission-filtered before it reaches a model.
+Every memory record includes owner, source, creation time, sensitivity, retention policy, and provenance. The initial SQLite implementation encrypts payloads with AES-256-GCM and binds owner, kind, sensitivity, model-sharing consent, retention, and version metadata as authenticated data. Memory retrieval is owner-scoped and permission-filtered before it reaches a model. The worker includes only records explicitly marked `share_with_model`, and then only when the record's sensitivity is permitted by the task classification.
 
-Users must be able to inspect, correct, export, and delete memory. Do not store passwords, API secrets, payment credentials, or private keys as ordinary memory.
+Authenticated create, list, read, update, and delete endpoints are implemented with optimistic version checks and optional retention expiry. Model sharing is disabled by default. Users must be able to inspect, correct, export, and delete memory. Do not store passwords, API secrets, payment credentials, or private keys as ordinary memory.
 
 ## 10. Secure personal vault
 
@@ -316,7 +316,7 @@ Implemented local API surface (all task/result/approval routes require an authen
 - `GET /v1/tasks/{task_id}/approvals`.
 - `POST /v1/tasks/{task_id}/approvals/{approval_id}/approve` and `/reject`.
 - `GET /v1/tasks/{task_id}/result` — completed result from the owner's encrypted checkpoint.
-- Authenticated paginated event polling and bounded SSE streaming are implemented. Memory, vault, and upload endpoints remain planned.
+- Authenticated paginated event polling, bounded SSE streaming, and encrypted owner-scoped memory CRUD are implemented. Encrypted vault and upload endpoints remain planned.
 
 All endpoints require ownership checks, schema validation, rate limiting, and audit events. Streaming uses authenticated, resumable task event delivery; do not place long-running work inside a single HTTP request.
 
@@ -506,7 +506,7 @@ Committed backend foundations:
 
 The ordinary `backend.app.api.app:app` entry point does not start a worker by default. The local mock app explicitly injects one. No hosted inference, production database, Android app, encrypted personal vault, browser automation, isolated coding sandbox, or always-on hosting is delivered.
 
-**Latest verified CI:** GitHub Actions run [51610568446](https://github.com/Nexora-Apparel/AETHER/actions/runs/51610568446) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **234 unit/integration tests** passed. Coverage includes live free-model quota checks, provider worker composition, task classification and remote-data restrictions, encrypted checkpoints, exact-call tool approvals, encrypted operation-ledger replay protection, and authenticated operation reconciliation with mandatory task-version checks.
+**Latest verified CI:** GitHub Actions run [51611559941](https://github.com/Nexora-Apparel/AETHER/actions/runs/51611559941) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **247 unit/integration tests** passed. Coverage includes live free-model quota checks, encrypted checkpoints and memory, memory-sharing consent and task-classification filtering, exact-call tool approvals, encrypted operation-ledger replay protection, and authenticated operation reconciliation with mandatory task-version checks.
 
 ### Remaining engineering work
 
