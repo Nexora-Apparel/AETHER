@@ -160,6 +160,36 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.pending_tool.call_id, "unapproved-call")
         self.assertEqual(executed, ["first"])
 
+    async def test_tool_output_truncation_uses_real_newline(self):
+        registry = ModelToolRegistry()
+
+        async def search(arguments: SearchArguments) -> str:
+            return "123456"
+
+        registry.register(
+            spec=ToolSpec("search", "Search", ToolRisk.READ_ONLY),
+            arguments_model=SearchArguments,
+            handler=search,
+        )
+        provider = ScriptedProvider(
+            tool_response(ToolCall("truncate-call", "search", {"query": "x"})),
+            final_response("done"),
+        )
+        loop = ModelAgentLoop(
+            provider, registry, model="test-model", max_tool_result_chars=4
+        )
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("search"),)),),
+            authorization=AuthorizationContext(),
+        )
+        tool_result = next(
+            message for message in result.messages if message.role is MessageRole.TOOL
+        )
+        self.assertEqual(
+            tool_result.content[0].text,
+            "1234\n[tool output truncated]",
+        )
+
     async def test_checkpoint_callback_persists_pending_call_before_tool_execution(self):
         registry = ModelToolRegistry()
         executed = []
