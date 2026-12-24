@@ -33,7 +33,7 @@ class StrictModel(BaseModel):
 
 class BootstrapInput(StrictModel):
     email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=1, max_length=1024)
+    password: str = Field(min_length=12, max_length=1024)
 
 
 class LoginInput(StrictModel):
@@ -44,7 +44,7 @@ class LoginInput(StrictModel):
 class RecoveryInput(StrictModel):
     email: str = Field(min_length=3, max_length=254)
     recovery_code: str = Field(min_length=20, max_length=128)
-    new_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=12, max_length=1024)
 
 
 class CreateTaskInput(StrictModel):
