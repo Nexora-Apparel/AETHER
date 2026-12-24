@@ -322,8 +322,15 @@ stable when the same checkpointed call is resumed.
 A handler integrating an external API must forward this key through that
 provider's native idempotency mechanism. If the provider has no native
 idempotency support, the handler must not claim exactly-once behavior; it
-needs a durable operation ledger and explicit reconciliation before retries.
-AETHER currently supplies the key and approval gate but does not yet implement
-that external-operation ledger. Read-only operations may be retried; external
-writes remain approval-gated and are never automatically replayed after an
-approval has been consumed.
+needs explicit reconciliation before retries.
+
+`backend/app/persistence/sqlite_tool_operations.py` now supplies an encrypted
+durable operation ledger. It binds each record to owner, task, tool, call ID,
+and a digest of canonical arguments. Result text is encrypted with AES-256-GCM.
+A record left STARTED after a crash becomes UNCERTAIN on lookup and is never
+automatically replayed. The owner/operator must reconcile it as succeeded or
+confirmed-not-executed before any retry. The authenticated API does not yet
+expose these reconciliation actions; they are repository-level operations.
+AETHER cannot guarantee exactly-once execution if a remote service ignores
+idempotency keys or does not support them. Read-only operations may be retried;
+external writes remain approval-gated and are never blindly replayed.
