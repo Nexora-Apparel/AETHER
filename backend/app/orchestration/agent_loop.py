@@ -358,6 +358,9 @@ class ModelAgentLoop:
         checkpoint_callback: CheckpointCallback | None = None,
     ) -> AgentRunResult:
         """Execute one previously paused call under a fresh exact-call grant."""
+        request_data_class = self._data_class if data_class is None else data_class
+        if request_data_class not in {"public", "internal", "confidential"}:
+            raise ValueError("model request data_class must be public, internal, or confidential")
         if not pending_tool_call_id.strip():
             raise ValueError("pending_tool_call_id must not be empty")
         history = list(messages)
@@ -456,7 +459,7 @@ class ModelAgentLoop:
 
         return await self.run(
             history, authorization=authorization, task_id=task_id, owner_id=owner_id,
-            data_class=data_class, provider_state=provider_state,
+            data_class=request_data_class, provider_state=provider_state,
             checkpoint_callback=checkpoint_callback,
         )
 
