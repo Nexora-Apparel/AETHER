@@ -208,6 +208,35 @@ def create_app(
             "user": {"user_id": user.user_id, "email": user.email},
         }
 
+    @app.post("/v1/auth/refresh")
+    def refresh_session(request: Request):
+        authorization = request.headers.get("authorization", "")
+        if not authorization.startswith("Bearer "):
+            raise HTTPException(status_code=401, detail="Authentication required")
+        raw_token = authorization[7:].strip()
+        current_session = request.app.state.sessions.verify(raw_token)
+        if current_session is None:
+            raise HTTPException(status_code=401, detail="Invalid or expired session")
+        user = request.app.state.users.get_by_id(current_session.owner_id)
+        if user is None or user.disabled_at is not None:
+            request.app.state.sessions.revoke(
+                current_session.session_id,
+                owner_id=current_session.owner_id,
+            )
+            raise HTTPException(status_code=401, detail="Invalid or expired session")
+        rotated = request.app.state.sessions.rotate(
+            raw_token,
+            ttl=timedelta(hours=12),
+        )
+        if rotated is None:
+            raise HTTPException(status_code=401, detail="Session was already used or expired")
+        return {
+            "access_token": rotated.raw_token,
+            "token_type": "bearer",
+            "expires_at": rotated.expires_at,
+            "user": {"user_id": user.user_id, "email": user.email},
+        }
+
     @app.post("/v1/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     def logout(
         identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
