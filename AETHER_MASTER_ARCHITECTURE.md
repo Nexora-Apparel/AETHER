@@ -489,7 +489,7 @@ This is the target structure, not a requirement to create every directory before
 
 Committed backend foundations:
 
-- `backend/app/models/contracts.py`, `registry.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, strict zero-budget eligibility metadata, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter. The hosted adapter is not enabled by the default app.
+- `backend/app/models/contracts.py`, `registry.py`, `router.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, atomic known-free-quota reservations, fail-closed model routing, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter. The hosted adapter is not enabled by the default app.
 - `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with validated tool calls, structured conversation history, turn/tool limits, persistent approval stops, and exact-call resumption.
 - `backend/app/orchestration/serialization.py` and `checkpoints.py`: bounded conversation serialization and typed checkpoint facade.
 - `backend/app/persistence/sqlite_tasks.py`: owner-scoped task/event persistence, optimistic concurrency, atomic worker leases, heartbeats, expired-lease recovery, and cancellation invalidation. Single-instance local SQLite only.
@@ -497,7 +497,7 @@ Committed backend foundations:
 - `backend/app/persistence/sqlite_approvals.py`: persistent approvals bound to owner, task, tool, provider call ID, canonical argument digest, and expiry; atomic one-time consumption.
 - `backend/app/persistence/sqlite_users.py`, `sqlite_sessions.py`, and `backend/app/identity/`: local accounts, scrypt password verifiers, throttling, one-time recovery codes, hashed opaque sessions, rotation, and revocation.
 - `backend/app/api/app.py`: authenticated account, task, approval/rejection, resume, cancel, and completed-result endpoints. Results and approval arguments are read from the owner's encrypted checkpoint.
-- `backend/app/tools/policy.py` and `tools/registry.py`: fail-closed authorization, Pydantic JSON-schema dispatch, and trusted registered handlers only. This is not an OS/container sandbox.
+- `backend/app/tools/policy.py` and `tools/registry.py`: fail-closed authorization, Pydantic JSON-schema dispatch, and trusted registered handlers. Write-capable handlers must accept a task-scoped opaque idempotency key. This is not an OS/container sandbox.
 - `backend/app/tasks/worker.py`, `agent_handler.py`, and `factory.py`: lease-aware asynchronous worker, bounded model-loop adapter, checkpoint persistence, and deterministic mock-worker factory.
 - `backend/app/api/mock_app.py` and `scripts/run_local_mock_worker.sh`: explicit local mock-worker ASGI app with FastAPI startup/shutdown lifecycle, loopback-only binding, no API key, and no external prompt transmission. It returns a fixed mock answer, not real reasoning.
 - `backend/tests/` and `.github/workflows/python-tests.yml`: automated compile, shell syntax, and unit/integration checks.
