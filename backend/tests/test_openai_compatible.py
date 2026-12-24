@@ -40,6 +40,7 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
         request = ModelRequest(
             model="demo-model",
             messages=(ModelMessage(MessageRole.USER, (TextPart("hi"),)),),
+            data_class="public",
         )
         response = await provider.generate(request)
         self.assertEqual(response.finish_reason, FinishReason.STOP)
@@ -111,6 +112,7 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
             model="demo",
             messages=(ModelMessage(MessageRole.USER, (TextPart("lookup"),)),),
             tools=(ToolDefinition("lookup", "Search", {"type": "object"}),),
+            data_class="public",
         )
         response = await provider.generate(request)
         self.assertEqual(response.finish_reason, FinishReason.TOOL_CALLS)
@@ -143,6 +145,7 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
                     tool_call_id="call-9",
                 ),
             ),
+            data_class="public",
         )
         await provider.generate(request)
         messages = transport.calls[0][2]["messages"]
