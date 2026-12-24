@@ -1,0 +1,125 @@
+"""Worker adapter that runs the bounded model loop and persists encrypted state."""
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from backend.app.models.contracts import MessageRole, ModelMessage, TextPart
+from backend.app.orchestration.agent_loop import AgentRunStatus, ModelAgentLoop
+from backend.app.orchestration.checkpoints import AgentCheckpointStore
+from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
+from backend.app.tasks.state import TaskStatus
+from backend.app.tasks.worker import TaskExecutionContext
+from backend.app.tools.policy import AuthorizationContext
+
+
+AuthorizationFactory = Callable[[TaskExecutionContext], AuthorizationContext]
+
+
+class AgentTaskHandler:
+    """Connect task execution to model orchestration and encrypted checkpoints.
+
+    The loop and approval repository must share the same SQLite database. The
+    checkpoint store encrypts conversation state; this adapter saves at the end
+    of each bounded run, not after every individual model/tool sub-step.
+    """
+
+    def __init__(
+        self,
+        loop: ModelAgentLoop,
+        checkpoints: AgentCheckpointStore,
+        *,
+        model: str,
+        authorization_factory: AuthorizationFactory | None = None,
+        system_prompt: str = (
+            "You are AETHER, a careful autonomous assistant. Use registered tools "
+            "only when they are relevant. Never claim an action succeeded unless "
+            "the tool result confirms it. Stop for approval when required."
+        ),
+    ) -> None:
+        if not model.strip():
+            raise ValueError("model must not be empty")
+        if not system_prompt.strip():
+            raise ValueError("system_prompt must not be empty")
+        self._loop = loop
+        self._checkpoints = checkpoints
+        self._model = model
+        self._authorization_factory = authorization_factory
+        self._system_prompt = system_prompt
+
+    async def __call__(self, context: TaskExecutionContext) -> TaskStatus:
+        checkpoint = self._checkpoints.load(
+            context.task_id, owner_id=context.owner_id
+        )
+        authorization = (
+            self._authorization_factory(context)
+            if self._authorization_factory is not None
+            else AuthorizationContext()
+        )
+
+        if checkpoint is None:
+            messages = (
+                ModelMessage(
+                    MessageRole.SYSTEM, (TextPart(self._system_prompt),)
+                ),
+                ModelMessage(
+                    MessageRole.USER, (TextPart(context.title),)
+                ),
+            )
+            result = await self._loop.run(
+                messages,
+                authorization=authorization,
+                task_id=context.task_id,
+                owner_id=context.owner_id,
+            )
+            expected_version = 0
+        elif checkpoint.pending_tool_call_id is not None:
+            result = await self._loop.resume_after_approval(
+                checkpoint.messages,
+                pending_tool_call_id=checkpoint.pending_tool_call_id,
+                authorization=authorization,
+                task_id=context.task_id,
+                owner_id=context.owner_id,
+                provider_state=checkpoint.provider_state,
+            )
+            expected_version = checkpoint.version
+        else:
+            result = await self._loop.run(
+                checkpoint.messages,
+                authorization=authorization,
+                task_id=context.task_id,
+                owner_id=context.owner_id,
+                provider_state=checkpoint.provider_state,
+            )
+            expected_version = checkpoint.version
+
+        pending_call_id = (
+            result.pending_tool.call_id
+            if result.status is AgentRunStatus.APPROVAL_REQUIRED
+            and result.pending_tool is not None
+            else None
+        )
+        self._checkpoints.save(
+            context.task_id,
+            owner_id=context.owner_id,
+            model=self._model,
+            messages=result.messages,
+            expected_version=expected_version,
+            provider_state=result.provider_state,
+            pending_tool_call_id=pending_call_id,
+        )
+
+        if result.status is AgentRunStatus.COMPLETED:
+            return TaskStatus.SUCCEEDED
+        if result.status is AgentRunStatus.APPROVAL_REQUIRED:
+            if result.approval_id is None:
+                # Never leave a task waiting for an approval record that does not exist.
+                return TaskStatus.FAILED
+            return TaskStatus.WAITING_FOR_APPROVAL
+        if result.status is AgentRunStatus.PROVIDER_ERROR:
+            return TaskStatus.WAITING_FOR_RESOURCE
+        if result.status in {
+            AgentRunStatus.TOOL_LIMIT_REACHED,
+            AgentRunStatus.TURN_LIMIT_REACHED,
+        }:
+            return TaskStatus.PAUSED
+        return TaskStatus.FAILED
