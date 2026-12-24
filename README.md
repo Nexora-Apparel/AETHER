@@ -24,6 +24,8 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Worker-to-agent adapter that resumes approved tool calls and persists encrypted task checkpoints.
 - AES-256-GCM encrypted, owner-scoped checkpoint persistence with optimistic versioning and integrity checks, plus typed conversation serialization; key management remains operator-controlled.
 - Persistent exact-call approval records with owner/task scoping, argument digests, expiry, and atomic one-time consumption.
+- Write-tool registration requires an idempotency contract and supplies an opaque task-scoped idempotency key to trusted handlers.
+- Fail-closed model router that only dispatches to operator-verified free models with known remaining quota; no paid fallback.
 - Authenticated task approval, rejection, and safe requeue endpoints that verify the encrypted pending action before approval.
 - Phone-first local mock-worker launcher (`scripts/run_local_mock_worker.sh`) for a zero-cost end-to-end smoke test; it is deterministic, not real model inference.
 - Automated Python compile and unit-test workflow.
