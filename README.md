@@ -34,6 +34,11 @@ See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
 - [Dependency and model research](docs/DEPENDENCY_REVIEW.md)
 - [Security model](docs/SECURITY_MODEL.md)
 - [Zero-budget operating plan](docs/ZERO_BUDGET_OPERATING_PLAN.md)
+- [Local development guide (including Android Termux)](docs/LOCAL_DEVELOPMENT.md)
+
+## Run the local API
+
+Follow [the local development guide](docs/LOCAL_DEVELOPMENT.md). It uses a local SQLite database and the mock provider; no paid service or API key is required. The API binds to `127.0.0.1` by default and must not be exposed publicly.
 
 ## Run tests locally
 
