@@ -490,10 +490,10 @@ def create_app(
         try:
             updated = request.app.state.tasks.transition(
                 task_id,
-                TaskStatus.PAUSED,
+                TaskStatus.CANCELLED,
                 owner_id=user.user_id,
                 expected_version=payload.expected_version,
-                reason="tool action rejected by user",
+                reason="task cancelled after tool action was rejected",
             )
         except TaskVersionConflict:
             raise HTTPException(status_code=409, detail="Task version conflict") from None
