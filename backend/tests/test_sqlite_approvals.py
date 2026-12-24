@@ -1,4 +1,5 @@
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -192,6 +193,28 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
         )
         self.assertEqual(approved.status, ApprovalStatus.APPROVED)
         self.assertEqual(queued.status, TaskStatus.QUEUED)
+
+    def test_concurrent_consumers_can_use_approval_only_once(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="concurrent-call", arguments=self.arguments, now=self.now,
+        )
+        self.approve(pending, now=self.now)
+        self.mark_task_running()
+
+        def consume_once(_):
+            return self.approvals.consume(
+                self.task.task_id,
+                owner_id="owner-a",
+                tool_name="publish",
+                call_id="concurrent-call",
+                arguments=self.arguments,
+                now=self.now + timedelta(seconds=1),
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(consume_once, range(2)))
+        self.assertEqual(sorted(outcomes), [False, True])
 
     def test_atomic_reject_cancels_task_and_records_rejection(self):
         pending = self.approvals.request(
