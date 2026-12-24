@@ -11,11 +11,14 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Cost-aware model registry that rejects paid, unknown-cost, unverified, and exhausted-quota models under the strict zero-budget policy.
 - Deterministic mock provider for offline tests.
 - Standard-library OpenAI-compatible Chat Completions adapter.
+- SQLite task/event repository for local single-instance development, with owner scoping and private database-file permissions.
+- Versioned scrypt password hashing primitive (not yet wired into account/session endpoints).
+- Standard-library OpenAI-compatible Chat Completions adapter.
 - Guarded task lifecycle state machine with event history and optimistic version checks.
 - Fail-closed tool authorization policy.
 - Automated Python compile and unit-test workflow.
 
-The backend API, persistent database integration, production provider configuration, Android application, encrypted vault, and real tool execution sandbox are **not implemented yet**.
+The FastAPI application, authentication/session endpoints, production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and real tool execution sandbox are **not implemented yet**. SQLite persistence currently covers task records and event history for local single-instance development only.
 
 ## Hard operating constraint: ₦0
 
