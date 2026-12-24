@@ -263,6 +263,7 @@ class ModelAgentLoop:
                         approval_repository=self._approval_repository,
                         task_id=task_id,
                         owner_id=owner_id,
+                        data_class=request_data_class,
                         operation_repository=self._operation_repository,
                     )
                     # A call-bound approval is single-use within this run.
