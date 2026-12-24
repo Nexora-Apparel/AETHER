@@ -188,6 +188,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # AETHER local state and sensitive material
+/data/
 *.pem
 *.key
 *.p12
