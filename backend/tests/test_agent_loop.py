@@ -421,6 +421,116 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 ApprovalStatus.CONSUMED,
             )
 
+    async def test_multiple_side_effect_calls_resume_one_approval_at_a_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "multi-approval.sqlite3"
+            tasks = SQLiteTaskRepository(database)
+            task = tasks.create("publish and notify", owner_id="owner-1")
+            task = tasks.transition(
+                task.task_id, TaskStatus.PLANNING,
+                owner_id="owner-1", expected_version=0,
+            )
+            task = tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=1,
+            )
+            approvals = SQLiteApprovalRepository(database)
+            registry = ModelToolRegistry()
+            executed = []
+
+            async def publish(arguments: SearchArguments) -> str:
+                executed.append(("publish", arguments.query))
+                return "published"
+
+            async def notify(arguments: SearchArguments) -> str:
+                executed.append(("notify", arguments.query))
+                return "notified"
+
+            registry.register(
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                arguments_model=SearchArguments,
+                handler=publish,
+            )
+            registry.register(
+                spec=ToolSpec("notify", "Notify subscribers", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                arguments_model=SearchArguments,
+                handler=notify,
+            )
+            provider = ScriptedProvider(
+                tool_response(
+                    ToolCall("publish-call", "publish", {"query": "draft"}),
+                    ToolCall("notify-call", "notify", {"query": "release"}),
+                ),
+                final_response("Both actions completed."),
+            )
+            loop = ModelAgentLoop(
+                provider, registry, model="test-model",
+                approval_repository=approvals,
+            )
+
+            first = await loop.run(
+                (ModelMessage(MessageRole.USER, (TextPart("Publish and notify"),)),),
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(first.status, AgentRunStatus.APPROVAL_REQUIRED)
+            self.assertEqual(first.pending_tool.call_id, "publish-call")
+            first_approval = approvals.get(first.approval_id, owner_id="owner-1")
+            task = tasks.transition(
+                task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
+                owner_id="owner-1", expected_version=2,
+            )
+            approvals.approve(
+                first_approval.approval_id, owner_id="owner-1",
+                tool_name="publish", call_id="publish-call",
+                arguments={"query": "draft"},
+            )
+            task = tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=3,
+            )
+
+            second = await loop.resume_after_approval(
+                first.messages,
+                pending_tool_call_id="publish-call",
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(second.status, AgentRunStatus.APPROVAL_REQUIRED)
+            self.assertEqual(second.pending_tool.call_id, "notify-call")
+            second_approval = approvals.list_for_task(
+                task.task_id, owner_id="owner-1"
+            )[1]
+            task = tasks.transition(
+                task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
+                owner_id="owner-1", expected_version=4,
+            )
+            approvals.approve(
+                second_approval.approval_id, owner_id="owner-1",
+                tool_name="notify", call_id="notify-call",
+                arguments={"query": "release"},
+            )
+            task = tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=5,
+            )
+
+            third = await loop.resume_after_approval(
+                second.messages,
+                pending_tool_call_id="notify-call",
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(third.status, AgentRunStatus.COMPLETED)
+            self.assertEqual(third.final_text, "Both actions completed.")
+            self.assertEqual(
+                executed,
+                [("publish", "draft"), ("notify", "release")],
+            )
+
     async def test_tool_call_limit_is_checked_before_any_call_in_batch_runs(self):
         registry = ModelToolRegistry()
         executed = []
