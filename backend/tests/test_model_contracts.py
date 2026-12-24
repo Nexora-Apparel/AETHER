@@ -53,6 +53,15 @@ class ModelContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "data_class"):
             validate_request_shape(request)
 
+    def test_rejects_secret_classified_model_input(self):
+        request = ModelRequest(
+            model="test-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("sensitive"),)),),
+            data_class="secret",
+        )
+        with self.assertRaisesRegex(ValueError, "secrets are not model input"):
+            validate_request_shape(request)
+
     def test_finish_reason_has_tool_call_state(self):
         self.assertEqual(FinishReason.TOOL_CALLS.value, "tool_calls")
 
