@@ -268,6 +268,68 @@
       }
       detail.append(actionsBlock);
 
+      const operationsBlock = document.createElement("div");
+      operationsBlock.className = "detail-block";
+      addText(operationsBlock, "h3", "", "External operation recovery");
+      try {
+        const operations = await api("/v1/tasks/" + encodeURIComponent(taskId) + "/operations");
+        if (!operations.items.length) {
+          addText(operationsBlock, "p", "muted small", "No external write operations.");
+        }
+        operations.items.filter((item) => ["started", "uncertain"].includes(item.status)).forEach((item) => {
+          addText(
+            operationsBlock,
+            "pre",
+            "",
+            item.tool_name + " · " + item.status + "\\n" + JSON.stringify(item.arguments, null, 2)
+          );
+          actionButton(operationsBlock, "Confirm succeeded", async () => {
+            const verifiedResult = window.prompt(
+              "Enter the result you independently verified with the external provider:"
+            );
+            if (verifiedResult === null || !verifiedResult.trim()) return;
+            if (!window.confirm("Confirm that this external action definitely succeeded?")) return;
+            try {
+              await api(
+                "/v1/tasks/" + encodeURIComponent(taskId) + "/operations/" +
+                encodeURIComponent(item.idempotency_key) + "/reconcile-succeeded",
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    confirmed: true,
+                    expected_version: task.version,
+                    result: verifiedResult,
+                  }),
+                }
+              );
+              toast("Operation marked succeeded. Resume the task when ready.");
+              openTask(taskId);
+            } catch (error) { toast(error.message); }
+          }, "primary");
+          actionButton(operationsBlock, "Confirm not executed", async () => {
+            if (!window.confirm("Have you independently verified that this action did not execute?")) return;
+            try {
+              await api(
+                "/v1/tasks/" + encodeURIComponent(taskId) + "/operations/" +
+                encodeURIComponent(item.idempotency_key) + "/reconcile-not-executed",
+                {
+                  method: "POST",
+                  body: JSON.stringify({
+                    confirmed: true,
+                    expected_version: task.version,
+                  }),
+                }
+              );
+              toast("Operation marked retryable. Resume the task when ready.");
+              openTask(taskId);
+            } catch (error) { toast(error.message); }
+          }, "quiet");
+        });
+      } catch (error) {
+        addText(operationsBlock, "p", "muted small", error.message);
+      }
+      detail.append(operationsBlock);
+
       if (task.status === "succeeded") {
         const result = await api("/v1/tasks/" + encodeURIComponent(taskId) + "/result");
         const resultBlock = document.createElement("div");
