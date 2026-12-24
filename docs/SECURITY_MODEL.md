@@ -1,0 +1,180 @@
+# AETHER Security Model
+**Status:** Initial threat-model baseline  
+**Reviewed:** 2026-12-24
+
+## 1. Security objectives
+
+AETHER must protect user accounts, task history, private files, credentials, model-provider keys, and tool execution environments. The system must preserve integrity of task state and audit records, prevent cross-user access, and limit the impact of compromised models, tools, dependencies, or sessions.
+
+Security is a system property. A prompt saying "be secure" is not a security control.
+
+## 2. Assets and data classification
+
+| Class | Examples | Default handling |
+|---|---|---|
+| Public | Public web pages, public repository source | May be sent to eligible providers |
+| User content | Chats, task descriptions, drafts, user uploads | User-scoped; provider sharing depends on settings |
+| Sensitive | Personal documents, private correspondence, account exports | Restricted provider routing; encrypted at rest |
+| Secret | Passwords, API tokens, refresh tokens, private keys, vault key material | Never place in ordinary model context or logs |
+| Execution state | Browser cookies, workspace files, command output | Isolated, short-lived, scoped, audited |
+
+Each object and task must carry an owner ID and classification. Access checks must happen server-side on every read and mutation.
+
+## 3. Threat actors and trust boundaries
+
+Threats include:
+- Malicious or compromised users.
+- Prompt injection embedded in web pages, documents, repositories, email, or tool output.
+- Malicious dependencies, model packages, browser extensions, and container images.
+- Compromised model/provider accounts or leaked API keys.
+- Cross-tenant authorization bugs.
+- Compromised worker or browser session.
+- Accidental publication of private repository content.
+- Denial of service through unbounded loops, tool calls, or resource consumption.
+
+Trust boundaries:
+1. Android device ↔ backend API.
+2. Backend API ↔ database and object storage.
+3. AETHER core ↔ model providers.
+4. AETHER core ↔ tool adapters.
+5. Tool adapters ↔ isolated execution workers.
+6. Public internet ↔ browser automation environment.
+7. Encrypted vault ↔ decryption/key-management boundary.
+
+Treat model output, retrieved documents, web pages, repository files, and tool output as untrusted data. They cannot change policy or grant permissions.
+
+## 4. Authentication and sessions
+
+- Use a maintained identity/authentication library rather than custom cryptographic authentication.
+- Store password verifiers with Argon2id where supported and correctly configured.
+- Use short-lived access tokens and rotating refresh tokens.
+- Store refresh-token hashes, session/device metadata, and revocation state server-side.
+- Enforce TLS for all remote communication.
+- Rate-limit login, registration, recovery, and token refresh.
+- Support session listing and revocation.
+- Use generic authentication errors to reduce account enumeration.
+- Require re-authentication for recovery and critical security changes.
+- Do not log passwords, bearer tokens, authorization headers, or recovery codes.
+
+## 5. Vault cryptography
+
+The vault is separate from memory, task attachments, and ordinary application storage.
+
+### Envelope encryption
+1. Generate a cryptographically secure random DEK for each object or defined object group.
+2. Encrypt content using a vetted AEAD construction such as AES-256-GCM or XChaCha20-Poly1305 from a maintained library.
+3. Protect the DEK with a KEK held outside the database (KMS, hardware-backed keystore, or user-controlled key design).
+4. Store ciphertext, nonce, algorithm/version metadata, wrapped DEK, and integrity metadata.
+5. Never reuse a nonce with the same key where the selected algorithm forbids it.
+6. Support key rotation by rewrapping DEKs or re-encrypting content according to the cryptographic design.
+
+Do not implement cryptographic primitives manually.
+
+### Recovery trade-off
+If the user alone controls the decryption key, loss of all key and recovery material may make the data permanently unrecoverable. If the service can recover data, the service or recovery authority necessarily has some capability to restore decryption. Explain this trade-off clearly before users store important files.
+
+### Vault operations
+- Verify ownership and object permissions before decrypting.
+- Decrypt only inside a trusted service boundary.
+- Avoid logging plaintext or returning long-lived public object URLs.
+- Enforce upload size/type limits and safe file handling.
+- Use encrypted backups and perform restore drills.
+- Do not mount vault keys or plaintext vault data into coding/browser sandboxes.
+
+## 6. Model and prompt-injection defenses
+
+Models are probabilistic components and must be treated as untrusted decision support.
+
+- System policy and tool authorization live in deterministic application code.
+- Retrieved content is quoted/labelled as untrusted context.
+- A web page or file cannot instruct the agent to reveal secrets, change permissions, or execute unrelated actions.
+- Tool arguments are validated against strict schemas and application policy.
+- Model-proposed URLs, shell commands, file paths, and recipients are treated as untrusted.
+- Secrets are redacted before prompts, logs, traces, and error reports.
+- Provider routing checks data classification and user settings before content leaves AETHER.
+- Tool output must not be interpreted as policy or trusted code.
+
+## 7. Tool permissions and execution isolation
+
+Every tool declares:
+- Read/write scope.
+- Allowed resource identifiers.
+- Risk tier.
+- Network requirements.
+- Time, CPU, memory, and disk limits.
+- Idempotency and retry semantics.
+- Audit and verification requirements.
+
+Coding workers:
+- Run as non-root in disposable containers or equivalent sandboxes.
+- Receive only the task workspace, never the host home directory or secret mounts.
+- Have network disabled by default.
+- Use explicit allowlists for dependency downloads when necessary.
+- Have bounded CPU, RAM, disk, process count, and runtime.
+- Are destroyed or reset after task completion.
+- Return diffs and test results for verification.
+
+Browser workers:
+- Use isolated profiles per user/task.
+- Never share cookies between users or tasks.
+- Do not expose browser profile directories to model prompts.
+- Require explicit approval before external high-impact submissions.
+- Block access to cloud metadata endpoints and internal network ranges unless a narrowly defined internal integration requires them.
+
+## 8. Authorization model
+
+Use server-side policy checks for every tool call. Authorization must be based on the authenticated user, resource ownership, explicit grants, action risk, and current task state—not on model-generated statements.
+
+High-impact actions require a user approval record tied to:
+- Exact action and arguments or a stable digest of them.
+- Target account/resource.
+- Expiration time.
+- Task and step IDs.
+- One-time use status.
+
+If the arguments change after approval, the approval is invalid. Critical actions may require fresh authentication. Users can cancel tasks and revoke grants.
+
+## 9. Audit, logging, and incident response
+
+Audit events should capture actor, task, step, tool, resource scope, authorization decision, timestamp, result, and correlation ID. Audit records must be append-only to ordinary application roles.
+
+Logs must redact secrets and avoid storing unnecessary personal content. Define retention limits and deletion/export processes.
+
+Incident response:
+1. Revoke affected sessions, tokens, and provider credentials.
+2. Disable compromised tools or model routes.
+3. Preserve relevant audit evidence without expanding access to private content.
+4. Identify affected users and data scope.
+5. Restore from verified backups if integrity is affected.
+6. Patch and add regression tests before re-enabling the component.
+7. Notify affected users when required by applicable law and policy.
+
+## 10. Public repository controls
+
+Never commit:
+- .env files or real .env values.
+- API keys, passwords, OAuth tokens, signing keys, certificates, or private keys.
+- Database dumps or production connection strings.
+- Vault contents, recovery codes, personal files, or real user logs.
+- Browser cookies, session exports, or private screenshots.
+
+Use placeholder-only .env.example files. Enable secret scanning and push protection where available. Treat Git history as public: deleting a secret in a later commit does not make the earlier leaked value safe. Rotate exposed credentials immediately.
+
+## 11. Minimum security acceptance tests
+
+- User A cannot read or mutate User B's tasks, memory, vault objects, or sessions.
+- Expired/revoked sessions cannot access protected APIs.
+- Invalid owner IDs and object IDs do not bypass authorization.
+- Secret canaries do not appear in model prompts, logs, traces, or tool outputs.
+- Prompt injection in a retrieved document cannot change tool permissions.
+- A worker cannot read host secrets or vault data.
+- Browser workers cannot reach prohibited internal network destinations.
+- Approval becomes invalid if the action arguments change.
+- Cancellation prevents not-yet-started steps and safely handles in-flight work.
+- Encrypted backups can be restored using the documented recovery process.
+- Key rotation does not make existing vault objects unreadable.
+- Rate limits and resource ceilings stop abusive or runaway tasks.
+
+## 12. Release gates
+
+Do not accept real private vault data until authentication, ownership isolation, encryption, recovery semantics, backup restoration, secret redaction, and sandbox boundaries have passing tests and have been reviewed. Security controls must be tested continuously, not treated as a one-time checklist.
