@@ -12,7 +12,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Deterministic mock provider for offline tests.
 - Standard-library OpenAI-compatible Chat Completions adapter.
 - FastAPI HTTP API for first-account bootstrap, login, session refresh/logout, recovery-code rotation/recovery, and owner-scoped task create/list/read/cancel.
-- SQLite task/event repository for local single-instance development, with owner scoping and private database-file permissions.
+- SQLite task/event repository for local single-instance development, with owner scoping, private database-file permissions, atomic worker leases, heartbeat, expiry recovery, and cancellation invalidation.
 - Versioned scrypt password hashing and opaque session-token primitives.
 - SQLite persistence for task events and hashed sessions, including atomic token rotation and revocation.
 - Local account persistence with scrypt password verifiers, persistent login throttling, one-time recovery codes, and session invalidation on password recovery.
@@ -20,7 +20,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Fail-closed tool authorization policy and a deterministic in-process plan runner that requires explicit approval for non-read-only actions.
 - Automated Python compile and unit-test workflow.
 
-The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. The in-process tool runtime is not an OS/container sandbox and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, durable task worker, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
+The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. Atomic worker-lease primitives exist, but a continuously running background worker and end-to-end model-driven agent loop are not implemented. The in-process tool runtime is not an OS/container sandbox and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
 
 ## Hard operating constraint: ₦0
 
