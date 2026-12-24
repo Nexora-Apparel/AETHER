@@ -64,6 +64,23 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.message.content[0].text, "local")
         self.assertNotIn("Authorization", transport.calls[0][1])
 
+    async def test_remote_endpoint_rejects_confidential_data_by_default(self):
+        transport = FakeTransport({})
+        provider = OpenAICompatibleChatProvider(
+            base_url="https://api.example.test/v1",
+            api_key="test-key",
+            transport=transport,
+        )
+        request = ModelRequest(
+            model="remote-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("private content"),)),),
+            data_class="confidential",
+        )
+        with self.assertRaises(ModelProviderError) as caught:
+            await provider.generate(request)
+        self.assertEqual(caught.exception.kind, ProviderErrorKind.POLICY)
+        self.assertEqual(transport.calls, [])
+
     async def test_remote_endpoint_requires_api_key(self):
         with self.assertRaisesRegex(ValueError, "require an API key"):
             OpenAICompatibleChatProvider(
