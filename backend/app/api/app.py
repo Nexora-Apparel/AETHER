@@ -426,7 +426,7 @@ def create_app(
             "task_id": task_id,
             "after_index": after_index,
             "next_index": after_index + len(events),
-            "has_more": after_index + len(events) < len(task.events),
+            "has_more": after_index + len(events) < task.version + 1,
             "items": [
                 {
                     "event_index": after_index + index,
