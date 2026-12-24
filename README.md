@@ -17,10 +17,10 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - SQLite persistence for task events and hashed sessions, including atomic token rotation and revocation.
 - Local account persistence with scrypt password verifiers, persistent login throttling, one-time recovery codes, and session invalidation on password recovery.
 - Guarded task lifecycle state machine with event history and optimistic version checks.
-- Fail-closed tool authorization policy.
+- Fail-closed tool authorization policy and a deterministic in-process plan runner that requires explicit approval for non-read-only actions.
 - Automated Python compile and unit-test workflow.
 
-The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, task worker, and real tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
+The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. The in-process tool runtime is not an OS/container sandbox and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, durable task worker, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
 
 ## Hard operating constraint: ₦0
 
