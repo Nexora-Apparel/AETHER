@@ -167,41 +167,6 @@ class ModelToolRegistry:
             idempotency_key = "aether:" + hashlib.sha256(
                 f"{task_id}:{call.call_id}".encode("utf-8")
             ).hexdigest()
-            if operation_repository is not None:
-                try:
-                    existing_operation = operation_repository.lookup(
-                        idempotency_key,
-                        task_id=task_id,
-                        owner_id=owner_id,
-                        tool_name=call.name,
-                        call_id=call.call_id,
-                        arguments=dict(call.arguments),
-                    )
-                except ToolOperationConflict:
-                    return ModelToolExecutionResult(
-                        call.call_id, call.name, ModelToolExecutionStatus.DENIED,
-                        "Idempotency key does not match the registered operation.",
-                    )
-                except ToolOperationError:
-                    return ModelToolExecutionResult(
-                        call.call_id, call.name, ModelToolExecutionStatus.FAILED,
-                        "Operation ledger could not be read.",
-                    )
-                if existing is not None:
-                    if existing.status is ToolOperationStatus.SUCCEEDED:
-                        return ModelToolExecutionResult(
-                            call.call_id, call.name, ModelToolExecutionStatus.SUCCEEDED,
-                            existing.result or "",
-                        )
-                    if existing.status in {
-                        ToolOperationStatus.STARTED, ToolOperationStatus.UNCERTAIN,
-                    }:
-                        return ModelToolExecutionResult(
-                            call.call_id, call.name,
-                            ModelToolExecutionStatus.RECONCILIATION_REQUIRED,
-                            "External operation outcome is uncertain; manual reconciliation is required.",
-                        )
-
         if registered.accepts_context and idempotency_key is None:
             if not task_id or not owner_id:
                 return ModelToolExecutionResult(
