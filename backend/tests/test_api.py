@@ -97,6 +97,9 @@ class AetherApiTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(len(page.json()["items"]), 1)
         self.assertTrue(page.json()["has_more"])
+        final_page = self.client.get("/v1/tasks?limit=1&offset=1", headers=headers)
+        self.assertEqual(final_page.status_code, 200)
+        self.assertFalse(final_page.json()["has_more"])
         invalid = self.client.get("/v1/tasks?limit=101", headers=headers)
         self.assertEqual(invalid.status_code, 422)
 
