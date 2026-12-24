@@ -85,7 +85,7 @@ class UpdateMemoryInput(StrictModel):
     source: str = Field(min_length=1, max_length=256)
     provenance: str = Field(min_length=1, max_length=2048)
     share_with_model: bool
-    retention_days: int | None = Field(default=None, ge=1, le=3650)
+    retention_days: int | None = Field(..., ge=1, le=3650)
 
 
 class CancelTaskInput(StrictModel):
