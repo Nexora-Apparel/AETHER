@@ -372,6 +372,38 @@ def create_app(
             raise HTTPException(status_code=404, detail="Task not found")
         return _task_payload(task)
 
+    @app.get("/v1/tasks/{task_id}/events")
+    def list_task_events(
+        task_id: str,
+        request: Request,
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        selected = task.events[offset:offset + limit + 1]
+        has_more = len(selected) > limit
+        events = selected[:limit]
+        return {
+            "task_id": task_id,
+            "items": [
+                {
+                    "event_id": event.event_id,
+                    "from_status": event.from_status.value if event.from_status else None,
+                    "to_status": event.to_status.value,
+                    "occurred_at": event.occurred_at,
+                    "reason": event.reason,
+                }
+                for event in events
+            ],
+            "limit": limit,
+            "offset": offset,
+            "has_more": has_more,
+        }
+
     @app.get("/v1/tasks/{task_id}/result")
     def get_task_result(
         task_id: str,
