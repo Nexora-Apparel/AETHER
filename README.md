@@ -21,7 +21,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Typed model tool registry with Pydantic argument validation and central authorization checks.
 - Bounded provider-neutral model/tool loop with structured conversation history, tool-call limits, approval stops, and normalized outcomes.
 - Lease-aware asynchronous worker with heartbeats, stoppable polling, and cooperative cancellation on lease loss.
-- AES-256-GCM encrypted, owner-scoped checkpoint persistence with optimistic versioning and integrity checks; key management remains operator-controlled.
+- AES-256-GCM encrypted, owner-scoped checkpoint persistence with optimistic versioning and integrity checks, plus typed conversation serialization; key management remains operator-controlled.
 - Automated Python compile and unit-test workflow.
 
 The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. The worker and model-driven tool loop are local library components; checkpoint persistence is now implemented as an encrypted local repository, but worker integration, approval resumption, key rotation, and managed-service integration are not yet implemented. The in-process tool runtime and model tool registry are not OS/container sandboxes and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
