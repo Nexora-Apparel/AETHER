@@ -134,6 +134,7 @@ class TaskRecord:
         return TaskRecord(
             task_id=self.task_id,
             title=self.title,
+            data_class=self.data_class,
             status=target,
             version=self.version + 1,
             created_at=self.created_at,
