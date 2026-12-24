@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+
+from fastapi import HTTPException
 
 from backend.app.api.app import create_app
 from backend.app.persistence.sqlite_checkpoints import decode_checkpoint_key
@@ -20,3 +23,17 @@ worker = build_mock_worker(
     mock_response=os.environ.get("AETHER_MOCK_RESPONSE", "AETHER mock response"),
 )
 app = create_app(database_path=database_path, worker=worker)
+
+# This helper exists only in a private GitHub Codespaces mock environment.
+# It is disabled for ordinary local runs and production deployments.
+if os.environ.get("AETHER_CODESPACES_SETUP") == "1":
+    @app.get("/__codespaces/bootstrap-token", include_in_schema=False)
+    def codespaces_bootstrap_token():
+        token_path = Path("data/codespaces-bootstrap-token.txt")
+        try:
+            token = token_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            raise HTTPException(status_code=404, detail="Setup token unavailable") from None
+        if len(token) < 32:
+            raise HTTPException(status_code=404, detail="Setup token unavailable")
+        return {"token": token}
