@@ -112,7 +112,19 @@ class TaskWorker:
         if idle_poll_interval <= 0:
             raise ValueError("idle_poll_interval must be positive")
         while not stop_event.is_set():
-            outcome = await self.run_once()
+            run_task = asyncio.create_task(self.run_once())
+            stop_task = asyncio.create_task(stop_event.wait())
+            done, _ = await asyncio.wait(
+                {run_task, stop_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if stop_task in done:
+                if not run_task.done():
+                    run_task.cancel()
+                await asyncio.gather(run_task, return_exceptions=True)
+                return
+            stop_task.cancel()
+            await asyncio.gather(stop_task, return_exceptions=True)
+            outcome = run_task.result()
             if outcome is WorkerOutcome.IDLE:
                 try:
                     await asyncio.wait_for(
