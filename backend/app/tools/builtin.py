@@ -58,7 +58,7 @@ def _evaluate(node: ast.AST, depth: int = 0) -> float:
         value = _BINARY_OPERATORS[type(node.op)](left, right)
     else:
         raise ValueError("only basic arithmetic operators are allowed")
-    if not math.isfinite(value) or abs(value) > 1e100:
+    if isinstance(value, complex) or not math.isfinite(value) or abs(value) > 1e100:
         raise ValueError("calculation result is outside the supported range")
     return value
 
