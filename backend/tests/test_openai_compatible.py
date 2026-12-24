@@ -7,6 +7,7 @@ from backend.app.models.contracts import (
     ModelProviderError,
     ModelRequest,
     TextPart,
+    ToolCall,
     ToolDefinition,
 )
 from backend.app.models.openai_compatible import OpenAICompatibleChatProvider
@@ -72,6 +73,44 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
         response = await provider.generate(request)
         self.assertEqual(response.finish_reason, FinishReason.TOOL_CALLS)
         self.assertEqual(response.tool_calls[0].arguments["query"], "weather")
+
+    async def test_serializes_assistant_tool_call_and_tool_result_history(self):
+        transport = FakeTransport({
+            "choices": [{
+                "message": {"role": "assistant", "content": "done"},
+                "finish_reason": "stop",
+            }],
+        })
+        provider = OpenAICompatibleChatProvider(
+            base_url="https://api.example.test/v1",
+            api_key="x",
+            transport=transport,
+        )
+        request = ModelRequest(
+            model="demo",
+            messages=(
+                ModelMessage(
+                    MessageRole.ASSISTANT,
+                    (),
+                    tool_calls=(ToolCall("call-9", "lookup", {"query": "status"}),),
+                ),
+                ModelMessage(
+                    MessageRole.TOOL,
+                    (TextPart("ready"),),
+                    name="lookup",
+                    tool_call_id="call-9",
+                ),
+            ),
+        )
+        await provider.generate(request)
+        messages = transport.calls[0][2]["messages"]
+        self.assertEqual(messages[0]["tool_calls"][0]["id"], "call-9")
+        self.assertEqual(
+            messages[0]["tool_calls"][0]["function"]["arguments"],
+            '{"query":"status"}',
+        )
+        self.assertEqual(messages[1]["tool_call_id"], "call-9")
+        self.assertEqual(messages[1]["role"], "tool")
 
     async def test_rejects_non_https_remote_endpoint(self):
         with self.assertRaises(ValueError):
