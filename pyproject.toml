@@ -21,3 +21,7 @@ dev = ["httpx>=0.28,<1"]
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["backend*"]
+
+
+[tool.setuptools.package-data]
+"backend.app.api" = ["static/*.html", "static/*.js", "static/*.css"]
