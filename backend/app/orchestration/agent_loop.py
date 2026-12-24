@@ -121,7 +121,7 @@ class ModelAgentLoop:
         if tool_calls_count > self._max_tool_calls:
             return self._result(
                 AgentRunStatus.TOOL_LIMIT_REACHED, history, results, model_calls,
-                tool_calls_count, 0, 0, 0,
+                tool_calls_count, 0, 0, 0, provider_state=provider_state,
             )
         input_tokens = 0
         output_tokens = 0
@@ -146,12 +146,14 @@ class ModelAgentLoop:
                     AgentRunStatus.PROVIDER_ERROR, history, results, model_calls,
                     tool_calls_count, input_tokens, output_tokens, cached_tokens,
                     error_kind=exc.kind.value,
+                    provider_state=provider_state,
                 )
             except Exception:
                 return self._result(
                     AgentRunStatus.PROVIDER_ERROR, history, results, model_calls,
                     tool_calls_count, input_tokens, output_tokens, cached_tokens,
                     error_kind="unknown",
+                    provider_state=provider_state,
                 )
 
             model_calls += 1
@@ -167,6 +169,7 @@ class ModelAgentLoop:
                     AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                     model_calls, tool_calls_count, input_tokens, output_tokens,
                     cached_tokens, error_kind="conflicting_tool_call_payloads",
+                    provider_state=provider_state,
                 )
             calls = response.tool_calls or message_calls
             if response.finish_reason is FinishReason.TOOL_CALLS and not calls:
@@ -174,6 +177,7 @@ class ModelAgentLoop:
                     AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                     model_calls, tool_calls_count, input_tokens, output_tokens,
                     cached_tokens, error_kind="missing_tool_calls",
+                    provider_state=provider_state,
                 )
             if calls:
                 if tool_calls_count + len(calls) > self._max_tool_calls:
@@ -181,6 +185,7 @@ class ModelAgentLoop:
                         AgentRunStatus.TOOL_LIMIT_REACHED, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
                         cached_tokens,
+                        provider_state=provider_state,
                     )
                 call_ids = [call.call_id for call in calls]
                 if len(call_ids) != len(set(call_ids)):
@@ -188,18 +193,21 @@ class ModelAgentLoop:
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
                         cached_tokens, error_kind="duplicate_tool_call_id",
+                        provider_state=provider_state,
                     )
                 if seen_call_ids.intersection(call_ids):
                     return self._result(
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
                         cached_tokens, error_kind="reused_tool_call_id",
+                        provider_state=provider_state,
                     )
                 if response_message is not None and response_message.role is not MessageRole.ASSISTANT:
                     return self._result(
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
                         cached_tokens, error_kind="assistant_tool_call_role_invalid",
+                        provider_state=provider_state,
                     )
                 assistant_content = response_message.content if response_message else ()
                 assistant_tool_message = ModelMessage(
@@ -217,6 +225,7 @@ class ModelAgentLoop:
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
                         cached_tokens, error_kind="malformed_tool_call",
+                        provider_state=provider_state,
                     )
                 history.append(assistant_tool_message)
                 seen_call_ids.update(call_ids)
@@ -228,6 +237,7 @@ class ModelAgentLoop:
                             AgentRunStatus.TOOL_LIMIT_REACHED, history, results,
                             model_calls, tool_calls_count, input_tokens, output_tokens,
                             cached_tokens,
+                            provider_state=provider_state,
                         )
                     tool_calls_count += 1
                     call_authorization = replace(
@@ -283,6 +293,7 @@ class ModelAgentLoop:
                             AgentRunStatus.TOOL_FAILED, history, results,
                             model_calls, tool_calls_count, input_tokens, output_tokens,
                             cached_tokens,
+                            provider_state=provider_state,
                         )
                 continue
 
@@ -291,6 +302,7 @@ class ModelAgentLoop:
                     AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                     model_calls, tool_calls_count, input_tokens, output_tokens,
                     cached_tokens, error_kind="missing_assistant_message",
+                    provider_state=provider_state,
                 )
             history.append(response_message)
             if checkpoint_callback is not None:
