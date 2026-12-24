@@ -67,7 +67,12 @@ startup and requests cooperative shutdown during application teardown. The
 default module-level API app does not inject a worker. The local mock-worker
 entry point is `backend.app.api.mock_app:app`, launched with
 `bash scripts/run_local_mock_worker.sh`; it uses a deterministic fixed-response
-provider and is only an end-to-end smoke test, not real model inference.
+provider and is only an end-to-end smoke test, not real model inference. An
+optional public-data-only OpenRouter worker is available through
+`backend.app.api.openrouter_app:create_openrouter_app` with Uvicorn's
+`--factory` option, or `bash scripts/run_local_openrouter_worker.sh`. It
+requires `OPENROUTER_API_KEY`, `AETHER_CHECKPOINT_KEY`, and
+`AETHER_BOOTSTRAP_TOKEN` in local environment configuration.
 
 ## Security and limits
 
