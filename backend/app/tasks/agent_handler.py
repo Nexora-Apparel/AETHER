@@ -56,6 +56,20 @@ class AgentTaskHandler:
             if self._authorization_factory is not None
             else AuthorizationContext()
         )
+        expected_version = checkpoint.version if checkpoint is not None else 0
+
+        async def persist_checkpoint(messages, provider_state, pending_tool_call_id):
+            nonlocal expected_version
+            saved = self._checkpoints.save(
+                context.task_id,
+                owner_id=context.owner_id,
+                model=self._model,
+                messages=messages,
+                expected_version=expected_version,
+                provider_state=provider_state,
+                pending_tool_call_id=pending_tool_call_id,
+            )
+            expected_version = saved.version
 
         if checkpoint is None:
             messages = (
@@ -71,8 +85,8 @@ class AgentTaskHandler:
                 authorization=authorization,
                 task_id=context.task_id,
                 owner_id=context.owner_id,
+                checkpoint_callback=persist_checkpoint,
             )
-            expected_version = 0
         elif checkpoint.model != self._model:
             raise ValueError("checkpoint model does not match the configured agent model")
         elif checkpoint.pending_tool_call_id is not None:
@@ -83,8 +97,8 @@ class AgentTaskHandler:
                 task_id=context.task_id,
                 owner_id=context.owner_id,
                 provider_state=checkpoint.provider_state,
+                checkpoint_callback=persist_checkpoint,
             )
-            expected_version = checkpoint.version
         else:
             result = await self._loop.run(
                 checkpoint.messages,
@@ -92,8 +106,8 @@ class AgentTaskHandler:
                 task_id=context.task_id,
                 owner_id=context.owner_id,
                 provider_state=checkpoint.provider_state,
+                checkpoint_callback=persist_checkpoint,
             )
-            expected_version = checkpoint.version
 
         pending_call_id = (
             result.pending_tool.call_id
