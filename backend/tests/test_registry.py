@@ -74,6 +74,23 @@ class ModelRegistryTests(unittest.TestCase):
             0,
         )
 
+    def test_local_models_do_not_require_fake_quota_or_free_tier_claim(self):
+        local = free_model(
+            cost_class=CostClass.LOCAL,
+            free_tier_verified=False,
+            remaining_free_requests=None,
+            local_execution=True,
+        )
+        registry = ModelRegistry([local])
+        self.assertEqual(registry.eligible(RoutingPolicy()), (local,))
+        reserved = registry.reserve_request("example", "free-model")
+        self.assertEqual(reserved, local)
+        self.assertIsNone(reserved.remaining_free_requests)
+        self.assertEqual(
+            registry.eligible(RoutingPolicy(allow_local_inference=False)),
+            (),
+        )
+
     def test_duplicate_registration_is_rejected_case_insensitively(self):
         registry = ModelRegistry([free_model()])
         with self.assertRaises(ValueError):
