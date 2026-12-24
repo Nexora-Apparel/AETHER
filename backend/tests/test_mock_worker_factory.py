@@ -5,12 +5,22 @@ from pathlib import Path
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
-from backend.app.tasks.factory import build_mock_worker
+from backend.app.tasks.factory import build_mock_worker, build_openrouter_worker
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.worker import WorkerOutcome
 
 
 class MockWorkerFactoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_openrouter_worker_factory_composes_without_network_probe(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "openrouter.sqlite3"
+            worker = build_openrouter_worker(
+                database,
+                bytes(range(32)),
+                "test-openrouter-key",
+            )
+            self.assertIsNotNone(worker)
+
     async def test_factory_runs_fully_local_mock_agent_and_saves_checkpoint(self):
         with tempfile.TemporaryDirectory() as directory:
             database = Path(directory) / "mock.sqlite3"
