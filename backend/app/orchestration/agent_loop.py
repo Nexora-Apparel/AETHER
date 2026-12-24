@@ -81,8 +81,8 @@ class ModelAgentLoop:
             raise ValueError("agent limits must be positive")
         if max_output_tokens <= 0:
             raise ValueError("max_output_tokens must be positive")
-        if data_class not in {"public", "internal", "confidential", "secret"}:
-            raise ValueError("invalid model request data_class")
+        if data_class not in {"public", "internal", "confidential"}:
+            raise ValueError("model request data_class must be public, internal, or confidential")
         self._provider = provider
         self._tools = tool_registry
         self._model = model
