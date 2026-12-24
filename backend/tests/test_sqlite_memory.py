@@ -91,6 +91,7 @@ class SQLiteMemoryRepositoryTests(unittest.TestCase):
             provenance="Corrected by owner",
             sensitivity=MemorySensitivity.INTERNAL,
             share_with_model=True,
+            retention_days=None,
         )
         self.assertEqual(updated.version, 1)
         self.assertEqual(updated.content, "Updated content.")
@@ -105,6 +106,7 @@ class SQLiteMemoryRepositoryTests(unittest.TestCase):
                 provenance="Stale edit",
                 sensitivity=MemorySensitivity.PUBLIC,
                 share_with_model=True,
+                retention_days=None,
             )
 
     def test_expired_memory_is_hidden_and_can_be_purged(self):
