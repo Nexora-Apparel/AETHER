@@ -9,6 +9,7 @@ from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.agent_handler import AgentTaskHandler
 from backend.app.tasks.worker import TaskWorker, WorkerConfig
 from backend.app.tools.registry import ModelToolRegistry
@@ -27,7 +28,8 @@ def build_mock_worker(
     checkpoints = AgentCheckpointStore(
         SQLiteCheckpointRepository(database_path, checkpoint_key)
     )
-    tools = ModelToolRegistry()
+    operations = SQLiteToolOperationRepository(database_path, checkpoint_key)
+    tools = ModelToolRegistry(operation_repository=operations)
     provider = MockModelProvider(response_text=mock_response)
     loop = ModelAgentLoop(
         provider,
