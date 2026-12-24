@@ -268,7 +268,13 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
                 owner_id="owner-1", expected_version=2,
             )
-            approved = approvals.approve(first.approval_id, owner_id="owner-1")
+            approved = approvals.approve(
+                first.approval_id,
+                owner_id="owner-1",
+                tool_name="publish",
+                call_id="persistent-call",
+                arguments={"query": "draft"},
+            )
             self.assertEqual(approved.status, ApprovalStatus.APPROVED)
             tasks.transition(
                 task.task_id, TaskStatus.RUNNING,
