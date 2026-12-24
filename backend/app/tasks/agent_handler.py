@@ -6,7 +6,6 @@ from collections.abc import Callable
 from backend.app.models.contracts import MessageRole, ModelMessage, TextPart
 from backend.app.orchestration.agent_loop import AgentRunStatus, ModelAgentLoop
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
-from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.worker import TaskExecutionContext
 from backend.app.tools.policy import AuthorizationContext
@@ -40,6 +39,8 @@ class AgentTaskHandler:
             raise ValueError("model must not be empty")
         if not system_prompt.strip():
             raise ValueError("system_prompt must not be empty")
+        if loop.model != model:
+            raise ValueError("handler model must match the model agent loop")
         self._loop = loop
         self._checkpoints = checkpoints
         self._model = model
@@ -72,6 +73,8 @@ class AgentTaskHandler:
                 owner_id=context.owner_id,
             )
             expected_version = 0
+        elif checkpoint.model != self._model:
+            raise ValueError("checkpoint model does not match the configured agent model")
         elif checkpoint.pending_tool_call_id is not None:
             result = await self._loop.resume_after_approval(
                 checkpoint.messages,
