@@ -59,6 +59,7 @@ class ControlPanelTests(unittest.TestCase):
                 self.assertIn("refreshInFlight", script.text)
                 self.assertIn('api("/v1/auth/recover"', script.text)
                 self.assertIn('api("/v1/auth/recovery-codes"', script.text)
+                self.assertIn('fetch("/__codespaces/bootstrap-token"', script.text)
                 self.assertIn('fetch("/v1/auth/refresh"', script.text)
                 self.assertIn("response.status === 401", script.text)
                 self.assertIn("recovery_codes", script.text)
