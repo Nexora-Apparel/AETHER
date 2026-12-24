@@ -16,6 +16,7 @@ from .contracts import ModelCapabilities
 
 class CostClass(StrEnum):
     FREE = "free"
+    LOCAL = "local"
     PAID = "paid"
     UNKNOWN = "unknown"
 
@@ -41,6 +42,8 @@ class ModelRecord:
     max_output_tokens: int | None = None
     accepted_data_classes: frozenset[DataClass] = frozenset({DataClass.PUBLIC})
     enabled: bool = True
+    # True only when inference runs on the user's own device/host.
+    local_execution: bool = False
     region: str | None = None
     notes: str | None = None
 
@@ -55,6 +58,10 @@ class ModelRecord:
             raise ValueError("max_output_tokens must be positive")
         if self.free_tier_verified and self.cost_class is not CostClass.FREE:
             raise ValueError("verified free tier requires cost_class=FREE")
+        if self.cost_class is CostClass.LOCAL and not self.local_execution:
+            raise ValueError("local cost class requires local_execution=True")
+        if self.local_execution and self.cost_class is not CostClass.LOCAL:
+            raise ValueError("local_execution requires cost_class=LOCAL")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +70,7 @@ class RoutingPolicy:
     allow_unknown_cost: bool = False
     require_verified_free_tier: bool = True
     require_known_remaining_quota: bool = True
+    allow_local_inference: bool = True
     allowed_data_classes: frozenset[DataClass] = frozenset({DataClass.PUBLIC})
     minimum_context_tokens: int = 1
 
@@ -91,15 +99,17 @@ class ModelRegistry:
         with self._lock:
             return self._records.get((provider.casefold(), model_id.casefold()))
 
-    def consume_free_request(self, provider: str, model_id: str) -> ModelRecord | None:
-        """Atomically reserve one known free request before contacting a provider."""
+    def reserve_request(self, provider: str, model_id: str) -> ModelRecord | None:
+        """Reserve a known free request or authorize local execution without quota."""
         key = (provider.casefold(), model_id.casefold())
         with self._lock:
             record = self._records.get(key)
+            if record is None or not record.enabled:
+                return None
+            if record.cost_class is CostClass.LOCAL:
+                return record if record.local_execution else None
             if (
-                record is None
-                or not record.enabled
-                or record.cost_class is not CostClass.FREE
+                record.cost_class is not CostClass.FREE
                 or not record.free_tier_verified
                 or record.remaining_free_requests is None
                 or record.remaining_free_requests <= 0
@@ -111,6 +121,10 @@ class ModelRegistry:
             )
             self._records[key] = updated
             return updated
+
+    def consume_free_request(self, provider: str, model_id: str) -> ModelRecord | None:
+        """Backward-compatible alias for quota reservation."""
+        return self.reserve_request(provider, model_id)
 
     def eligible(
         self,
@@ -141,15 +155,19 @@ class ModelRegistry:
                 continue
             if require_vision and not record.capabilities.vision:
                 continue
-            if policy.zero_budget_only and record.cost_class is not CostClass.FREE:
-                continue
-            if record.cost_class is CostClass.UNKNOWN and not policy.allow_unknown_cost:
-                continue
-            if policy.require_verified_free_tier and not record.free_tier_verified:
-                continue
-            if policy.require_known_remaining_quota and record.remaining_free_requests is None:
-                continue
-            if record.remaining_free_requests == 0:
-                continue
+            if record.cost_class is CostClass.LOCAL:
+                if not policy.allow_local_inference or not record.local_execution:
+                    continue
+            else:
+                if policy.zero_budget_only and record.cost_class is not CostClass.FREE:
+                    continue
+                if record.cost_class is CostClass.UNKNOWN and not policy.allow_unknown_cost:
+                    continue
+                if policy.require_verified_free_tier and not record.free_tier_verified:
+                    continue
+                if policy.require_known_remaining_quota and record.remaining_free_requests is None:
+                    continue
+                if record.remaining_free_requests == 0:
+                    continue
             matches.append(record)
         return tuple(matches)
