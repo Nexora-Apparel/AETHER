@@ -139,7 +139,7 @@ class OperationReconciliationApiTests(unittest.TestCase):
             json={"expected_version": task.version},
         )
         self.assertEqual(resumed.status_code, 200, resumed.text)
-        self.assertEqual(resumed.json()["task"]["status"], "queued")
+        self.assertEqual(resumed.json()["status"], "queued")
 
     def test_reconciliation_rejects_stale_task_version(self):
         task, key = self.create_uncertain_operation(call_id="call-3")
