@@ -21,6 +21,7 @@ from backend.app.tools.policy import (
     AuthorizationContext,
     Decision,
     ToolSpec,
+    ToolRisk,
     authorize_tool,
 )
 
