@@ -36,6 +36,7 @@ class TaskApprovalApiTests(unittest.TestCase):
         )
         self.assertEqual(login.status_code, 200, login.text)
         self.headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        self.owner_id = login.json()["user"]["user_id"]
 
     def tearDown(self):
         self.client.close()
@@ -48,16 +49,12 @@ class TaskApprovalApiTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.text)
         task_id = created.json()["task_id"]
         task = self.app.state.tasks.transition(
-            task_id, TaskStatus.PLANNING, owner_id=self.app.state.users.get_by_email(
-                "owner@example.com"
-            ).user_id, expected_version=0,
+            task_id, TaskStatus.PLANNING, owner_id=self.owner_id, expected_version=0,
         )
         task = self.app.state.tasks.transition(
-            task_id, TaskStatus.RUNNING, owner_id=task.events[0].task_id if False else self.app.state.users.get_by_email(
-                "owner@example.com"
-            ).user_id, expected_version=1,
+            task_id, TaskStatus.RUNNING, owner_id=self.owner_id, expected_version=1,
         )
-        owner_id = self.app.state.users.get_by_email("owner@example.com").user_id
+        owner_id = self.owner_id
         messages = (
             ModelMessage(MessageRole.USER, (TextPart("Publish this draft"),)),
             ModelMessage(
@@ -166,12 +163,23 @@ class TaskApprovalApiTests(unittest.TestCase):
                 json={"email": "other@example.com", "password": "other strong password"},
             )
             headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-            task = client.post("/v1/tasks", headers=headers, json={"title": "Task"})
-            response = client.get(
-                f"/v1/tasks/{task.json()['task_id']}/approvals", headers=headers
+            task_response = client.post("/v1/tasks", headers=headers, json={"title": "Task"})
+            task_id = task_response.json()["task_id"]
+            owner_id = login.json()["user"]["user_id"]
+            task = app.state.tasks.transition(
+                task_id, TaskStatus.PLANNING, owner_id=owner_id, expected_version=0
             )
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["items"], [])
+            app.state.tasks.transition(
+                task_id, TaskStatus.RUNNING, owner_id=owner_id, expected_version=1
+            )
+            app.state.approvals.request(
+                task_id, owner_id=owner_id, tool_name="publish",
+                call_id="no-key-call", arguments={"content": "private"},
+            )
+            response = client.get(
+                f"/v1/tasks/{task_id}/approvals", headers=headers
+            )
+            self.assertEqual(response.status_code, 503)
         finally:
             client.close()
 
