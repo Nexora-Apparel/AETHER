@@ -316,7 +316,7 @@ Implemented local API surface (all task/result/approval routes require an authen
 - `GET /v1/tasks/{task_id}/approvals`.
 - `POST /v1/tasks/{task_id}/approvals/{approval_id}/approve` and `/reject`.
 - `GET /v1/tasks/{task_id}/result` — completed result from the owner's encrypted checkpoint.
-- Authenticated paginated event polling, bounded SSE streaming, and encrypted owner-scoped memory CRUD are implemented. Encrypted vault and upload endpoints remain planned.
+- Authenticated paginated event polling, bounded SSE streaming, encrypted owner-scoped memory CRUD, and a same-origin phone-first installable PWA control panel are implemented. The service worker caches static UI assets only and bypasses all API data. Native Android app, encrypted vault, and upload endpoints remain planned.
 
 All endpoints require ownership checks, schema validation, rate limiting, and audit events. Streaming uses authenticated, resumable task event delivery; do not place long-running work inside a single HTTP request.
 
@@ -506,7 +506,7 @@ Committed backend foundations:
 
 The ordinary `backend.app.api.app:app` entry point does not start a worker by default. The local mock app explicitly injects one. No hosted inference, production database, Android app, encrypted personal vault, browser automation, isolated coding sandbox, or always-on hosting is delivered.
 
-**Latest verified CI:** GitHub Actions run [51611559941](https://github.com/Nexora-Apparel/AETHER/actions/runs/51611559941) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **247 unit/integration tests** passed. Coverage includes live free-model quota checks, encrypted checkpoints and memory, memory-sharing consent and task-classification filtering, exact-call tool approvals, encrypted operation-ledger replay protection, and authenticated operation reconciliation with mandatory task-version checks.
+**Latest verified CI:** GitHub Actions run [51613144934](https://github.com/Nexora-Apparel/AETHER/actions/runs/51613144934) completed successfully on Python 3.11. Backend compilation, packaged control-panel asset verification, shell and JavaScript syntax checks, and all **249 unit/integration tests** passed. Coverage includes live free-model quota checks, encrypted checkpoints and memory, consent-aware memory context, exact-call approvals and operation reconciliation, same-origin PWA delivery, and recovery-code display.
 
 ### Remaining engineering work
 
