@@ -1,7 +1,10 @@
 """Zero-cost local worker factories for development and integration tests."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+
+from backend.app.models.contracts import ModelProvider
 
 from backend.app.models.mock_provider import MockModelProvider
 from backend.app.orchestration.agent_loop import ModelAgentLoop
@@ -15,6 +18,43 @@ from backend.app.tasks.worker import TaskWorker, WorkerConfig
 from backend.app.tools.registry import ModelToolRegistry
 
 
+def build_agent_worker(
+    database_path: str | Path,
+    checkpoint_key: bytes,
+    *,
+    provider: ModelProvider,
+    model: str,
+    worker_id: str = "local-agent-worker",
+    register_tools: Callable[[ModelToolRegistry], None] | None = None,
+) -> TaskWorker:
+    """Compose a bounded agent worker around an explicitly supplied provider.
+
+    Provider credentials and network configuration remain the caller's
+    responsibility. The factory itself never selects a paid model or makes
+    provider requests during construction.
+    """
+    if not model.strip():
+        raise ValueError("model must not be empty")
+    tasks = SQLiteTaskRepository(database_path)
+    approvals = SQLiteApprovalRepository(database_path)
+    checkpoints = AgentCheckpointStore(
+        SQLiteCheckpointRepository(database_path, checkpoint_key)
+    )
+    operations = SQLiteToolOperationRepository(database_path, checkpoint_key)
+    tools = ModelToolRegistry(operation_repository=operations)
+    if register_tools is not None:
+        register_tools(tools)
+    loop = ModelAgentLoop(
+        provider,
+        tools,
+        model=model,
+        approval_repository=approvals,
+        operation_repository=operations,
+    )
+    handler = AgentTaskHandler(loop, checkpoints, model=model)
+    return TaskWorker(tasks, handler, WorkerConfig(worker_id=worker_id))
+
+
 def build_mock_worker(
     database_path: str | Path,
     checkpoint_key: bytes,
@@ -23,24 +63,11 @@ def build_mock_worker(
     mock_response: str = "AETHER mock response",
 ) -> TaskWorker:
     """Build a fully local smoke-test worker; this is not real model inference."""
-    tasks = SQLiteTaskRepository(database_path)
-    approvals = SQLiteApprovalRepository(database_path)
-    checkpoints = AgentCheckpointStore(
-        SQLiteCheckpointRepository(database_path, checkpoint_key)
+    model = "aether-deterministic-mock"
+    return build_agent_worker(
+        database_path,
+        checkpoint_key,
+        provider=MockModelProvider(response_text=mock_response),
+        model=model,
+        worker_id=worker_id,
     )
-    operations = SQLiteToolOperationRepository(database_path, checkpoint_key)
-    tools = ModelToolRegistry(operation_repository=operations)
-    provider = MockModelProvider(response_text=mock_response)
-    loop = ModelAgentLoop(
-        provider,
-        tools,
-        model="aether-deterministic-mock",
-        approval_repository=approvals,
-        operation_repository=operations,
-    )
-    handler = AgentTaskHandler(
-        loop,
-        checkpoints,
-        model="aether-deterministic-mock",
-    )
-    return TaskWorker(tasks, handler, WorkerConfig(worker_id=worker_id))
