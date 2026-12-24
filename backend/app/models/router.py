@@ -41,6 +41,14 @@ class ModelRouter:
             (provider.casefold(), model_id.casefold()): adapter
             for (provider, model_id), adapter in providers.items()
         }
+        self._provider_by_model: dict[str, str] = {}
+        for provider, model_id in self._providers:
+            existing = self._provider_by_model.get(model_id)
+            if existing is not None and existing != provider:
+                raise ValueError(
+                    "each model ID must be pinned to exactly one provider adapter"
+                )
+            self._provider_by_model[model_id] = provider
         self._policy = policy or RoutingPolicy()
 
     async def health_check(self) -> bool:
@@ -80,9 +88,12 @@ class ModelRouter:
             require_vision=image_required,
         )
         # The caller-selected model ID is deliberately pinned across turns.
+        selected_model = request.model.casefold()
+        selected_provider = self._provider_by_model.get(selected_model)
         candidates = tuple(
             record for record in candidates
-            if record.model_id.casefold() == request.model.casefold()
+            if record.model_id.casefold() == selected_model
+            and record.provider.casefold() == selected_provider
         )
         for record in candidates:
             adapter = self._providers.get(
