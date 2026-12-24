@@ -1,0 +1,99 @@
+import unittest
+
+from backend.app.models.contracts import (
+    FinishReason,
+    MessageRole,
+    ModelMessage,
+    ModelProviderError,
+    ModelRequest,
+    TextPart,
+    ToolDefinition,
+)
+from backend.app.models.openai_compatible import OpenAICompatibleChatProvider
+
+
+class FakeTransport:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+
+    async def post_json(self, url, headers, payload, timeout_seconds):
+        self.calls.append((url, headers, payload, timeout_seconds))
+        return self.response
+
+
+class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_text_response_mapping_and_secret_header(self):
+        transport = FakeTransport({
+            "id": "resp-1",
+            "model": "demo-model",
+            "choices": [{"message": {"role": "assistant", "content": "hello"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 4, "completion_tokens": 2},
+        })
+        provider = OpenAICompatibleChatProvider(
+            base_url="https://api.example.test/v1",
+            api_key="test-secret",
+            transport=transport,
+        )
+        request = ModelRequest(
+            model="demo-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("hi"),)),),
+        )
+        response = await provider.generate(request)
+        self.assertEqual(response.finish_reason, FinishReason.STOP)
+        self.assertEqual(response.message.content[0].text, "hello")
+        self.assertEqual(response.usage.input_tokens, 4)
+        self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer test-secret")
+
+    async def test_tool_call_response_mapping(self):
+        transport = FakeTransport({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [{
+                        "id": "call-1",
+                        "function": {"name": "lookup", "arguments": "{\"query\":\"weather\"}"},
+                    }],
+                },
+                "finish_reason": "tool_calls",
+            }],
+        })
+        provider = OpenAICompatibleChatProvider(
+            base_url="https://api.example.test/v1",
+            api_key="x",
+            transport=transport,
+        )
+        request = ModelRequest(
+            model="demo",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("lookup"),)),),
+            tools=(ToolDefinition("lookup", "Search", {"type": "object"}),),
+        )
+        response = await provider.generate(request)
+        self.assertEqual(response.finish_reason, FinishReason.TOOL_CALLS)
+        self.assertEqual(response.tool_calls[0].arguments["query"], "weather")
+
+    async def test_rejects_non_https_remote_endpoint(self):
+        with self.assertRaises(ValueError):
+            OpenAICompatibleChatProvider(base_url="http://api.example.test", api_key="x")
+
+    async def test_transport_error_is_normalized_without_secret_leak(self):
+        class BrokenTransport:
+            async def post_json(self, *args, **kwargs):
+                raise RuntimeError("Authorization: Bearer super-secret")
+        provider = OpenAICompatibleChatProvider(
+            base_url="https://api.example.test",
+            api_key="super-secret",
+            transport=BrokenTransport(),
+        )
+        request = ModelRequest(
+            model="demo",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("hi"),)),),
+        )
+        with self.assertRaises(ModelProviderError) as caught:
+            await provider.generate(request)
+        self.assertNotIn("super-secret", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()
