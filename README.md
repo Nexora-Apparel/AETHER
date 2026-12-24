@@ -18,6 +18,9 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Local account persistence with scrypt password verifiers, persistent login throttling, one-time recovery codes, and session invalidation on password recovery.
 - Guarded task lifecycle state machine with event history and optimistic version checks.
 - Fail-closed tool authorization policy and a deterministic in-process plan runner that requires explicit approval for non-read-only actions.
+- Typed model tool registry with Pydantic argument validation and central authorization checks.
+- Bounded provider-neutral model/tool loop with structured conversation history, tool-call limits, approval stops, and normalized outcomes.
+- Lease-aware asynchronous worker with heartbeats, stoppable polling, and cooperative cancellation on lease loss.
 - Automated Python compile and unit-test workflow.
 
 The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. The worker and model-driven tool loop are local library components; durable conversation checkpoints, approval resumption, and managed-service integration are not yet implemented. The in-process tool runtime and model tool registry are not OS/container sandboxes and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
