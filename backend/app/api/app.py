@@ -132,7 +132,7 @@ def create_app(
 
     def require_identity(
         request: Request,
-        authorization: Annotated[str | None, Header()] = None,
+        authorization: str | None = Header(default=None),
     ) -> tuple[UserRecord, SessionRecord]:
         if not authorization or not authorization.startswith("Bearer "):
             raise HTTPException(
