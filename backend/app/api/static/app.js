@@ -112,7 +112,7 @@
       if (!bootstrapResponse.ok) {
         throw new Error(typeof bootstrapData.detail === "string" ? bootstrapData.detail : "Account setup failed");
       }
-      $("#recovery-codes").textContent = (bootstrapData.recovery_codes || []).join("\\n");
+      $("#recovery-codes").textContent = (bootstrapData.recovery_codes || []).join("\n");
       recoveryDialog.showModal();
       await new Promise((resolve) => {
         recoveryDialog.addEventListener("close", resolve, { once: true });
