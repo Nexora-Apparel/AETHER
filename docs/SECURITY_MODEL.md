@@ -251,10 +251,10 @@ of the wrong key fails authentication.
 
 The database file remains protected by local filesystem permissions, but
 encryption does not protect a running process after its key is loaded into
-memory. Losing the key makes checkpoints unrecoverable. Key rotation, secure
-key recovery, and integration with the worker/API are not yet implemented;
-do not store production private conversations until those controls are
-designed and tested.
+memory. Losing the key makes checkpoints unrecoverable. Per-step checkpoint writes,
+worker resumption, and owner-scoped API result/approval reads are implemented.
+Key rotation and secure key recovery are not yet implemented; do not store
+production private conversations until those controls are designed and tested.
 
 
 ## Persistent approval records
