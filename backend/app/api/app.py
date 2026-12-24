@@ -294,14 +294,15 @@ def create_app(
         user, _ = identity
         tasks = request.app.state.tasks.list_for_owner(
             owner_id=user.user_id,
-            limit=limit,
+            limit=limit + 1,
             offset=offset,
         )
+        has_more = len(tasks) > limit
         return {
-            "items": [_task_payload(task) for task in tasks],
+            "items": [_task_payload(task) for task in tasks[:limit]],
             "limit": limit,
             "offset": offset,
-            "has_more": len(tasks) == limit,
+            "has_more": has_more,
         }
 
     @app.get("/v1/tasks/{task_id}")
