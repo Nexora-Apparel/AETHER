@@ -42,7 +42,10 @@ class ToolSpec:
 @dataclass(frozen=True, slots=True)
 class AuthorizationContext:
     granted_scopes: frozenset[str] = frozenset()
+    # Plan steps without individual call IDs may use a named approval. Model
+    # tool calls require a one-time approval bound to the exact call ID.
     approved_tool_names: frozenset[str] = frozenset()
+    approved_call_ids: frozenset[str] = frozenset()
     network_available: bool = True
     allow_read_only: bool = True
     emergency_lockdown: bool = False
@@ -58,6 +61,8 @@ class AuthorizationDecision:
 def authorize_tool(
     tool: ToolSpec | None,
     context: AuthorizationContext,
+    *,
+    call_id: str | None = None,
 ) -> AuthorizationDecision:
     """Return a deterministic, fail-closed decision for one proposed tool call."""
     name = tool.name if tool is not None else "<unknown>"
@@ -80,8 +85,10 @@ def authorize_tool(
         if not context.allow_read_only:
             return AuthorizationDecision(Decision.DENY, name, "read-only automation is disabled")
         return AuthorizationDecision(Decision.ALLOW, name, "registered read-only action")
-    if name in context.approved_tool_names:
-        return AuthorizationDecision(Decision.ALLOW, name, "explicit approval recorded")
+    if call_id is not None and call_id in context.approved_call_ids:
+        return AuthorizationDecision(Decision.ALLOW, name, "explicit approval recorded for this tool call")
+    if call_id is None and name in context.approved_tool_names:
+        return AuthorizationDecision(Decision.ALLOW, name, "explicit approval recorded for this plan tool")
     return AuthorizationDecision(
         Decision.REQUIRE_APPROVAL,
         name,
