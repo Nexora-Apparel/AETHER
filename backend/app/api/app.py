@@ -237,6 +237,14 @@ def create_app(
     def control_panel():
         return FileResponse(static_dir / "index.html")
 
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        return FileResponse(
+            static_dir / "sw.js",
+            media_type="application/javascript",
+            headers={"Service-Worker-Allowed": "/"},
+        )
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
         response = await call_next(request)
