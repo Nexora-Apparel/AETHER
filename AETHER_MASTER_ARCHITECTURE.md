@@ -498,6 +498,7 @@ Committed backend foundations:
 - `backend/app/persistence/sqlite_users.py`, `sqlite_sessions.py`, and `backend/app/identity/`: local accounts, scrypt password verifiers, throttling, one-time recovery codes, hashed opaque sessions, rotation, and revocation.
 - `backend/app/api/app.py`: authenticated account, task, approval/rejection, resume, cancel, and completed-result endpoints. Results and approval arguments are read from the owner's encrypted checkpoint.
 - `backend/app/tools/policy.py` and `tools/registry.py`: fail-closed authorization, Pydantic JSON-schema dispatch, and trusted registered handlers. Write-capable handlers must accept a task-scoped opaque idempotency key. This is not an OS/container sandbox.
+- `backend/app/tools/builtin.py`: offline read-only calculator, UTC clock, and text-statistics tools; calculator expressions are AST-whitelisted and never evaluated as Python code.
 - `backend/app/tasks/worker.py`, `agent_handler.py`, and `factory.py`: lease-aware asynchronous worker, bounded model-loop adapter, per-step encrypted checkpoint persistence, deterministic mock-worker factory, and provider-injected worker composition.
 - `backend/app/api/mock_app.py` and `scripts/run_local_mock_worker.sh`: explicit local mock-worker ASGI app with FastAPI startup/shutdown lifecycle, loopback-only binding, no API key, and no external prompt transmission. It returns a fixed mock answer, not real reasoning.
 - `backend/tests/` and `.github/workflows/python-tests.yml`: automated compile, shell syntax, and unit/integration checks.
