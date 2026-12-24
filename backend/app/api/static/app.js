@@ -32,6 +32,7 @@
       if (!response.ok) {
         token = "";
         sessionStorage.removeItem(tokenKey);
+        showAuth();
         throw new Error("Session expired. Sign in again.");
       }
       const data = await response.json();
@@ -164,7 +165,7 @@
     if (!window.confirm("Generate new recovery codes? All previously unused recovery codes will stop working.")) return;
     try {
       const data = await api("/v1/auth/recovery-codes", { method: "POST" });
-      $("#recovery-codes").textContent = (data.recovery_codes || []).join("\\n");
+      $("#recovery-codes").textContent = (data.recovery_codes || []).join("\n");
       recoveryDialog.showModal();
     } catch (error) {
       toast(error.message);
