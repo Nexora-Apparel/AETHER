@@ -19,6 +19,8 @@ from typing import Any, Mapping
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+
 
 _KEY_BYTES = 32
 _NONCE_BYTES = 12
@@ -82,6 +84,8 @@ class SQLiteCheckpointRepository:
             raise ValueError("database path must not be a symbolic link")
         database_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._cipher = AESGCM(encryption_key)
+        # Ensure the parent task schema and private database-file permissions exist.
+        SQLiteTaskRepository(self._path)
         self._initialize()
         database_file.chmod(0o600)
 
