@@ -73,6 +73,7 @@ class ModelAgentLoop:
         max_output_tokens: int = 1200,
         approval_repository: SQLiteApprovalRepository | None = None,
         operation_repository: SQLiteToolOperationRepository | None = None,
+        data_class: str = "confidential",
     ) -> None:
         if not model.strip():
             raise ValueError("model must not be empty")
@@ -80,6 +81,8 @@ class ModelAgentLoop:
             raise ValueError("agent limits must be positive")
         if max_output_tokens <= 0:
             raise ValueError("max_output_tokens must be positive")
+        if data_class not in {"public", "internal", "confidential", "secret"}:
+            raise ValueError("invalid model request data_class")
         self._provider = provider
         self._tools = tool_registry
         self._model = model
@@ -89,6 +92,7 @@ class ModelAgentLoop:
         self._max_output_tokens = max_output_tokens
         self._approval_repository = approval_repository
         self._operation_repository = operation_repository
+        self._data_class = data_class
 
     @property
     def model(self) -> str:
@@ -141,6 +145,7 @@ class ModelAgentLoop:
                 tools=self._tools.definitions(),
                 max_output_tokens=self._max_output_tokens,
                 provider_state=provider_state,
+                data_class=self._data_class,
             )
             validate_request_shape(request)
             try:
