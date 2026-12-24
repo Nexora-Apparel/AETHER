@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Sequence
 
 from backend.app.models.contracts import (
+    MessageRole,
     ModelMessage,
     ModelProvider,
     ModelProviderError,
@@ -128,7 +129,13 @@ class ModelAgentLoop:
                 response_message.tool_calls if response_message is not None else ()
             )
             if calls:
-                if response_message is not None and response_message.role.value != "assistant":
+                if tool_calls_count + len(calls) > self._max_tool_calls:
+                    return self._result(
+                        AgentRunStatus.TOOL_LIMIT_REACHED, history, results,
+                        model_calls, tool_calls_count, input_tokens, output_tokens,
+                        cached_tokens,
+                    )
+                if response_message is not None and response_message.role is not MessageRole.ASSISTANT:
                     return self._result(
                         AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                         model_calls, tool_calls_count, input_tokens, output_tokens,
@@ -136,9 +143,7 @@ class ModelAgentLoop:
                     )
                 assistant_content = response_message.content if response_message else ()
                 history.append(ModelMessage(
-                    role=__import__(
-                        "backend.app.models.contracts", fromlist=["MessageRole"]
-                    ).MessageRole.ASSISTANT,
+                    role=MessageRole.ASSISTANT,
                     content=assistant_content,
                     tool_calls=tuple(calls),
                 ))
@@ -164,9 +169,7 @@ class ModelAgentLoop:
                     if len(result.content) > self._max_tool_result_chars:
                         clipped += "\n[tool output truncated]"
                     history.append(ModelMessage(
-                        role=__import__(
-                            "backend.app.models.contracts", fromlist=["MessageRole"]
-                        ).MessageRole.TOOL,
+                        role=MessageRole.TOOL,
                         content=(TextPart(clipped),),
                         name=call.name,
                         tool_call_id=call.call_id,
@@ -179,7 +182,7 @@ class ModelAgentLoop:
                         )
                 continue
 
-            if response_message is None or response_message.role.value != "assistant":
+            if response_message is None or response_message.role is not MessageRole.ASSISTANT:
                 return self._result(
                     AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
                     model_calls, tool_calls_count, input_tokens, output_tokens,
