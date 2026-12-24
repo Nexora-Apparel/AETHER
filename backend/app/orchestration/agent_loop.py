@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Awaitable, Callable, Mapping, Sequence
 
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
+from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.models.contracts import (
     FinishReason,
     MessageRole,
@@ -71,6 +72,7 @@ class ModelAgentLoop:
         max_tool_result_chars: int = 8000,
         max_output_tokens: int = 1200,
         approval_repository: SQLiteApprovalRepository | None = None,
+        operation_repository: SQLiteToolOperationRepository | None = None,
     ) -> None:
         if not model.strip():
             raise ValueError("model must not be empty")
@@ -86,6 +88,7 @@ class ModelAgentLoop:
         self._max_tool_result_chars = max_tool_result_chars
         self._max_output_tokens = max_output_tokens
         self._approval_repository = approval_repository
+        self._operation_repository = operation_repository
 
     @property
     def model(self) -> str:
@@ -251,17 +254,19 @@ class ModelAgentLoop:
                         approval_repository=self._approval_repository,
                         task_id=task_id,
                         owner_id=owner_id,
+                        operation_repository=self._operation_repository,
                     )
                     # A call-bound approval is single-use within this run.
                     available_approvals.discard((call.name, call.call_id))
                     results.append(result)
                     if result.status is ModelToolExecutionStatus.RECONCILIATION_REQUIRED:
-                    return self._result(
-                        AgentRunStatus.RECONCILIATION_REQUIRED, history, results, model_calls,
-                        tool_calls_count, input_tokens, output_tokens, cached_tokens,
-                        pending_tool=result, provider_state=provider_state,
-                    )
-                if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+                        return self._result(
+                            AgentRunStatus.RECONCILIATION_REQUIRED, history, results,
+                            model_calls, tool_calls_count, input_tokens, output_tokens,
+                            cached_tokens, pending_tool=result,
+                            provider_state=provider_state,
+                        )
+                    if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
                         approval_id = None
                         if self._approval_repository is not None:
                             approval = self._approval_repository.request(
@@ -384,6 +389,7 @@ class ModelAgentLoop:
                 approval_repository=self._approval_repository,
                 task_id=task_id,
                 owner_id=owner_id,
+                operation_repository=self._operation_repository,
             )
             results.append(result)
             if result.status is ModelToolExecutionStatus.RECONCILIATION_REQUIRED:
