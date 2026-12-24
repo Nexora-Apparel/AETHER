@@ -211,6 +211,28 @@ The initial HTTP bootstrap and password-recovery endpoints now require a minimum
 
 ## Durable task worker leases
 
-The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These are queue/lease primitives, not a running worker service.
+The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These lease primitives are now consumed by `backend/app/tasks/worker.py`, a bounded asynchronous local worker with heartbeat renewal, a stoppable polling loop, and cooperative cancellation on lease loss. It remains a library component, not a managed or always-on service.
 
 Lease expiry provides at-least-once recovery, not exactly-once side effects. A process can perform an external action and crash before recording completion; a replacement worker may then repeat the action. Before enabling external writes, every operation needs an idempotency strategy or explicit approval and reconciliation. Financial, destructive, publication, and account-security operations must never rely on lease semantics alone. SQLite lease coordination is only approved for one local instance; multi-instance deployments require a transactional shared database and distributed-worker review.
+
+
+## Model tool-call authorization
+
+Provider tool calls are dispatched through `backend/app/tools/registry.py`.
+The registry derives input schemas from Pydantic models, validates every
+model-supplied argument object, and delegates authorization to the central
+fail-closed policy. Model output cannot authorize itself.
+
+Plan-level approvals may identify a registered tool by name because a plan step
+is already a distinct, validated action. Model-generated tool calls require an
+approval bound to both the exact tool name and provider call ID; a named plan
+approval cannot authorize a model tool call. Unknown tools, disabled tools,
+missing scopes, unavailable required network access, and emergency lockdown
+are denied. Approval resumption and durable one-time approval records are not
+yet implemented, so the current agent loop stops and returns the pending call
+instead of executing an unapproved side effect.
+
+The provider-neutral model loop in `backend/app/orchestration/agent_loop.py`
+bounds model turns, tool-call count, and tool-result size. It is in-process and
+does not yet persist conversation checkpoints. The typed registry and local
+worker are not sandboxes; only trusted application-owned handlers may run.
