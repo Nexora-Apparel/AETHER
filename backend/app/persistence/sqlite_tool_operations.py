@@ -379,8 +379,15 @@ class SQLiteToolOperationRepository:
         result: str,
         *,
         owner_id: str,
+        expected_task_version: int | None = None,
         now: datetime | None = None,
     ) -> ToolOperationRecord:
+        if expected_task_version is not None and (
+            isinstance(expected_task_version, bool)
+            or not isinstance(expected_task_version, int)
+            or expected_task_version < 0
+        ):
+            raise ValueError("expected_task_version must be a non-negative integer")
         if not isinstance(result, str):
             raise ValueError("reconciled result must be text")
         plaintext = result.encode("utf-8")
