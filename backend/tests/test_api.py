@@ -81,6 +81,32 @@ class AetherApiTests(unittest.TestCase):
             "Task queue capacity or submission rate limit reached",
         )
 
+    def test_task_data_classification_defaults_confidential_and_accepts_public_opt_in(self):
+        token = self.bootstrap_and_login()
+        headers = {"Authorization": f"Bearer {token}"}
+        private_task = self.client.post(
+            "/v1/tasks",
+            headers=headers,
+            json={"title": "Personal task"},
+        )
+        self.assertEqual(private_task.status_code, 201, private_task.text)
+        self.assertEqual(private_task.json()["data_class"], "confidential")
+
+        public_task = self.client.post(
+            "/v1/tasks",
+            headers=headers,
+            json={"title": "Research public documentation", "data_class": "public"},
+        )
+        self.assertEqual(public_task.status_code, 201, public_task.text)
+        self.assertEqual(public_task.json()["data_class"], "public")
+
+        invalid_task = self.client.post(
+            "/v1/tasks",
+            headers=headers,
+            json={"title": "Invalid classification", "data_class": "unknown"},
+        )
+        self.assertEqual(invalid_task.status_code, 422)
+
     def test_task_endpoints_require_authentication_and_are_owner_scoped(self):
         unauthorized = self.client.post("/v1/tasks", json={"title": "No auth"})
         self.assertEqual(unauthorized.status_code, 401, unauthorized.text)
