@@ -32,6 +32,16 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
         self.now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
         self.arguments = {"target": "draft-1", "publish": True}
 
+    def approve(self, record, *, owner_id="owner-a", now=None):
+        return self.approvals.approve(
+            record.approval_id,
+            owner_id=owner_id,
+            tool_name=record.tool_name,
+            call_id=record.call_id,
+            arguments=self.arguments,
+            now=now,
+        )
+
     def mark_task_running(self):
         self.task = self.tasks.transition(
             self.task.task_id,
@@ -50,9 +60,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             now=self.now,
         )
         self.assertEqual(pending.status, ApprovalStatus.PENDING)
-        approved = self.approvals.approve(
-            pending.approval_id, owner_id="owner-a", now=self.now + timedelta(seconds=1)
-        )
+        approved = self.approve(pending, now=self.now + timedelta(seconds=1))
         self.assertEqual(approved.status, ApprovalStatus.APPROVED)
         self.mark_task_running()
         self.assertTrue(self.approvals.consume(
@@ -81,7 +89,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             self.task.task_id, owner_id="owner-a", tool_name="publish",
             call_id="call-2", arguments=self.arguments, now=self.now,
         )
-        self.approvals.approve(pending.approval_id, owner_id="owner-a", now=self.now)
+        self.approve(pending, now=self.now)
         self.mark_task_running()
         self.assertFalse(self.approvals.consume(
             self.task.task_id, owner_id="owner-a", tool_name="publish",
@@ -99,9 +107,8 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             call_id="call-3", arguments=self.arguments,
             ttl=timedelta(seconds=2), now=self.now,
         )
-        self.assertIsNone(self.approvals.approve(
-            pending.approval_id, owner_id="owner-a",
-            now=self.now + timedelta(seconds=3),
+        self.assertIsNone(self.approve(
+            pending, now=self.now + timedelta(seconds=3)
         ))
         self.assertEqual(
             self.approvals.get(pending.approval_id, owner_id="owner-a").status,
@@ -115,9 +122,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
         )
         self.assertTrue(self.approvals.reject(pending.approval_id, owner_id="owner-a"))
         self.assertFalse(self.approvals.reject(pending.approval_id, owner_id="owner-a"))
-        self.assertIsNone(self.approvals.approve(
-            pending.approval_id, owner_id="owner-a", now=self.now
-        ))
+        self.assertIsNone(self.approve(pending, now=self.now))
 
     def test_request_is_idempotent_for_same_call_but_rejects_changed_arguments(self):
         first = self.approvals.request(
@@ -141,9 +146,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             call_id="call-6", arguments=self.arguments, now=self.now,
         )
         self.assertIsNone(self.approvals.get(pending.approval_id, owner_id="owner-b"))
-        self.assertIsNone(self.approvals.approve(
-            pending.approval_id, owner_id="owner-b", now=self.now
-        ))
+        self.assertIsNone(self.approve(pending, owner_id="owner-b", now=self.now))
 
     def test_approval_cannot_be_requested_for_queued_task(self):
         queued = self.tasks.create("not started", owner_id="owner-a")
