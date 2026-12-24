@@ -16,6 +16,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.orchestration.checkpoints import AgentCheckpointStore
+from backend.app.persistence.sqlite_approvals import ApprovalConflict, SQLiteApprovalRepository
+from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_users import SQLiteUserRepository, UserRecord
@@ -55,6 +58,14 @@ class CancelTaskInput(StrictModel):
     expected_version: int = Field(ge=0)
 
 
+class ResumeTaskInput(StrictModel):
+    expected_version: int = Field(ge=0)
+
+
+class ApprovalActionInput(StrictModel):
+    expected_version: int = Field(ge=0)
+
+
 class IdentityContext(BaseModel):
     user_id: str
     email: str
@@ -86,6 +97,7 @@ def create_app(
     *,
     database_path: str | Path | None = None,
     bootstrap_token: str | None = None,
+    checkpoint_key: str | None = None,
 ) -> FastAPI:
     db_path = database_path or os.environ.get("AETHER_DB_PATH", "data/aether.sqlite3")
     configured_bootstrap = bootstrap_token or os.environ.get("AETHER_BOOTSTRAP_TOKEN")
@@ -95,6 +107,20 @@ def create_app(
     users = SQLiteUserRepository(db_path)
     sessions = SQLiteSessionRepository(db_path)
     tasks = SQLiteTaskRepository(db_path)
+    approvals = SQLiteApprovalRepository(db_path)
+    configured_checkpoint_key = (
+        checkpoint_key if checkpoint_key is not None
+        else os.environ.get("AETHER_CHECKPOINT_KEY")
+    )
+    checkpoints = (
+        AgentCheckpointStore(
+            SQLiteCheckpointRepository(
+                db_path, decode_checkpoint_key(configured_checkpoint_key)
+            )
+        )
+        if configured_checkpoint_key
+        else None
+    )
 
     app = FastAPI(
         title="AETHER API",
@@ -106,6 +132,8 @@ def create_app(
     app.state.users = users
     app.state.sessions = sessions
     app.state.tasks = tasks
+    app.state.approvals = approvals
+    app.state.checkpoints = checkpoints
     app.state.bootstrap_token = configured_bootstrap
 
     @app.middleware("http")
@@ -316,6 +344,192 @@ def create_app(
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return _task_payload(task)
+
+    @app.get("/v1/tasks/{task_id}/approvals")
+    def list_task_approvals(
+        task_id: str,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        records = request.app.state.approvals.list_for_task(
+            task_id, owner_id=user.user_id
+        )
+        if not records:
+            return {"items": []}
+        checkpoint_store = request.app.state.checkpoints
+        if checkpoint_store is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Encrypted checkpoint key is required to review pending actions",
+            )
+        checkpoint = checkpoint_store.load(task_id, owner_id=user.user_id)
+        if checkpoint is None:
+            raise HTTPException(status_code=409, detail="Pending action checkpoint is unavailable")
+        calls = {
+            call.call_id: call
+            for message in checkpoint.messages
+            for call in message.tool_calls
+        }
+        items = []
+        for record in records:
+            call = calls.get(record.call_id)
+            if call is None or not request.app.state.approvals.matches_call(
+                record,
+                tool_name=call.name,
+                call_id=call.call_id,
+                arguments=dict(call.arguments),
+            ):
+                raise HTTPException(status_code=409, detail="Pending action integrity check failed")
+            items.append({
+                "approval_id": record.approval_id,
+                "tool_name": record.tool_name,
+                "call_id": record.call_id,
+                "arguments": dict(call.arguments),
+                "status": record.status.value,
+                "expires_at": record.expires_at,
+            })
+        return {"items": items}
+
+    @app.post("/v1/tasks/{task_id}/approvals/{approval_id}/approve")
+    def approve_task_action(
+        task_id: str,
+        approval_id: str,
+        payload: ApprovalActionInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.status is not TaskStatus.WAITING_FOR_APPROVAL:
+            raise HTTPException(status_code=409, detail="Task is not waiting for approval")
+        record = request.app.state.approvals.get(
+            approval_id, owner_id=user.user_id
+        )
+        if record is None or record.task_id != task_id:
+            raise HTTPException(status_code=404, detail="Approval not found")
+        checkpoint_store = request.app.state.checkpoints
+        if checkpoint_store is None:
+            raise HTTPException(status_code=503, detail="Encrypted checkpoint key is not configured")
+        checkpoint = checkpoint_store.load(task_id, owner_id=user.user_id)
+        if checkpoint is None:
+            raise HTTPException(status_code=409, detail="Pending action checkpoint is unavailable")
+        matches = [
+            call for message in checkpoint.messages for call in message.tool_calls
+            if call.call_id == record.call_id
+        ]
+        if len(matches) != 1:
+            raise HTTPException(status_code=409, detail="Pending tool call is missing or duplicated")
+        call = matches[0]
+        if not request.app.state.approvals.matches_call(
+            record, tool_name=call.name, call_id=call.call_id,
+            arguments=dict(call.arguments),
+        ):
+            raise HTTPException(status_code=409, detail="Pending action integrity check failed")
+        try:
+            approved = request.app.state.approvals.approve(
+                approval_id,
+                owner_id=user.user_id,
+                tool_name=call.name,
+                call_id=call.call_id,
+                arguments=dict(call.arguments),
+            )
+            if approved is None:
+                raise HTTPException(status_code=409, detail="Approval expired or is no longer pending")
+            updated = request.app.state.tasks.transition(
+                task_id,
+                TaskStatus.QUEUED,
+                owner_id=user.user_id,
+                expected_version=payload.expected_version,
+                reason="tool action approved; task requeued",
+            )
+        except ApprovalConflict:
+            raise HTTPException(status_code=409, detail="Approval does not match pending action") from None
+        except TaskVersionConflict:
+            raise HTTPException(status_code=409, detail="Task version conflict") from None
+        except InvalidTaskTransition:
+            raise HTTPException(status_code=409, detail="Task cannot be requeued") from None
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return {
+            "approval": {
+                "approval_id": approved.approval_id,
+                "status": approved.status.value,
+            },
+            "task": _task_payload(updated),
+        }
+
+    @app.post("/v1/tasks/{task_id}/approvals/{approval_id}/reject")
+    def reject_task_action(
+        task_id: str,
+        approval_id: str,
+        payload: ApprovalActionInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.status is not TaskStatus.WAITING_FOR_APPROVAL:
+            raise HTTPException(status_code=409, detail="Task is not waiting for approval")
+        record = request.app.state.approvals.get(approval_id, owner_id=user.user_id)
+        if record is None or record.task_id != task_id:
+            raise HTTPException(status_code=404, detail="Approval not found")
+        if not request.app.state.approvals.reject(approval_id, owner_id=user.user_id):
+            raise HTTPException(status_code=409, detail="Approval is no longer pending")
+        try:
+            updated = request.app.state.tasks.transition(
+                task_id,
+                TaskStatus.PAUSED,
+                owner_id=user.user_id,
+                expected_version=payload.expected_version,
+                reason="tool action rejected by user",
+            )
+        except TaskVersionConflict:
+            raise HTTPException(status_code=409, detail="Task version conflict") from None
+        except InvalidTaskTransition:
+            raise HTTPException(status_code=409, detail="Task cannot be paused") from None
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return {"approval_id": approval_id, "status": "rejected", "task": _task_payload(updated)}
+
+    @app.post("/v1/tasks/{task_id}/resume")
+    def resume_task(
+        task_id: str,
+        payload: ResumeTaskInput,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.status not in {TaskStatus.PAUSED, TaskStatus.WAITING_FOR_RESOURCE}:
+            raise HTTPException(
+                status_code=409,
+                detail="Only paused or resource-waiting tasks can be resumed here",
+            )
+        try:
+            updated = request.app.state.tasks.transition(
+                task_id,
+                TaskStatus.QUEUED,
+                owner_id=user.user_id,
+                expected_version=payload.expected_version,
+                reason="task resumed by owner",
+            )
+        except TaskVersionConflict:
+            raise HTTPException(status_code=409, detail="Task version conflict") from None
+        except InvalidTaskTransition:
+            raise HTTPException(status_code=409, detail="Task cannot be resumed") from None
+        if updated is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return _task_payload(updated)
 
     @app.post("/v1/tasks/{task_id}/cancel")
     def cancel_task(
