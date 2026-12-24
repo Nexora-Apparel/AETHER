@@ -143,6 +143,7 @@ class ModelToolRegistry:
         owner_id: str | None = None,
         operation_repository: SQLiteToolOperationRepository | None = None,
     ) -> ModelToolExecutionResult:
+        operation_repository = operation_repository or self._operation_repository
         registered = self._tools.get(call.name)
         if registered is None:
             return ModelToolExecutionResult(
