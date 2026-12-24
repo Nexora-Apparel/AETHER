@@ -33,17 +33,17 @@
           <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
           <button class="primary" type="submit">Sign in</button>
           <p id="login-error" class="error" role="alert"></p>
-          <details class="recovery-help">
-            <summary>Forgot your password?</summary>
-            <div id="recover-form">
-              <label>Email<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-              <label>One-time recovery code<input name="recovery_code" type="password" autocomplete="off" required minlength="20" maxlength="128"></label>
-              <label>New password<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
-              <button class="secondary" type="submit">Reset password</button>
-              <p id="recover-error" class="error" role="alert"></p>
-            </div>
-          </details>
         </form>
+        <details class="panel recovery-help">
+          <summary>Forgot your password?</summary>
+          <form id="recover-form">
+            <label>Email<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
+            <label>One-time recovery code<input name="recovery_code" type="password" autocomplete="off" required minlength="20" maxlength="128"></label>
+            <label>New password<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
+            <button class="secondary" type="submit">Reset password</button>
+            <p id="recover-error" class="error" role="alert"></p>
+          </form>
+        </details>
         <form id="bootstrap-form" class="panel subdued">
           <h2>First account setup</h2>
           <p class="muted small">Only works before the first account exists. Your bootstrap token stays in this form and is sent only to this local API.</p>
