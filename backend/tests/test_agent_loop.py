@@ -1,0 +1,184 @@
+import unittest
+
+from pydantic import BaseModel, ConfigDict
+
+from backend.app.models.contracts import (
+    FinishReason,
+    MessageRole,
+    ModelMessage,
+    ModelProviderError,
+    ModelResponse,
+    TextPart,
+    TokenUsage,
+    ToolCall,
+)
+from backend.app.orchestration.agent_loop import AgentRunStatus, ModelAgentLoop
+from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
+from backend.app.tools.registry import ModelToolRegistry
+
+
+class SearchArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str
+
+
+class ScriptedProvider:
+    provider_name = "scripted"
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    async def health_check(self):
+        return True
+
+    async def generate(self, request):
+        self.requests.append(request)
+        next_item = self.responses.pop(0)
+        if isinstance(next_item, Exception):
+            raise next_item
+        return next_item
+
+
+def tool_response(*calls):
+    return ModelResponse(
+        provider="scripted",
+        model="test-model",
+        response_id="tool-turn",
+        message=ModelMessage(MessageRole.ASSISTANT, ()),
+        tool_calls=tuple(calls),
+        finish_reason=FinishReason.TOOL_CALLS,
+    )
+
+
+def final_response(text):
+    return ModelResponse(
+        provider="scripted",
+        model="test-model",
+        response_id="final-turn",
+        message=ModelMessage(MessageRole.ASSISTANT, (TextPart(text),)),
+        finish_reason=FinishReason.STOP,
+        usage=TokenUsage(input_tokens=10, output_tokens=4),
+    )
+
+
+class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
+    async def test_executes_read_only_tool_and_preserves_conversation_protocol(self):
+        registry = ModelToolRegistry()
+        calls = []
+
+        async def search(arguments: SearchArguments) -> str:
+            calls.append(arguments.query)
+            return "two useful sources"
+
+        registry.register(
+            spec=ToolSpec("search", "Search public information", ToolRisk.READ_ONLY),
+            arguments_model=SearchArguments,
+            handler=search,
+        )
+        provider = ScriptedProvider(
+            tool_response(ToolCall("call-1", "search", {"query": "AETHER"})),
+            final_response("Research complete."),
+        )
+        loop = ModelAgentLoop(provider, registry, model="test-model")
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("Research AETHER"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.COMPLETED)
+        self.assertEqual(result.final_text, "Research complete.")
+        self.assertEqual(calls, ["AETHER"])
+        self.assertEqual(result.model_calls, 2)
+        self.assertEqual(result.tool_calls, 1)
+        follow_up = provider.requests[1].messages
+        self.assertEqual(follow_up[-2].tool_calls[0].call_id, "call-1")
+        self.assertEqual(follow_up[-1].role, MessageRole.TOOL)
+        self.assertEqual(follow_up[-1].tool_call_id, "call-1")
+
+    async def test_side_effect_pauses_for_approval_without_running_handler(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: SearchArguments) -> str:
+            executed.append(arguments.query)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=SearchArguments,
+            handler=publish,
+        )
+        provider = ScriptedProvider(
+            tool_response(ToolCall("call-2", "publish", {"query": "draft"}))
+        )
+        loop = ModelAgentLoop(provider, registry, model="test-model")
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("Publish this"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
+        self.assertEqual(result.pending_tool.call_id, "call-2")
+        self.assertEqual(executed, [])
+        self.assertEqual(result.model_calls, 1)
+
+    async def test_tool_call_limit_is_checked_before_any_call_in_batch_runs(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def search(arguments: SearchArguments) -> str:
+            executed.append(arguments.query)
+            return "result"
+
+        registry.register(
+            spec=ToolSpec("search", "Search", ToolRisk.READ_ONLY),
+            arguments_model=SearchArguments,
+            handler=search,
+        )
+        provider = ScriptedProvider(
+            tool_response(
+                ToolCall("call-1", "search", {"query": "one"}),
+                ToolCall("call-2", "search", {"query": "two"}),
+            )
+        )
+        loop = ModelAgentLoop(provider, registry, model="test-model", max_tool_calls=1)
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("Search"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.TOOL_LIMIT_REACHED)
+        self.assertEqual(executed, [])
+
+    async def test_provider_errors_are_normalized_in_result(self):
+        provider = ScriptedProvider(
+            ModelProviderError(
+                kind=__import__(
+                    "backend.app.models.contracts", fromlist=["ProviderErrorKind"]
+                ).ProviderErrorKind.RATE_LIMIT,
+                message="quota",
+                retryable=True,
+            )
+        )
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model")
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.PROVIDER_ERROR)
+        self.assertEqual(result.error_kind, "rate_limit")
+
+    async def test_turn_limit_returns_bounded_partial_history(self):
+        provider = ScriptedProvider(
+            tool_response(ToolCall("call-3", "missing", {})),
+            tool_response(ToolCall("call-4", "missing", {})),
+        )
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model", max_turns=1)
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.TURN_LIMIT_REACHED)
+        self.assertEqual(result.model_calls, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
