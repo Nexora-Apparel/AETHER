@@ -11,7 +11,7 @@ if [[ -f .env ]]; then
   set +a
 fi
 
-if [[ -z "${AETHER_BOOTSTRAP_TOKEN:-}" || ${#AETHER_BOOTSTRAP_TOKEN} -lt 32 ]]; then
+if [[ -z "${AETHER_BOOTSTRAP_TOKEN:-}" || ${#AETHER_BOOTSTRAP_TOKEN} -lt 32 || "$AETHER_BOOTSTRAP_TOKEN" == REPLACE_* ]]; then
   echo "AETHER_BOOTSTRAP_TOKEN must contain at least 32 characters in .env" >&2
   exit 1
 fi
