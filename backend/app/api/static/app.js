@@ -78,6 +78,19 @@
     }
   });
 
+  const recoveryDialog = $("#recovery-dialog");
+  recoveryDialog.addEventListener("cancel", (event) => event.preventDefault());
+  $("#copy-recovery").addEventListener("click", async () => {
+    const codes = $("#recovery-codes").textContent;
+    try {
+      await navigator.clipboard.writeText(codes);
+      toast("Recovery codes copied. Store them offline.");
+    } catch {
+      toast("Select and copy the recovery codes manually.");
+    }
+  });
+  $("#close-recovery").addEventListener("click", () => recoveryDialog.close());
+
   $("#bootstrap-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -86,7 +99,7 @@
       const tokenValue = String(form.get("token"));
       const email = String(form.get("email")).trim();
       const password = String(form.get("password"));
-      await fetch("/v1/auth/bootstrap", {
+      const bootstrapResponse = await fetch("/v1/auth/bootstrap", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -94,9 +107,15 @@
         },
         body: JSON.stringify({ email, password }),
         cache: "no-store",
-      }).then(async (response) => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Account setup failed");
+      });
+      const bootstrapData = await bootstrapResponse.json().catch(() => ({}));
+      if (!bootstrapResponse.ok) {
+        throw new Error(typeof bootstrapData.detail === "string" ? bootstrapData.detail : "Account setup failed");
+      }
+      $("#recovery-codes").textContent = (bootstrapData.recovery_codes || []).join("\\n");
+      recoveryDialog.showModal();
+      await new Promise((resolve) => {
+        recoveryDialog.addEventListener("close", resolve, { once: true });
       });
       event.currentTarget.reset();
       await login(email, password);
