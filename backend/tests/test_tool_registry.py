@@ -1,3 +1,4 @@
+import hashlib
 import unittest
 
 from pydantic import BaseModel, ConfigDict
@@ -89,7 +90,7 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result.status, ModelToolExecutionStatus.SUCCEEDED)
         self.assertEqual(executed, ["approved"])
-        self.assertEqual(idempotency_keys, ["aether:task-1:call-3"])
+        self.assertEqual(idempotency_keys, ["aether:" + hashlib.sha256(b"task-1:call-3").hexdigest()])
 
     async def test_write_tool_requires_task_identity_even_when_approved(self):
         registry = ModelToolRegistry()
