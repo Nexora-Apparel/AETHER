@@ -58,13 +58,16 @@
       <section id="tasks-tab" class="tab-panel">
         <div class="section-head"><div><p class="eyebrow">EXECUTION QUEUE</p><h2>New task</h2></div><span class="muted small">Max 200 characters</span></div>
         <form id="task-form" class="panel task-form">
-          <label>What should AETHER do?<input name="title" required maxlength="200" placeholder="Summarize a public research topic…"></label>
+          <label>Task title<input name="title" required maxlength="200" placeholder="Prepare a research summary"></label>
           <label>Data classification
             <select name="data_class">
               <option value="confidential" selected>Confidential — safest default</option>
               <option value="internal">Internal — non-public operational notes</option>
               <option value="public">Public — only non-sensitive information</option>
             </select>
+          </label>
+          <label class="wide">Full instructions (optional, up to 16 KB)
+            <textarea name="instruction" maxlength="16000" rows="3" placeholder="Describe the outcome, constraints, sources, and steps. Stored encrypted before the task enters the queue."></textarea>
           </label>
           <button class="primary" type="submit">Queue task</button>
         </form>
