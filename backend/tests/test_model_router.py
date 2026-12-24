@@ -102,6 +102,27 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
             await router.generate(tool_request)
         self.assertEqual(provider.requests, [])
 
+    async def test_model_id_cannot_be_ambiguous_across_provider_adapters(self):
+        registry = ModelRegistry([verified_free_record()])
+        with self.assertRaisesRegex(ValueError, "exactly one provider"):
+            ModelRouter(
+                registry,
+                {
+                    ("mock", "free-model"): MockModelProvider(),
+                    ("other", "free-model"): MockModelProvider(),
+                },
+            )
+
+    async def test_unknown_context_window_fails_closed(self):
+        registry = ModelRegistry([
+            verified_free_record(context_window_tokens=None)
+        ])
+        provider = MockModelProvider()
+        router = ModelRouter(registry, {("mock", "free-model"): provider})
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request())
+        self.assertEqual(provider.requests, [])
+
     async def test_health_check_is_local_and_requires_eligible_config(self):
         registry = ModelRegistry([verified_free_record()])
         router = ModelRouter(
