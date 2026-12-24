@@ -1,0 +1,137 @@
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from backend.app.persistence.sqlite_approvals import (
+    ApprovalConflict,
+    ApprovalStatus,
+    SQLiteApprovalRepository,
+)
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+
+
+class SQLiteApprovalRepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.database = Path(self.temp_dir.name) / "aether.sqlite3"
+        self.tasks = SQLiteTaskRepository(self.database)
+        self.task = self.tasks.create("approval task", owner_id="owner-a")
+        self.approvals = SQLiteApprovalRepository(self.database)
+        self.now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+        self.arguments = {"target": "draft-1", "publish": True}
+
+    def test_approval_is_bound_to_exact_tool_and_arguments_and_consumed_once(self):
+        pending = self.approvals.request(
+            self.task.task_id,
+            owner_id="owner-a",
+            tool_name="publish",
+            call_id="call-1",
+            arguments=self.arguments,
+            now=self.now,
+        )
+        self.assertEqual(pending.status, ApprovalStatus.PENDING)
+        approved = self.approvals.approve(
+            pending.approval_id, owner_id="owner-a", now=self.now + timedelta(seconds=1)
+        )
+        self.assertEqual(approved.status, ApprovalStatus.APPROVED)
+        self.assertTrue(self.approvals.consume(
+            self.task.task_id,
+            owner_id="owner-a",
+            tool_name="publish",
+            call_id="call-1",
+            arguments=self.arguments,
+            now=self.now + timedelta(seconds=2),
+        ))
+        self.assertFalse(self.approvals.consume(
+            self.task.task_id,
+            owner_id="owner-a",
+            tool_name="publish",
+            call_id="call-1",
+            arguments=self.arguments,
+            now=self.now + timedelta(seconds=3),
+        ))
+        self.assertEqual(
+            self.approvals.get(pending.approval_id, owner_id="owner-a").status,
+            ApprovalStatus.CONSUMED,
+        )
+
+    def test_changed_arguments_cannot_reuse_an_approval(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-2", arguments=self.arguments, now=self.now,
+        )
+        self.approvals.approve(pending.approval_id, owner_id="owner-a", now=self.now)
+        self.assertFalse(self.approvals.consume(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-2", arguments={"target": "different", "publish": True},
+            now=self.now + timedelta(seconds=1),
+        ))
+        self.assertEqual(
+            self.approvals.get(pending.approval_id, owner_id="owner-a").status,
+            ApprovalStatus.APPROVED,
+        )
+
+    def test_approval_expires_and_cannot_be_consumed(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-3", arguments=self.arguments,
+            ttl=timedelta(seconds=2), now=self.now,
+        )
+        self.assertIsNone(self.approvals.approve(
+            pending.approval_id, owner_id="owner-a",
+            now=self.now + timedelta(seconds=3),
+        ))
+        self.assertEqual(
+            self.approvals.get(pending.approval_id, owner_id="owner-a").status,
+            ApprovalStatus.EXPIRED,
+        )
+
+    def test_rejection_is_terminal(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-4", arguments=self.arguments, now=self.now,
+        )
+        self.assertTrue(self.approvals.reject(pending.approval_id, owner_id="owner-a"))
+        self.assertFalse(self.approvals.reject(pending.approval_id, owner_id="owner-a"))
+        self.assertIsNone(self.approvals.approve(
+            pending.approval_id, owner_id="owner-a", now=self.now
+        ))
+
+    def test_request_is_idempotent_for_same_call_but_rejects_changed_arguments(self):
+        first = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-5", arguments=self.arguments, now=self.now,
+        )
+        again = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-5", arguments=self.arguments, now=self.now,
+        )
+        self.assertEqual(first.approval_id, again.approval_id)
+        with self.assertRaises(ApprovalConflict):
+            self.approvals.request(
+                self.task.task_id, owner_id="owner-a", tool_name="publish",
+                call_id="call-5", arguments={"target": "new"}, now=self.now,
+            )
+
+    def test_owner_scope_prevents_lookup_and_approval(self):
+        pending = self.approvals.request(
+            self.task.task_id, owner_id="owner-a", tool_name="publish",
+            call_id="call-6", arguments=self.arguments, now=self.now,
+        )
+        self.assertIsNone(self.approvals.get(pending.approval_id, owner_id="owner-b"))
+        self.assertIsNone(self.approvals.approve(
+            pending.approval_id, owner_id="owner-b", now=self.now
+        ))
+
+    def test_task_owner_is_required_when_requesting_approval(self):
+        with self.assertRaises(Exception):
+            self.approvals.request(
+                self.task.task_id, owner_id="owner-b", tool_name="publish",
+                call_id="call-7", arguments=self.arguments, now=self.now,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
