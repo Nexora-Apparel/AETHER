@@ -76,6 +76,7 @@ class TaskEvent:
 class TaskRecord:
     task_id: str
     title: str
+    data_class: str = "confidential"
     status: TaskStatus = TaskStatus.QUEUED
     version: int = 0
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
@@ -83,10 +84,12 @@ class TaskRecord:
     events: tuple[TaskEvent, ...] = ()
 
     @classmethod
-    def create(cls, title: str) -> "TaskRecord":
+    def create(cls, title: str, *, data_class: str = "confidential") -> "TaskRecord":
         clean_title = title.strip()
         if not clean_title:
             raise ValueError("task title must not be empty")
+        if data_class not in {"public", "internal", "confidential"}:
+            raise ValueError("task data_class must be public, internal, or confidential")
         now = datetime.now(timezone.utc)
         task_id = str(uuid4())
         event = TaskEvent(
@@ -100,6 +103,7 @@ class TaskRecord:
         return cls(
             task_id=task_id,
             title=clean_title,
+            data_class=data_class,
             created_at=now,
             updated_at=now,
             events=(event,),
