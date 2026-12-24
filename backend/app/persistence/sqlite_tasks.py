@@ -23,8 +23,12 @@ class SQLiteTaskRepository:
         self._path = str(database_path)
         if self._path == ":memory:":
             raise ValueError("use a file-backed database; repository operations open separate connections")
-        Path(self._path).parent.mkdir(parents=True, exist_ok=True)
+        database_file = Path(self._path)
+        if database_file.is_symlink():
+            raise ValueError("database path must not be a symbolic link")
+        database_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._initialize()
+        database_file.chmod(0o600)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self._path, timeout=10, isolation_level=None)
