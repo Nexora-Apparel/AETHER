@@ -25,6 +25,9 @@ from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, Ses
 from backend.app.persistence.sqlite_memory import (
     MemoryConflict, MemoryError, MemoryKind, MemorySensitivity, SQLiteMemoryRepository,
 )
+from backend.app.persistence.sqlite_task_inputs import (
+    SQLiteTaskInputRepository, TaskInputError,
+)
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskCapacityExceeded
 from backend.app.persistence.sqlite_tool_operations import (
     SQLiteToolOperationRepository,
@@ -64,6 +67,7 @@ class RecoveryInput(StrictModel):
 
 class CreateTaskInput(StrictModel):
     title: str = Field(min_length=1, max_length=200)
+    instruction: str | None = Field(default=None, min_length=1, max_length=16_000)
     data_class: Literal["public", "internal", "confidential"] = "confidential"
 
 
@@ -198,6 +202,11 @@ def create_app(
         if decoded_checkpoint_key is not None
         else None
     )
+    task_inputs = (
+        SQLiteTaskInputRepository(db_path, decoded_checkpoint_key)
+        if decoded_checkpoint_key is not None
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -228,6 +237,7 @@ def create_app(
     app.state.checkpoints = checkpoints
     app.state.operations = operations
     app.state.memory = memory
+    app.state.task_inputs = task_inputs
     app.state.worker = worker
     app.state.bootstrap_token = configured_bootstrap
     static_dir = Path(__file__).with_name("static")
@@ -431,10 +441,43 @@ def create_app(
         identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, _ = identity
+        input_repository = request.app.state.task_inputs
+        if payload.instruction is not None and input_repository is None:
+            raise HTTPException(
+                status_code=503,
+                detail="AETHER_CHECKPOINT_KEY is required for encrypted task instructions",
+            )
         try:
             task = request.app.state.tasks.create_with_limits(
-                payload.title, owner_id=user.user_id, data_class=payload.data_class
+                payload.title,
+                owner_id=user.user_id,
+                data_class=payload.data_class,
+                initial_status=(
+                    TaskStatus.PAUSED if payload.instruction is not None
+                    else TaskStatus.QUEUED
+                ),
             )
+            if payload.instruction is not None:
+                try:
+                    input_repository.save(
+                        task.task_id,
+                        payload.instruction,
+                        owner_id=user.user_id,
+                    )
+                except (TaskInputError, ValueError):
+                    # A paused task cannot be claimed, so a failed encrypted
+                    # write can never execute the shorter title by accident.
+                    raise HTTPException(
+                        status_code=500,
+                        detail="Task instruction could not be stored securely; task remains paused",
+                    ) from None
+                task = request.app.state.tasks.transition(
+                    task.task_id,
+                    TaskStatus.QUEUED,
+                    owner_id=user.user_id,
+                    expected_version=task.version,
+                    reason="encrypted task instruction stored",
+                )
         except TaskCapacityExceeded:
             raise HTTPException(
                 status_code=429,
