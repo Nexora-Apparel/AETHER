@@ -1,0 +1,378 @@
+(() => {
+  "use strict";
+  const $ = (selector) => document.querySelector(selector);
+  const tokenKey = "aether.access-token";
+  let token = sessionStorage.getItem(tokenKey) || "";
+  let currentUser = "";
+  let activeTaskId = "";
+
+  function toast(message) {
+    const node = $("#toast");
+    node.textContent = message;
+    node.classList.remove("hidden");
+    window.clearTimeout(toast.timer);
+    toast.timer = window.setTimeout(() => node.classList.add("hidden"), 3200);
+  }
+
+  function setError(selector, message) {
+    $(selector).textContent = message || "";
+  }
+
+  async function api(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    if (token) headers.set("Authorization", "Bearer " + token);
+    if (options.body && !(options.body instanceof FormData)) {
+      headers.set("Content-Type", "application/json");
+    }
+    const response = await fetch(path, { ...options, headers, cache: "no-store" });
+    const text = await response.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: "Invalid server response" }; }
+    if (!response.ok) {
+      const detail = typeof data.detail === "string" ? data.detail : "Request failed (" + response.status + ")";
+      const error = new Error(detail);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  function showWorkspace(email) {
+    currentUser = email || currentUser;
+    $("#user-email").textContent = currentUser;
+    $("#auth-view").classList.add("hidden");
+    $("#app-view").classList.remove("hidden");
+    $("#logout").classList.remove("hidden");
+    $("#connection").textContent = "AUTHENTICATED · LOCAL API";
+    refreshTasks();
+    refreshMemory();
+  }
+
+  function showAuth() {
+    $("#auth-view").classList.remove("hidden");
+    $("#app-view").classList.add("hidden");
+    $("#logout").classList.add("hidden");
+    $("#connection").textContent = "LOCAL CONTROL PANEL";
+  }
+
+  async function login(email, password) {
+    const data = await api("/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    });
+    token = data.access_token;
+    sessionStorage.setItem(tokenKey, token);
+    showWorkspace(data.user && data.user.email ? data.user.email : email);
+  }
+
+  $("#login-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setError("#login-error", "");
+    try {
+      await login(String(form.get("email")).trim(), String(form.get("password")));
+      event.currentTarget.reset();
+      toast("Signed in.");
+    } catch (error) {
+      setError("#login-error", error.message);
+    }
+  });
+
+  $("#bootstrap-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setError("#bootstrap-error", "");
+    try {
+      const tokenValue = String(form.get("token"));
+      const email = String(form.get("email")).trim();
+      const password = String(form.get("password"));
+      await fetch("/v1/auth/bootstrap", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Aether-Bootstrap-Token": tokenValue,
+        },
+        body: JSON.stringify({ email, password }),
+        cache: "no-store",
+      }).then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Account setup failed");
+      });
+      event.currentTarget.reset();
+      await login(email, password);
+      toast("First account created.");
+    } catch (error) {
+      setError("#bootstrap-error", error.message);
+    }
+  });
+
+  $("#logout").addEventListener("click", async () => {
+    try { await api("/v1/auth/logout", { method: "POST" }); } catch { /* local sign-out still clears this tab */ }
+    token = "";
+    currentUser = "";
+    activeTaskId = "";
+    sessionStorage.removeItem(tokenKey);
+    showAuth();
+    toast("Signed out.");
+  });
+
+  document.querySelectorAll("[data-tab]").forEach((button) => {
+    button.addEventListener("click", () => {
+      document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item === button));
+      $("#tasks-tab").classList.toggle("hidden", button.dataset.tab !== "tasks");
+      $("#memory-tab").classList.toggle("hidden", button.dataset.tab !== "memory");
+      if (button.dataset.tab === "memory") refreshMemory();
+    });
+  });
+
+  function addText(parent, tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.textContent = text == null ? "" : String(text);
+    parent.append(node);
+    return node;
+  }
+
+  function actionButton(parent, label, action, className = "secondary") {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = className;
+    button.textContent = label;
+    button.addEventListener("click", action);
+    parent.append(button);
+    return button;
+  }
+
+  async function refreshTasks() {
+    if (!token) return;
+    const list = $("#task-list");
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/tasks?limit=50&offset=0");
+      if (!data.items || !data.items.length) {
+        addText(list, "p", "muted", "No tasks yet. Create one above.");
+        return;
+      }
+      data.items.forEach((task) => {
+        const item = document.createElement("article");
+        item.className = "list-item";
+        const main = document.createElement("div");
+        main.className = "list-main";
+        addText(main, "div", "list-title", task.title);
+        addText(main, "div", "list-meta", task.status + " · " + task.data_class + " · v" + task.version);
+        const status = addText(item, "span", "status", task.status.replaceAll("_", " "));
+        const actions = document.createElement("div");
+        actions.className = "item-actions";
+        actionButton(actions, "Open", () => openTask(task.task_id));
+        item.append(main, status, actions);
+        list.append(item);
+      });
+      if (data.has_more) addText(list, "p", "muted small", "Showing the latest 50 tasks.");
+    } catch (error) {
+      addText(list, "p", "error", error.message);
+    }
+  }
+
+  $("#task-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const button = event.currentTarget.querySelector("button[type=submit]");
+    button.disabled = true;
+    try {
+      await api("/v1/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          title: String(form.get("title")).trim(),
+          data_class: String(form.get("data_class")),
+        }),
+      });
+      event.currentTarget.reset();
+      toast("Task queued.");
+      await refreshTasks();
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("#refresh-tasks").addEventListener("click", refreshTasks);
+
+  async function openTask(taskId) {
+    activeTaskId = taskId;
+    const panel = $("#task-detail");
+    panel.classList.remove("hidden");
+    panel.replaceChildren();
+    addText(panel, "p", "eyebrow", "TASK DETAIL");
+    addText(panel, "p", "muted", "Loading task state…");
+    try {
+      const task = await api("/v1/tasks/" + encodeURIComponent(taskId));
+      panel.replaceChildren();
+      const head = document.createElement("div");
+      head.className = "section-head";
+      const heading = document.createElement("div");
+      addText(heading, "p", "eyebrow", "TASK · " + task.status.toUpperCase());
+      addText(heading, "h2", "", task.title);
+      addText(heading, "p", "list-meta", task.task_id + " · " + task.data_class + " · version " + task.version);
+      head.append(heading);
+      const buttons = document.createElement("div");
+      buttons.className = "item-actions";
+      if (["paused", "waiting_for_resource"].includes(task.status)) {
+        actionButton(buttons, "Resume", () => resumeTask(task), "primary");
+      }
+      if (!["succeeded", "failed", "cancelled"].includes(task.status)) {
+        actionButton(buttons, "Cancel", () => cancelTask(task), "quiet");
+      }
+      actionButton(buttons, "Refresh", () => openTask(taskId));
+      head.append(buttons);
+      panel.append(head);
+
+      const detail = document.createElement("div");
+      detail.className = "detail-grid";
+      const events = document.createElement("div");
+      events.className = "detail-block";
+      addText(events, "h3", "", "Task history");
+      const eventLines = (task.events || []).map((item) =>
+        item.to_status + " · " + new Date(item.occurred_at).toLocaleString() +
+        (item.reason ? " · " + item.reason : "")
+      );
+      addText(events, "pre", "", eventLines.join("\n") || "No events");
+      detail.append(events);
+
+      const actionsBlock = document.createElement("div");
+      actionsBlock.className = "detail-block";
+      addText(actionsBlock, "h3", "", "Pending approvals");
+      try {
+        const approvals = await api("/v1/tasks/" + encodeURIComponent(taskId) + "/approvals");
+        if (!approvals.items.length) addText(actionsBlock, "p", "muted small", "No approval requests.");
+        approvals.items.filter((item) => item.status === "pending").forEach((item) => {
+          addText(actionsBlock, "pre", "", item.tool_name + "\n" + JSON.stringify(item.arguments, null, 2));
+          actionButton(actionsBlock, "Approve exact action", async () => {
+            await api("/v1/tasks/" + encodeURIComponent(taskId) + "/approvals/" + encodeURIComponent(item.approval_id) + "/approve", {
+              method: "POST", body: JSON.stringify({ expected_version: task.version }),
+            });
+            toast("Approval accepted. Task requeued.");
+            openTask(taskId);
+          }, "primary");
+          actionButton(actionsBlock, "Reject and cancel", async () => {
+            if (!window.confirm("Reject this action and cancel the task?")) return;
+            await api("/v1/tasks/" + encodeURIComponent(taskId) + "/approvals/" + encodeURIComponent(item.approval_id) + "/reject", {
+              method: "POST", body: JSON.stringify({ expected_version: task.version }),
+            });
+            toast("Action rejected.");
+            openTask(taskId);
+          }, "quiet");
+        });
+      } catch (error) {
+        addText(actionsBlock, "p", "muted small", error.message);
+      }
+      detail.append(actionsBlock);
+
+      if (task.status === "succeeded") {
+        const result = await api("/v1/tasks/" + encodeURIComponent(taskId) + "/result");
+        const resultBlock = document.createElement("div");
+        resultBlock.className = "detail-block";
+        addText(resultBlock, "h3", "", "Completed result");
+        addText(resultBlock, "pre", "", result.content || result.result || JSON.stringify(result));
+        detail.append(resultBlock);
+      }
+      panel.append(detail);
+    } catch (error) {
+      panel.replaceChildren();
+      addText(panel, "p", "error", error.message);
+    }
+  }
+
+  async function resumeTask(task) {
+    try {
+      await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/resume", {
+        method: "POST", body: JSON.stringify({ expected_version: task.version }),
+      });
+      toast("Task requeued.");
+      await refreshTasks();
+      await openTask(task.task_id);
+    } catch (error) { toast(error.message); }
+  }
+
+  async function cancelTask(task) {
+    if (!window.confirm("Cancel this task?")) return;
+    try {
+      await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/cancel", {
+        method: "POST", body: JSON.stringify({ expected_version: task.version }),
+      });
+      toast("Task cancelled.");
+      await refreshTasks();
+      await openTask(task.task_id);
+    } catch (error) { toast(error.message); }
+  }
+
+  async function refreshMemory() {
+    if (!token) return;
+    const list = $("#memory-list");
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/memory?limit=50&offset=0");
+      if (!data.items || !data.items.length) {
+        addText(list, "p", "muted", "No saved memories.");
+        return;
+      }
+      data.items.forEach((memory) => {
+        const item = document.createElement("article");
+        item.className = "list-item memory-card";
+        const main = document.createElement("div");
+        main.className = "list-main";
+        addText(main, "div", "list-title", memory.title);
+        addText(main, "div", "list-meta", memory.kind + " · " + memory.sensitivity + " · " + (memory.share_with_model ? "model sharing on" : "local only") + " · v" + memory.version);
+        addText(main, "p", "memory-content", memory.content);
+        const actions = document.createElement("div");
+        actions.className = "item-actions";
+        actionButton(actions, "Delete", async () => {
+          if (!window.confirm("Permanently delete this memory?")) return;
+          try {
+            await api("/v1/memory/" + encodeURIComponent(memory.memory_id) + "?expected_version=" + memory.version, { method: "DELETE" });
+            toast("Memory deleted.");
+            refreshMemory();
+          } catch (error) { toast(error.message); }
+        }, "quiet");
+        item.append(main, actions);
+        list.append(item);
+      });
+    } catch (error) {
+      addText(list, "p", "error", error.message);
+    }
+  }
+
+  $("#memory-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const retention = String(form.get("retention_days") || "");
+    const payload = {
+      title: String(form.get("title")).trim(),
+      content: String(form.get("content")),
+      kind: String(form.get("kind")),
+      sensitivity: String(form.get("sensitivity")),
+      source: String(form.get("source")).trim(),
+      provenance: String(form.get("provenance")).trim(),
+      share_with_model: form.get("share_with_model") === "on",
+      retention_days: retention ? Number(retention) : null,
+    };
+    try {
+      await api("/v1/memory", { method: "POST", body: JSON.stringify(payload) });
+      event.currentTarget.reset();
+      toast("Encrypted memory saved.");
+      refreshMemory();
+    } catch (error) { toast(error.message); }
+  });
+
+  $("#refresh-memory").addEventListener("click", refreshMemory);
+
+  if (token) {
+    api("/v1/tasks?limit=1&offset=0").then(() => showWorkspace("Signed-in account")).catch(() => {
+      token = "";
+      sessionStorage.removeItem(tokenKey);
+      showAuth();
+    });
+  } else {
+    showAuth();
+  }
+})();
