@@ -211,7 +211,7 @@ The initial HTTP bootstrap and password-recovery endpoints now require a minimum
 
 ## Durable task worker leases
 
-The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These lease primitives are consumed by `backend/app/tasks/worker.py`, a bounded asynchronous local worker with heartbeat renewal, a stoppable polling loop, and cooperative cancellation on lease loss. `backend/app/tasks/agent_handler.py` connects it to the model loop, encrypted checkpoints, and persistent approval repository. Both remain library components, not a managed or always-on service.
+The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These lease primitives are consumed by `backend/app/tasks/worker.py`, a bounded asynchronous local worker with heartbeat renewal, a stoppable polling loop, and cooperative cancellation on lease loss. `backend/app/tasks/agent_handler.py` connects it to the model loop, encrypted checkpoints, and persistent approval repository. FastAPI can now start and stop an injected worker through its lifespan, including cancellation of active work into PAUSED state on shutdown. The module-level default app still injects no worker; a provider/handler factory must be configured explicitly.
 
 Lease expiry provides at-least-once recovery, not exactly-once side effects. A process can perform an external action and crash before recording completion; a replacement worker may then repeat the action. Before enabling external writes, every operation needs an idempotency strategy or explicit approval and reconciliation. Financial, destructive, publication, and account-security operations must never rely on lease semantics alone. SQLite lease coordination is only approved for one local instance; multi-instance deployments require a transactional shared database and distributed-worker review.
 
@@ -279,7 +279,7 @@ pending tool call, and saves the updated conversation at the end of each
 bounded model run. A task requiring approval returns
 `WAITING_FOR_APPROVAL`; provider failures return `WAITING_FOR_RESOURCE`.
 This adapter does not yet persist after every individual model/tool sub-step,
-and the authenticated API now requeues a task after approval, but the FastAPI application does not yet start the worker automatically. A crash
+and the authenticated API now requeues a task after approval, but the default module-level FastAPI app does not yet configure a worker automatically. A crash
 inside a run can therefore replay read-only work; external writes remain
 protected by persistent one-time approval consumption and must additionally
 use idempotency/reconciliation where the external system supports it.
