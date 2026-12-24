@@ -201,6 +201,20 @@ class SQLiteApprovalRepository:
             rows = connection.execute(query, params).fetchall()
         return tuple(self._to_record(row) for row in rows)
 
+    @staticmethod
+    def matches_call(
+        record: ApprovalRecord,
+        *,
+        tool_name: str,
+        call_id: str,
+        arguments: Mapping[str, Any],
+    ) -> bool:
+        return (
+            record.tool_name == tool_name
+            and record.call_id == call_id
+            and record.arguments_digest == _arguments_digest(arguments)
+        )
+
     def approve(
         self,
         approval_id: str,
