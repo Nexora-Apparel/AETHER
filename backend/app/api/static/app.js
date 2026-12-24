@@ -388,6 +388,7 @@
         addText(main, "p", "memory-content", memory.content);
         const actions = document.createElement("div");
         actions.className = "item-actions";
+        actionButton(actions, "Edit", () => editMemory(memory));
         actionButton(actions, "Delete", async () => {
           if (!window.confirm("Permanently delete this memory?")) return;
           try {
@@ -404,14 +405,53 @@
     }
   }
 
+  function resetMemoryEditor() {
+    const form = $("#memory-form");
+    form.reset();
+    form.elements.memory_id.value = "";
+    form.elements.expected_version.value = "";
+    $("#memory-submit").textContent = "Save encrypted memory";
+    $("#memory-cancel").classList.add("hidden");
+  }
+
+  function editMemory(memory) {
+    const form = $("#memory-form");
+    form.elements.memory_id.value = memory.memory_id;
+    form.elements.expected_version.value = String(memory.version);
+    form.elements.title.value = memory.title;
+    form.elements.content.value = memory.content;
+    form.elements.kind.value = memory.kind;
+    form.elements.sensitivity.value = memory.sensitivity;
+    form.elements.source.value = memory.source;
+    form.elements.provenance.value = memory.provenance;
+    form.elements.share_with_model.checked = memory.share_with_model;
+    const retention = form.elements.retention_days;
+    retention.value = "";
+    if (memory.retention_until) {
+      const remaining = Math.max(1, Math.ceil(
+        (new Date(memory.retention_until).getTime() - Date.now()) / 86400000
+      ));
+      const value = String(Math.min(3650, remaining));
+      if (![...retention.options].some((option) => option.value === value)) {
+        retention.add(new Option("Keep remaining retention (" + value + " days)", value));
+      }
+      retention.value = value;
+    }
+    $("#memory-submit").textContent = "Update memory";
+    $("#memory-cancel").classList.remove("hidden");
+    form.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  $("#memory-cancel").addEventListener("click", resetMemoryEditor);
+
   $("#memory-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const retention = String(form.get("retention_days") || "");
+    const memoryId = String(form.get("memory_id") || "");
     const payload = {
       title: String(form.get("title")).trim(),
       content: String(form.get("content")),
-      kind: String(form.get("kind")),
       sensitivity: String(form.get("sensitivity")),
       source: String(form.get("source")).trim(),
       provenance: String(form.get("provenance")).trim(),
@@ -419,9 +459,18 @@
       retention_days: retention ? Number(retention) : null,
     };
     try {
-      await api("/v1/memory", { method: "POST", body: JSON.stringify(payload) });
-      event.currentTarget.reset();
-      toast("Encrypted memory saved.");
+      if (memoryId) {
+        payload.expected_version = Number(form.get("expected_version"));
+        await api("/v1/memory/" + encodeURIComponent(memoryId), {
+          method: "PUT", body: JSON.stringify(payload),
+        });
+        toast("Memory updated.");
+      } else {
+        payload.kind = String(form.get("kind"));
+        await api("/v1/memory", { method: "POST", body: JSON.stringify(payload) });
+        toast("Encrypted memory saved.");
+      }
+      resetMemoryEditor();
       refreshMemory();
     } catch (error) { toast(error.message); }
   });
