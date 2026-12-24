@@ -211,7 +211,7 @@ The initial HTTP bootstrap and password-recovery endpoints now require a minimum
 
 ## Durable task worker leases
 
-The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These lease primitives are now consumed by `backend/app/tasks/worker.py`, a bounded asynchronous local worker with heartbeat renewal, a stoppable polling loop, and cooperative cancellation on lease loss. It remains a library component, not a managed or always-on service.
+The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These lease primitives are consumed by `backend/app/tasks/worker.py`, a bounded asynchronous local worker with heartbeat renewal, a stoppable polling loop, and cooperative cancellation on lease loss. `backend/app/tasks/agent_handler.py` connects it to the model loop, encrypted checkpoints, and persistent approval repository. Both remain library components, not a managed or always-on service.
 
 Lease expiry provides at-least-once recovery, not exactly-once side effects. A process can perform an external action and crash before recording completion; a replacement worker may then repeat the action. Before enabling external writes, every operation needs an idempotency strategy or explicit approval and reconciliation. Financial, destructive, publication, and account-security operations must never rely on lease semantics alone. SQLite lease coordination is only approved for one local instance; multi-instance deployments require a transactional shared database and distributed-worker review.
 
@@ -268,4 +268,18 @@ one-time state transition, and changed arguments or replayed calls do not
 match the stored digest/identifier. Requests for queued or terminal tasks are
 rejected.
 
-The model loop now creates these records when a tool requires approval and consumes them during exact-call resumption while the task is RUNNING. This is still not an authenticated API workflow or worker integration. The encrypted checkpoint is the source for displaying the pending action; do not expose the argument digest as if it were a human review summary.
+The model loop now creates these records when a tool requires approval and consumes them during exact-call resumption while the task is RUNNING. The worker-side lifecycle is integrated, but this is still not an authenticated API approval workflow. The encrypted checkpoint is the source for displaying the pending action; do not expose the argument digest as if it were a human review summary.
+
+
+## Worker-to-agent integration
+
+`backend/app/tasks/agent_handler.py` supplies owner-scoped task context to the
+model loop, loads the encrypted checkpoint when present, resumes an approved
+pending tool call, and saves the updated conversation at the end of each
+bounded model run. A task requiring approval returns
+`WAITING_FOR_APPROVAL`; provider failures return `WAITING_FOR_RESOURCE`.
+This adapter does not yet persist after every individual model/tool sub-step,
+and no authenticated API currently requeues a task after approval. A crash
+inside a run can therefore replay read-only work; external writes remain
+protected by persistent one-time approval consumption and must additionally
+use idempotency/reconciliation where the external system supports it.
