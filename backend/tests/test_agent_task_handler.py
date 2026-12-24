@@ -35,11 +35,13 @@ class ScriptedProvider:
 
     def __init__(self, *responses):
         self.responses = list(responses)
+        self.requests = []
 
     async def health_check(self):
         return True
 
     async def generate(self, request):
+        self.requests.append(request)
         next_response = self.responses.pop(0)
         if isinstance(next_response, Exception):
             raise next_response
@@ -102,6 +104,27 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome, TaskStatus.SUCCEEDED)
         self.assertEqual(saved.messages[-1].content[0].text, "Project summary ready.")
         self.assertIsNone(saved.pending_tool_call_id)
+
+    async def test_handler_passes_public_task_classification_to_provider(self):
+        public_task = self.tasks.create(
+            "Summarize public documentation",
+            owner_id="owner-1",
+            data_class="public",
+        )
+        public_task = self.tasks.transition(
+            public_task.task_id, TaskStatus.PLANNING,
+            owner_id="owner-1", expected_version=0,
+        )
+        public_task = self.tasks.transition(
+            public_task.task_id, TaskStatus.RUNNING,
+            owner_id="owner-1", expected_version=1,
+        )
+        provider = ScriptedProvider(final_response("Public summary."))
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model")
+        handler = AgentTaskHandler(loop, self.checkpoints, model="test-model")
+        outcome = await handler(TaskExecutionContext(public_task, "owner-1"))
+        self.assertEqual(outcome, TaskStatus.SUCCEEDED)
+        self.assertEqual(provider.requests[0].data_class, "public")
 
     async def test_handler_persists_pending_approval_then_resumes_after_approval(self):
         registry = ModelToolRegistry(operation_repository=self.operations)
