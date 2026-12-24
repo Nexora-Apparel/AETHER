@@ -270,13 +270,18 @@ AETHER therefore defaults every task to `confidential`; only choose
 `data_class: "public"` when the entire task and its context are genuinely
 public. AETHER does not automatically detect personal information.
 
-1. Create an OpenRouter account and an API key. Do not buy credits or add a
-   payment method for this free-model path.
-2. Copy `.env.example` to `.env` and set `AETHER_BOOTSTRAP_TOKEN`,
-   `AETHER_CHECKPOINT_KEY`, and `OPENROUTER_API_KEY`. Keep the file local;
-   never commit it or paste the key into source code.
-3. Keep `OPENROUTER_MODEL_ID` on a pinned model ID ending in `:free`.
-4. Start the worker:
+1. Create an OpenRouter account and an API key. Do not buy credits for this
+   free-model path; an account and API key are still required.
+2. Copy `.env.example` to `.env`:
+   `cp .env.example .env`
+3. Generate the bootstrap and checkpoint keys locally:
+   `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+   `python -c "from backend.app.persistence.sqlite_checkpoints import generate_checkpoint_key; print(generate_checkpoint_key())"`
+4. Put those generated values, your OpenRouter API key, and the pinned
+   `OPENROUTER_MODEL_ID` into the local `.env`. Keep the file local; never
+   commit it or paste credentials into source code, issues, screenshots, or chat.
+5. Keep `OPENROUTER_MODEL_ID` on a pinned model ID ending in `:free`.
+6. Start the worker:
 
 ```bash
 bash scripts/run_local_openrouter_worker.sh
