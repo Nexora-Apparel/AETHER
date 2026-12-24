@@ -103,6 +103,7 @@ class OpenAICompatibleChatProvider:
         api_key: str | None = None,
         transport: JsonTransport | None = None,
         timeout_seconds: float = 45.0,
+        accepted_data_classes: frozenset[str] | None = None,
     ) -> None:
         parsed = urlparse(base_url)
         if parsed.scheme not in {"https", "http"} or not parsed.netloc:
