@@ -21,13 +21,8 @@ from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.persistence.sqlite_tool_operations import (
     SQLiteToolOperationRepository,
     ToolOperationConflict,
-    ToolOperationIntegrityError,
-    ToolOperationStatus,
-)
-from backend.app.persistence.sqlite_tool_operations import (
-    SQLiteToolOperationRepository,
-    ToolOperationConflict,
     ToolOperationError,
+    ToolOperationIntegrityError,
     ToolOperationStatus,
 )
 from backend.app.tools.policy import (
@@ -64,7 +59,6 @@ class ModelToolExecutionStatus(StrEnum):
     INVALID_ARGUMENTS = "invalid_arguments"
     NOT_FOUND = "not_found"
     FAILED = "failed"
-    RECONCILIATION_REQUIRED = "reconciliation_required"
     RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
@@ -143,7 +137,7 @@ class ModelToolRegistry:
         owner_id: str | None = None,
         operation_repository: SQLiteToolOperationRepository | None = None,
     ) -> ModelToolExecutionResult:
-        operation_repository = operation_repository or self._operation_repository
+        operation_repository = operation_repository or operation_repository
         registered = self._tools.get(call.name)
         if registered is None:
             return ModelToolExecutionResult(
@@ -235,7 +229,7 @@ class ModelToolRegistry:
                     call.call_id, call.name, ModelToolExecutionStatus.DENIED,
                     "Task identity is required for idempotent write execution.",
                 )
-            if self._operation_repository is None:
+            if operation_repository is None:
                 return ModelToolExecutionResult(
                     call.call_id, call.name, ModelToolExecutionStatus.DENIED,
                     "Durable operation ledger is required for write execution.",
@@ -250,7 +244,7 @@ class ModelToolRegistry:
                 idempotency_key=idempotency_key,
             )
             try:
-                operation = self._operation_repository.lookup(
+                operation = operation_repository.lookup(
                     idempotency_key,
                     task_id=task_id,
                     owner_id=owner_id,
@@ -317,10 +311,10 @@ class ModelToolRegistry:
                     decision.reason,
                 )
 
-        if is_write and self._operation_repository is not None:
+        if is_write and operation_repository is not None:
             try:
                 if operation is None or reconciled_retry:
-                    self._operation_repository.begin(
+                    operation_repository.begin(
                         execution_context.idempotency_key,
                         task_id=task_id,
                         owner_id=owner_id,
@@ -343,7 +337,7 @@ class ModelToolRegistry:
         except Exception:
             if is_write and execution_context is not None:
                 try:
-                    self._operation_repository.mark_uncertain(
+                    operation_repository.mark_uncertain(
                         execution_context.idempotency_key,
                         owner_id=owner_id,
                     )
@@ -360,7 +354,7 @@ class ModelToolRegistry:
             )
         if not isinstance(output, str):
             if is_write and execution_context is not None:
-                self._operation_repository.mark_uncertain(
+                operation_repository.mark_uncertain(
                     execution_context.idempotency_key,
                     owner_id=owner_id,
                 )
@@ -375,14 +369,14 @@ class ModelToolRegistry:
             )
         if is_write and execution_context is not None:
             try:
-                self._operation_repository.complete(
+                operation_repository.complete(
                     execution_context.idempotency_key,
                     output,
                     owner_id=owner_id,
                 )
             except Exception:
                 try:
-                    self._operation_repository.mark_uncertain(
+                    operation_repository.mark_uncertain(
                         execution_context.idempotency_key,
                         owner_id=owner_id,
                     )
