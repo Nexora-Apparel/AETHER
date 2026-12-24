@@ -115,7 +115,7 @@ class TaskApprovalApiTests(unittest.TestCase):
             json={"expected_version": waiting.version},
         )
         self.assertEqual(rejected.status_code, 200, rejected.text)
-        self.assertEqual(rejected.json()["task"]["status"], "paused")
+        self.assertEqual(rejected.json()["task"]["status"], "cancelled")
         self.assertEqual(
             self.app.state.approvals.get(approval.approval_id, owner_id=owner_id).status,
             ApprovalStatus.REJECTED,
