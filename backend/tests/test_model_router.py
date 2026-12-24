@@ -7,6 +7,7 @@ from backend.app.models.contracts import (
     ModelRequest,
     MessageRole,
     TextPart,
+    ToolDefinition,
 )
 from backend.app.models.mock_provider import MockModelProvider
 from backend.app.models.registry import (
@@ -90,7 +91,7 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
         tool_request = request(
             tools=(
                 # A minimal valid tool definition is enough to trigger capability gating.
-                __import__("backend.app.models.contracts", fromlist=["ToolDefinition"]).ToolDefinition(
+                ToolDefinition(
                     name="lookup",
                     description="Lookup",
                     input_schema={"type": "object", "properties": {}},
