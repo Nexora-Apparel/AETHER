@@ -209,6 +209,17 @@ This is a development API, not a public production identity service. The current
 The initial HTTP bootstrap and password-recovery endpoints now require a minimum 12-character password (maximum 1,024 characters). Login continues to accept existing credentials, while new account creation and recovery enforce the stronger minimum. The local `data/` directory is excluded from version control so runtime databases and generated state are not accidentally committed.
 
 
+## Local model inference boundary
+
+The OpenAI-compatible adapter permits an endpoint without an API key only
+when its hostname is loopback (`localhost`, `127.0.0.1`, or `::1`). Remote
+HTTPS endpoints still require an API key. A local model record must be marked
+`CostClass.LOCAL` and `local_execution=True`; it does not receive a fabricated
+hosted request quota. Local inference avoids sending prompts to a hosted model
+provider, but consumes device CPU, memory, storage, battery/electricity, and
+possibly bandwidth to obtain model weights. The default app still uses the
+deterministic mock provider and does not start a real model server.
+
 ## Task submission controls
 
 The local API creates tasks through an atomic per-owner capacity check. The
