@@ -382,7 +382,7 @@ class SQLiteMemoryRepository:
         provenance: str,
         sensitivity: MemorySensitivity | str,
         share_with_model: bool,
-        retention_days: int | None = None,
+        retention_days: int | None,
         now: datetime | None = None,
     ) -> MemoryRecord:
         if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 0:
