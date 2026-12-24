@@ -158,6 +158,43 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.pending_tool.call_id, "unapproved-call")
         self.assertEqual(executed, ["first"])
 
+    async def test_checkpoint_callback_persists_pending_call_before_tool_execution(self):
+        registry = ModelToolRegistry()
+        executed = []
+        checkpoints = []
+
+        async def search(arguments: SearchArguments) -> str:
+            executed.append(arguments.query)
+            return "found"
+
+        registry.register(
+            spec=ToolSpec("search", "Search", ToolRisk.READ_ONLY),
+            arguments_model=SearchArguments,
+            handler=search,
+        )
+        provider = ScriptedProvider(
+            tool_response(ToolCall("checkpoint-call", "search", {"query": "AETHER"})),
+            final_response("Found it."),
+        )
+
+        async def checkpoint_callback(messages, provider_state, pending_call_id):
+            checkpoints.append((messages, pending_call_id, tuple(executed)))
+
+        loop = ModelAgentLoop(provider, registry, model="test-model")
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("Search AETHER"),)),),
+            authorization=AuthorizationContext(),
+            checkpoint_callback=checkpoint_callback,
+        )
+        self.assertEqual(result.status, AgentRunStatus.COMPLETED)
+        before_tool = next(item for item in checkpoints if item[1] == "checkpoint-call")
+        self.assertEqual(before_tool[2], ())
+        after_tool = next(
+            item for item in checkpoints
+            if item[1] is None and item[0][-1].role is MessageRole.TOOL
+        )
+        self.assertEqual(after_tool[2], ("AETHER",))
+
     async def test_pending_tool_call_resumes_after_exact_approval(self):
         registry = ModelToolRegistry()
         executed = []
