@@ -30,19 +30,20 @@ self.addEventListener("fetch", (event) => {
   // Never cache API responses, credentials, task content, or memory.
   if (url.pathname.startsWith("/v1/")) return;
   if (url.pathname !== "/" && !url.pathname.startsWith("/static/")) return;
-  event.respondWith(
-    fetch(request).then((response) => {
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(request);
       if (response.ok) {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, response.clone());
       }
       return response;
-    }).catch(async () => {
+    } catch {
       const cached = await caches.match(request);
       return cached || new Response("AETHER interface unavailable offline.", {
         status: 503,
         headers: { "Content-Type": "text/plain; charset=utf-8" }
       });
-    })
-  );
+    }
+  })());
 });
