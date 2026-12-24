@@ -172,6 +172,9 @@ class TaskApprovalApiTests(unittest.TestCase):
         task = self.app.state.tasks.transition(
             task_id, TaskStatus.RUNNING, owner_id=self.owner_id, expected_version=1
         )
+        self.app.state.tasks.transition(
+            task_id, TaskStatus.SUCCEEDED, owner_id=self.owner_id, expected_version=2
+        )
         page = self.client.get(
             f"/v1/tasks/{task_id}/events?limit=2&after_index=1",
             headers=self.headers,
@@ -209,7 +212,7 @@ class TaskApprovalApiTests(unittest.TestCase):
             body = response.read().decode("utf-8")
         self.assertIn("event: task_event", body)
         self.assertIn("event: done", body)
-        self.assertIn('"status":"succeeded"', body)
+        self.assertIn('"status": "succeeded"', body)
 
     def test_resume_endpoint_requeues_paused_task(self):
         created = self.client.post(
