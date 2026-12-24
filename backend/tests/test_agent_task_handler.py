@@ -1,0 +1,171 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from backend.app.models.contracts import (
+    FinishReason,
+    MessageRole,
+    ModelMessage,
+    ModelResponse,
+    TextPart,
+    ToolCall,
+)
+from backend.app.orchestration.agent_loop import ModelAgentLoop
+from backend.app.orchestration.checkpoints import AgentCheckpointStore
+from backend.app.persistence.sqlite_approvals import ApprovalStatus, SQLiteApprovalRepository
+from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.agent_handler import AgentTaskHandler
+from backend.app.tasks.state import TaskStatus
+from backend.app.tasks.worker import TaskExecutionContext
+from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
+from backend.app.tools.registry import ModelToolRegistry
+
+
+class PublishArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str
+
+
+class ScriptedProvider:
+    provider_name = "scripted"
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+
+    async def health_check(self):
+        return True
+
+    async def generate(self, request):
+        next_response = self.responses.pop(0)
+        if isinstance(next_response, Exception):
+            raise next_response
+        return next_response
+
+
+def final_response(text):
+    return ModelResponse(
+        provider="scripted",
+        model="test-model",
+        response_id="final",
+        message=ModelMessage(MessageRole.ASSISTANT, (TextPart(text),)),
+        finish_reason=FinishReason.STOP,
+    )
+
+
+def tool_response(call):
+    return ModelResponse(
+        provider="scripted",
+        model="test-model",
+        response_id="tool",
+        message=ModelMessage(MessageRole.ASSISTANT, ()),
+        tool_calls=(call,),
+        finish_reason=FinishReason.TOOL_CALLS,
+    )
+
+
+class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.database = Path(self.temp_dir.name) / "agent.sqlite3"
+        self.tasks = SQLiteTaskRepository(self.database)
+        self.task = self.tasks.create("Summarize the project", owner_id="owner-1")
+        self.task = self.tasks.transition(
+            self.task.task_id, TaskStatus.PLANNING,
+            owner_id="owner-1", expected_version=0,
+        )
+        self.task = self.tasks.transition(
+            self.task.task_id, TaskStatus.RUNNING,
+            owner_id="owner-1", expected_version=1,
+        )
+        self.approvals = SQLiteApprovalRepository(self.database)
+        self.checkpoints = AgentCheckpointStore(
+            SQLiteCheckpointRepository(self.database, b"c" * 32)
+        )
+
+    async def test_handler_runs_agent_and_persists_encrypted_checkpoint(self):
+        registry = ModelToolRegistry()
+        provider = ScriptedProvider(final_response("Project summary ready."))
+        loop = ModelAgentLoop(
+            provider, registry, model="test-model",
+            approval_repository=self.approvals,
+        )
+        handler = AgentTaskHandler(loop, self.checkpoints, model="test-model")
+        context = TaskExecutionContext(self.task, "owner-1")
+        outcome = await handler(context)
+        saved = self.checkpoints.load(self.task.task_id, owner_id="owner-1")
+        self.assertEqual(outcome, TaskStatus.SUCCEEDED)
+        self.assertEqual(saved.messages[-1].content[0].text, "Project summary ready.")
+        self.assertIsNone(saved.pending_tool_call_id)
+
+    async def test_handler_persists_pending_approval_then_resumes_after_approval(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: PublishArguments) -> str:
+            executed.append(arguments.content)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+            arguments_model=PublishArguments,
+            handler=publish,
+        )
+        provider = ScriptedProvider(
+            tool_response(ToolCall("approval-call", "publish", {"content": "draft"})),
+            final_response("Published successfully."),
+        )
+        loop = ModelAgentLoop(
+            provider, registry, model="test-model",
+            approval_repository=self.approvals,
+        )
+        handler = AgentTaskHandler(loop, self.checkpoints, model="test-model")
+        context = TaskExecutionContext(self.task, "owner-1")
+
+        first = await handler(context)
+        checkpoint = self.checkpoints.load(self.task.task_id, owner_id="owner-1")
+        approvals = self.approvals.list_for_task(self.task.task_id, owner_id="owner-1")
+        self.assertEqual(first, TaskStatus.WAITING_FOR_APPROVAL)
+        self.assertEqual(checkpoint.pending_tool_call_id, "approval-call")
+        self.assertEqual(len(approvals), 1)
+        self.assertEqual(approvals[0].status, ApprovalStatus.PENDING)
+
+        waiting = self.tasks.transition(
+            self.task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
+            owner_id="owner-1", expected_version=self.task.version,
+        )
+        approved = self.approvals.approve(approvals[0].approval_id, owner_id="owner-1")
+        self.assertEqual(approved.status, ApprovalStatus.APPROVED)
+        running = self.tasks.transition(
+            self.task.task_id, TaskStatus.RUNNING,
+            owner_id="owner-1", expected_version=waiting.version,
+        )
+
+        second = await handler(TaskExecutionContext(running, "owner-1"))
+        updated = self.checkpoints.load(self.task.task_id, owner_id="owner-1")
+        self.assertEqual(second, TaskStatus.SUCCEEDED)
+        self.assertIsNone(updated.pending_tool_call_id)
+        self.assertEqual(executed, ["draft"])
+        self.assertEqual(
+            self.approvals.get(approvals[0].approval_id, owner_id="owner-1").status,
+            ApprovalStatus.CONSUMED,
+        )
+
+    async def test_handler_rejects_checkpoint_from_different_model(self):
+        self.checkpoints.save(
+            self.task.task_id,
+            owner_id="owner-1",
+            model="other-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+        )
+        loop = ModelAgentLoop(ScriptedProvider(), ModelToolRegistry(), model="test-model")
+        handler = AgentTaskHandler(loop, self.checkpoints, model="test-model")
+        with self.assertRaisesRegex(ValueError, "checkpoint model"):
+            await handler(TaskExecutionContext(self.task, "owner-1"))
+
+
+if __name__ == "__main__":
+    unittest.main()
