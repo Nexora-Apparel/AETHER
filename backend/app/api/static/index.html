@@ -100,6 +100,16 @@
     </section>
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </main>
+  <dialog id="recovery-dialog" class="recovery-dialog">
+    <p class="eyebrow">ONE-TIME ACCOUNT RECOVERY</p>
+    <h2>Save these recovery codes offline</h2>
+    <p class="muted small">They are shown only once. Store them somewhere separate from this phone. Anyone with these codes may be able to recover your account.</p>
+    <pre id="recovery-codes" class="recovery-codes"></pre>
+    <div class="item-actions">
+      <button id="copy-recovery" class="secondary" type="button">Copy codes</button>
+      <button id="close-recovery" class="primary" type="button">I've saved them</button>
+    </div>
+  </dialog>
   <footer><span>AETHER · LOCAL-FIRST</span><span>Zero paid services required for mock mode</span></footer>
 </body>
 </html>
