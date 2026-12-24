@@ -274,12 +274,12 @@ The model loop now creates these records when a tool requires approval and consu
 ## Worker-to-agent integration
 
 `backend/app/tasks/agent_handler.py` supplies owner-scoped task context to the
-model loop, loads the encrypted checkpoint when present, resumes an approved
-pending tool call, and saves the updated conversation at the end of each
-bounded model run. A task requiring approval returns
+model loop, loads encrypted checkpoints, resumes approved pending calls, and
+persists before each tool invocation, after each tool result, and after final
+assistant responses. A task requiring approval returns
 `WAITING_FOR_APPROVAL`; provider failures return `WAITING_FOR_RESOURCE`.
-This adapter does not yet persist after every individual model/tool sub-step,
-and the authenticated API now requeues a task after approval, but the default module-level FastAPI app does not yet configure a worker automatically. A crash
-inside a run can therefore replay read-only work; external writes remain
-protected by persistent one-time approval consumption and must additionally
-use idempotency/reconciliation where the external system supports it.
+The authenticated API can requeue tasks after approval, but the default
+module-level FastAPI app does not configure a worker automatically. Read-only
+work may be replayed after a crash; external writes are protected by atomic
+one-time approval consumption and must additionally use idempotency or
+reconciliation where the external system supports it.
