@@ -196,8 +196,9 @@ the API nor worker is an always-on cloud service.
   storage, bandwidth, or electricity.
 - Local SQLite is single-instance development storage, not a multi-device sync
   database and not a backup.
-- The worker runtime is implemented, but the model-driven agent loop, encrypted
-  private vault, Android app, and production hosting are not yet implemented.
+- The lease-aware worker and bounded model/tool loop are implemented as local
+  library components. Durable conversation checkpoints, approval resumption,
+  encrypted private vault, Android app, and production hosting are not yet implemented.
 - Do not expose this API to the public internet. Public deployment requires
   HTTPS, trusted-proxy-aware rate limiting, abuse monitoring, email verification,
   production persistence, backups, and a security review.
