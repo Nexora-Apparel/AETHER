@@ -30,6 +30,6 @@ jobs:
       - name: Compile backend
         run: python -m compileall -q backend
       - name: Validate local launcher syntax
-        run: bash -n scripts/run_local.sh scripts/run_local_mock_worker.sh
+        run: bash -n scripts/run_local.sh && bash -n scripts/run_local_mock_worker.sh
       - name: Run unit test suite
         run: python -m unittest discover -s backend/tests -v
