@@ -84,9 +84,9 @@ def deserialize_messages(value: object) -> tuple[ModelMessage, ...]:
             for part in raw_parts:
                 if not isinstance(part, Mapping):
                     raise ConversationSerializationError("content part must be an object")
-                if part.get("type") == "text" and isinstance(part.get("text"), str):
+                if part.get("type") == "text" and set(part) == {"type", "text"} and isinstance(part.get("text"), str):
                     parts.append(TextPart(part["text"]))
-                elif part.get("type") == "image" and isinstance(part.get("uri"), str):
+                elif part.get("type") == "image" and set(part) == {"type", "uri", "mime_type"} and isinstance(part.get("uri"), str):
                     mime_type = part.get("mime_type")
                     if mime_type is not None and not isinstance(mime_type, str):
                         raise ConversationSerializationError("image mime_type must be a string")
@@ -97,12 +97,18 @@ def deserialize_messages(value: object) -> tuple[ModelMessage, ...]:
             for call in raw_calls:
                 if not isinstance(call, Mapping):
                     raise ConversationSerializationError("tool call must be an object")
+                if set(call) != {"call_id", "name", "arguments"}:
+                    raise ConversationSerializationError("tool call contains unknown or missing fields")
+                call_id = call.get("call_id")
+                tool_name = call.get("name")
                 arguments = call.get("arguments")
+                if not isinstance(call_id, str) or not isinstance(tool_name, str):
+                    raise ConversationSerializationError("tool call ID and name must be strings")
                 if not isinstance(arguments, Mapping):
                     raise ConversationSerializationError("tool call arguments must be an object")
                 calls.append(ToolCall(
-                    call_id=call["call_id"],
-                    name=call["name"],
+                    call_id=call_id,
+                    name=tool_name,
                     arguments=dict(arguments),
                 ))
             name = item.get("name")
