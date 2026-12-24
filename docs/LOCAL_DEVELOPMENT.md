@@ -259,3 +259,52 @@ the API nor worker is an always-on cloud service.
 - Do not expose this API to the public internet. Public deployment requires
   HTTPS, trusted-proxy-aware rate limiting, abuse monitoring, email verification,
   production persistence, backups, and a security review.
+
+
+## Optional local model inference (no hosted API key)
+
+AETHER's OpenAI-compatible adapter can connect to an OpenAI-compatible server
+bound to loopback without an API key. One possible server is `llama.cpp`:
+
+```bash
+llama-server -m /path/to/model.gguf --host 127.0.0.1 --port 8080
+```
+
+The model file is not included in AETHER. Obtaining weights requires storage
+and an initial download; running inference consumes local CPU, RAM, battery,
+and electricity. On a phone, begin only with a small quantized model and
+benchmark memory use, latency, and thermal behavior. A model may not support
+tool calling or vision even if the server implements the API shape.
+
+A local adapter/router can be configured in application code:
+
+```python
+from backend.app.models.contracts import ModelCapabilities
+from backend.app.models.openai_compatible import OpenAICompatibleChatProvider
+from backend.app.models.registry import CostClass, ModelRecord, ModelRegistry
+from backend.app.models.router import ModelRouter
+
+provider = OpenAICompatibleChatProvider(
+    base_url="http://127.0.0.1:8080/v1",
+)
+record = ModelRecord(
+    provider="openai_compatible",
+    model_id="local-model",
+    capabilities=ModelCapabilities(tool_calling=False, vision=False),
+    cost_class=CostClass.LOCAL,
+    local_execution=True,
+    context_window_tokens=2048,
+)
+registry = ModelRegistry([record])
+router = ModelRouter(
+    registry,
+    {("openai_compatible", "local-model"): provider},
+)
+```
+
+Replace `local-model` and the context-window value with the exact server model
+identifier and a verified model limit. Do not claim tool-calling or vision
+capability unless that model/server combination has been tested. Remote
+endpoints still require HTTPS and an API key. This snippet configures the
+provider library only; the default API app still uses the deterministic mock
+worker unless a separate trusted worker factory injects this router.
