@@ -178,3 +178,10 @@ Use placeholder-only .env.example files. Enable secret scanning and push protect
 ## 12. Release gates
 
 Do not accept real private vault data until authentication, ownership isolation, encryption, recovery semantics, backup restoration, secret redaction, and sandbox boundaries have passing tests and have been reviewed. Security controls must be tested continuously, not treated as a one-time checklist.
+
+
+## Implementation note — password verifier primitive
+
+The current backend includes a standard-library scrypt password hashing primitive in `backend/app/identity/passwords.py`. It uses a random salt, fixed bounded parameters, a versioned verifier string, and constant-time digest comparison. This primitive is not yet connected to account registration or login. Before production authentication, add login throttling, generic authentication errors, session rotation/revocation, recovery controls, and security review. Do not treat this isolated primitive as a complete authentication system.
+
+The local SQLite task repository restricts the database file to owner read/write permissions on POSIX systems and scopes every task lookup/mutation by an owner identifier. That owner identifier must be derived from the authenticated server-side principal once authentication is implemented; it must never be trusted from an arbitrary client-supplied field. SQLite is not approved for multi-instance production deployment.
