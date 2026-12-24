@@ -186,6 +186,18 @@ class OpenAICompatibleChatProvider:
             result["name"] = message.name
         if message.tool_call_id:
             result["tool_call_id"] = message.tool_call_id
+        if message.tool_calls:
+            result["tool_calls"] = [
+                {
+                    "id": call.call_id,
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": json.dumps(dict(call.arguments), separators=(",", ":")),
+                    },
+                }
+                for call in message.tool_calls
+            ]
         return result
 
     def _parse_response(self, requested_model: str, raw: Mapping[str, Any]) -> ModelResponse:
