@@ -489,7 +489,7 @@ This is the target structure, not a requirement to create every directory before
 
 Committed backend foundations:
 
-- `backend/app/models/contracts.py`, `registry.py`, `router.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, atomic known-free-quota reservations, fail-closed model routing, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter.
+- `backend/app/models/contracts.py`, `registry.py`, `router.py`, `openrouter.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, request-level data classification, live OpenRouter free-quota checks, fail-closed model routing, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter.
 - Model requests default to `confidential` data classification; the router checks the request classification against each provider model's accepted data classes. Public-only hosted free endpoints reject default personal-assistant requests. The hosted adapter is not enabled by the default app.
 - `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with validated tool calls, structured conversation history, turn/tool limits, persistent approval stops, and exact-call resumption.
 - `backend/app/orchestration/serialization.py` and `checkpoints.py`: bounded conversation serialization and typed checkpoint facade.
@@ -500,13 +500,13 @@ Committed backend foundations:
 - `backend/app/api/app.py`: authenticated account, task, approval/rejection, resume, cancel, and completed-result endpoints. Results and approval arguments are read from the owner's encrypted checkpoint.
 - `backend/app/tools/policy.py` and `tools/registry.py`: fail-closed authorization, Pydantic JSON-schema dispatch, and trusted registered handlers. Write-capable handlers must accept a task-scoped opaque idempotency key. This is not an OS/container sandbox.
 - `backend/app/tools/builtin.py`: offline read-only calculator, UTC clock, and text-statistics tools; calculator expressions are AST-whitelisted and never evaluated as Python code.
-- `backend/app/tasks/worker.py`, `agent_handler.py`, and `factory.py`: lease-aware asynchronous worker, bounded model-loop adapter, per-step encrypted checkpoint persistence, deterministic mock-worker factory, and provider-injected worker composition.
+- `backend/app/tasks/worker.py`, `agent_handler.py`, and `factory.py`: lease-aware asynchronous worker, bounded model-loop adapter, per-step encrypted checkpoint persistence, deterministic mock-worker factory, provider-injected worker composition, and an optional public-only OpenRouter free worker.
 - `backend/app/api/mock_app.py` and `scripts/run_local_mock_worker.sh`: explicit local mock-worker ASGI app with FastAPI startup/shutdown lifecycle, loopback-only binding, no API key, and no external prompt transmission. It returns a fixed mock answer, not real reasoning.
 - `backend/tests/` and `.github/workflows/python-tests.yml`: automated compile, shell syntax, and unit/integration checks.
 
 The ordinary `backend.app.api.app:app` entry point does not start a worker by default. The local mock app explicitly injects one. No hosted inference, production database, Android app, encrypted personal vault, browser automation, isolated coding sandbox, or always-on hosting is delivered.
 
-**Latest verified CI:** GitHub Actions run [51607212489](https://github.com/Nexora-Apparel/AETHER/actions/runs/51607212489) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **215 unit/integration tests** passed, including task-classification migration and propagation, secret-input rejection, encrypted operation-ledger replay protection, offline built-in tools, and remote-provider data-class restrictions.
+**Latest verified CI:** GitHub Actions run [51608043658](https://github.com/Nexora-Apparel/AETHER/actions/runs/51608043658) completed successfully on Python 3.11. Backend compilation, launcher syntax validation, and all **225 unit/integration tests** passed, including live provider quota refresh, serialized free-model dispatch, task-classification migration and propagation, secret-input rejection, encrypted operation-ledger replay protection, and offline built-in tools.
 
 ### Remaining engineering work
 
