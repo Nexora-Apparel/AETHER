@@ -31,7 +31,7 @@ class BuiltinToolTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("error", json.loads(result.content))
 
     async def test_calculator_rejects_excessive_exponents_and_non_finite_values(self):
-        for expression in ("2 ** 101", "1e999"):
+        for expression in ("2 ** 101", "1e999", "(-1) ** 0.5"):
             with self.subTest(expression=expression):
                 result = await self.registry.execute(
                     ToolCall("calc-3", "calculate", {"expression": expression}),
