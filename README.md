@@ -7,7 +7,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 
 ## Current implementation
 
-- Provider-neutral model contracts.
+- Provider-neutral model contracts with request data classification defaulting to confidential.
 - Cost-aware model registry that rejects paid, unknown-cost, unverified, and exhausted-quota models under the strict zero-budget policy.
 - Deterministic mock provider for offline tests.
 - Standard-library OpenAI-compatible Chat Completions adapter; localhost endpoints can run without an API key, while remote endpoints require one and remain subject to free-quota verification.
@@ -46,6 +46,7 @@ See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
 - [Dependency and model research](docs/DEPENDENCY_REVIEW.md)
 - [Security model](docs/SECURITY_MODEL.md)
 - [Zero-budget operating plan](docs/ZERO_BUDGET_OPERATING_PLAN.md)
+- [Free inference provider assessment](docs/PROVIDER_SELECTION.md)
 - [Local development guide (including Android Termux)](docs/LOCAL_DEVELOPMENT.md)
 - [HTTP API reference](docs/API.md)
 
