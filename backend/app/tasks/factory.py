@@ -36,6 +36,7 @@ def build_mock_worker(
         tools,
         model="aether-deterministic-mock",
         approval_repository=approvals,
+        operation_repository=operations,
     )
     handler = AgentTaskHandler(
         loop,
