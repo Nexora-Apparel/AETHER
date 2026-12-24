@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import secrets
 from contextlib import asynccontextmanager
@@ -11,7 +12,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.models.contracts import MessageRole, TextPart
@@ -439,6 +440,109 @@ def create_app(
             "model": checkpoint.model,
             "checkpoint_version": checkpoint.version,
         }
+
+    @app.get("/v1/tasks/{task_id}/events")
+    def list_task_events(
+        task_id: str,
+        request: Request,
+        after_index: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        events = task.events[after_index:after_index + limit]
+        return {
+            "task_id": task_id,
+            "after_index": after_index,
+            "next_index": after_index + len(events),
+            "has_more": after_index + len(events) < len(task.events),
+            "items": [
+                {
+                    "event_index": after_index + index,
+                    "event_id": event.event_id,
+                    "from_status": event.from_status.value if event.from_status else None,
+                    "to_status": event.to_status.value,
+                    "occurred_at": event.occurred_at,
+                    "reason": event.reason,
+                }
+                for index, event in enumerate(events)
+            ],
+        }
+
+    @app.get("/v1/tasks/{task_id}/events/stream")
+    async def stream_task_events(
+        task_id: str,
+        request: Request,
+        after_index: int = Query(default=0, ge=0),
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, session = identity
+        initial = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if initial is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+
+        async def event_stream():
+            cursor = after_index
+            started = asyncio.get_running_loop().time()
+            last_heartbeat = started
+            while True:
+                if await request.is_disconnected():
+                    return
+                authorization = request.headers.get("authorization", "")
+                raw_token = authorization[7:].strip() if authorization.startswith("Bearer ") else ""
+                current_session = request.app.state.sessions.verify(raw_token) if raw_token else None
+                current_user = request.app.state.users.get_by_id(user.user_id)
+                if (
+                    current_session is None
+                    or current_session.session_id != session.session_id
+                    or current_user is None
+                    or current_user.disabled_at is not None
+                ):
+                    yield "event: error\ndata: {\"detail\":\"session expired or revoked\"}\n\n"
+                    return
+                task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+                if task is None:
+                    yield "event: error\ndata: {\"detail\":\"task unavailable\"}\n\n"
+                    return
+                while cursor < len(task.events):
+                    event = task.events[cursor]
+                    payload = {
+                        "event_index": cursor,
+                        "event_id": event.event_id,
+                        "task_id": task_id,
+                        "from_status": event.from_status.value if event.from_status else None,
+                        "to_status": event.to_status.value,
+                        "occurred_at": event.occurred_at.isoformat(),
+                        "reason": event.reason,
+                    }
+                    yield (
+                        f"id: {cursor}\nevent: task_event\ndata: "
+                        f"{json.dumps(payload, separators=(',', ':'))}\n\n"
+                    )
+                    cursor += 1
+                if task.status in {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
+                    yield f"event: done\ndata: {json.dumps({'task_id': task_id, 'status': task.status.value})}\n\n"
+                    return
+                now = asyncio.get_running_loop().time()
+                if now - started >= 300:
+                    yield "event: timeout\ndata: {\"detail\":\"stream duration limit reached\"}\n\n"
+                    return
+                if now - last_heartbeat >= 15:
+                    yield ": keep-alive\n\n"
+                    last_heartbeat = now
+                await asyncio.sleep(1)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.get("/v1/tasks/{task_id}/approvals")
     def list_task_approvals(
