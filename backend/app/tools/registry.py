@@ -101,7 +101,7 @@ class ModelToolRegistry:
                 "Tool is not registered.",
             )
 
-        decision = authorize_tool(registered.spec, authorization)
+        decision = authorize_tool(registered.spec, authorization, call_id=call.call_id)
         if decision.decision is Decision.DENY:
             return ModelToolExecutionResult(
                 call.call_id, call.name, ModelToolExecutionStatus.DENIED,
