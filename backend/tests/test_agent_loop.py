@@ -2,6 +2,7 @@ import unittest
 
 from pathlib import Path
 import tempfile
+from datetime import timedelta
 
 from pydantic import BaseModel, ConfigDict
 
@@ -17,8 +18,9 @@ from backend.app.models.contracts import (
     ToolCall,
 )
 from backend.app.orchestration.agent_loop import AgentRunStatus, ModelAgentLoop
-from backend.app.persistence.sqlite_approvals import ApprovalStatus, SQLiteApprovalRepository
+from backend.app.persistence.sqlite_approvals import ApprovalConflict, ApprovalStatus, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.state import TaskStatus
 from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
 from backend.app.tools.registry import ModelToolRegistry
@@ -228,6 +230,92 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, AgentRunStatus.COMPLETED)
         self.assertEqual(executed, ["draft"])
         self.assertEqual(provider.requests[0].messages[-1].tool_call_id, "call-approve")
+
+    async def test_consumed_side_effect_approval_is_not_replayed_after_checkpoint_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "recovery.sqlite3"
+            tasks = SQLiteTaskRepository(database)
+            task = tasks.create("side effect task", owner_id="owner-1")
+            task = tasks.transition(
+                task.task_id, TaskStatus.PLANNING,
+                owner_id="owner-1", expected_version=0,
+            )
+            task = tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=1,
+            )
+            approvals = SQLiteApprovalRepository(database)
+            registry = ModelToolRegistry()
+            executed = []
+
+            async def publish(arguments: SearchArguments) -> str:
+                executed.append(arguments.query)
+                return "published"
+
+            registry.register(
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                arguments_model=SearchArguments,
+                handler=publish,
+            )
+            provider = ScriptedProvider(
+                tool_response(ToolCall("crash-call", "publish", {"query": "draft"})),
+                final_response("done"),
+            )
+            loop = ModelAgentLoop(
+                provider, registry, model="test-model",
+                approval_repository=approvals,
+            )
+            first = await loop.run(
+                (ModelMessage(MessageRole.USER, (TextPart("Publish draft"),)),),
+                authorization=AuthorizationContext(),
+                task_id=task.task_id,
+                owner_id="owner-1",
+            )
+            self.assertEqual(first.status, AgentRunStatus.APPROVAL_REQUIRED)
+            waiting = tasks.transition(
+                task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
+                owner_id="owner-1", expected_version=task.version,
+            )
+            approval = approvals.approve(
+                first.approval_id,
+                owner_id="owner-1",
+                tool_name="publish",
+                call_id="crash-call",
+                arguments={"query": "draft"},
+            )
+            self.assertEqual(approval.status, ApprovalStatus.APPROVED)
+            tasks.transition(
+                task.task_id, TaskStatus.RUNNING,
+                owner_id="owner-1", expected_version=waiting.version,
+            )
+
+            async def fail_after_tool_result(messages, provider_state, pending_call_id):
+                if messages[-1].role is MessageRole.TOOL:
+                    raise RuntimeError("simulated checkpoint write failure")
+
+            with self.assertRaisesRegex(RuntimeError, "checkpoint write failure"):
+                await loop.resume_after_approval(
+                    first.messages,
+                    pending_tool_call_id="crash-call",
+                    authorization=AuthorizationContext(),
+                    task_id=task.task_id,
+                    owner_id="owner-1",
+                    checkpoint_callback=fail_after_tool_result,
+                )
+            self.assertEqual(executed, ["draft"])
+            self.assertEqual(
+                approvals.get(approval.approval_id, owner_id="owner-1").status,
+                ApprovalStatus.CONSUMED,
+            )
+            with self.assertRaises(ApprovalConflict):
+                await loop.resume_after_approval(
+                    first.messages,
+                    pending_tool_call_id="crash-call",
+                    authorization=AuthorizationContext(),
+                    task_id=task.task_id,
+                    owner_id="owner-1",
+                )
+            self.assertEqual(executed, ["draft"])
 
     async def test_pending_tool_call_remains_blocked_without_exact_approval(self):
         registry = ModelToolRegistry()
