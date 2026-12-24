@@ -3,8 +3,9 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
 
-from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository, TaskLeaseError
 from backend.app.tasks.state import TaskStatus, TaskVersionConflict
 
 
@@ -58,6 +59,108 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
             self.repo.list_for_owner(owner_id="user-1", limit=102)
         with self.assertRaises(ValueError):
             self.repo.list_for_owner(owner_id="user-1", offset=-1)
+
+    def test_claim_is_atomic_and_worker_lease_blocks_other_workers(self):
+        self.repo.create("Queued task", owner_id="user-1")
+        now = datetime.now(timezone.utc)
+        claim = self.repo.claim_next(
+            "worker-a", lease_ttl=timedelta(minutes=1), now=now,
+        )
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim.task.status, TaskStatus.PLANNING)
+        self.assertEqual(claim.task.version, 1)
+        self.assertIsNone(self.repo.claim_next("worker-b", now=now))
+        self.assertIsNone(self.repo.heartbeat(
+            claim.task.task_id, "worker-a", "wrong-token", now=now,
+        ))
+        renewed = self.repo.heartbeat(
+            claim.task.task_id, "worker-a", claim.token,
+            lease_ttl=timedelta(minutes=2), now=now,
+        )
+        self.assertEqual(renewed, now + timedelta(minutes=2))
+
+    def test_expired_lease_can_be_reclaimed_and_old_token_is_invalid(self):
+        self.repo.create("Recoverable task", owner_id="user-1")
+        now = datetime.now(timezone.utc)
+        first = self.repo.claim_next(
+            "worker-a", lease_ttl=timedelta(seconds=30), now=now,
+        )
+        second = self.repo.claim_next(
+            "worker-b", lease_ttl=timedelta(minutes=1),
+            now=now + timedelta(seconds=31),
+        )
+        self.assertIsNotNone(second)
+        self.assertEqual(second.task.task_id, first.task.task_id)
+        self.assertIsNone(self.repo.heartbeat(
+            first.task.task_id, "worker-a", first.token,
+            now=now + timedelta(seconds=32),
+        ))
+        running = self.repo.transition_claimed(
+            second.task.task_id,
+            TaskStatus.RUNNING,
+            owner_id="user-1",
+            worker_id="worker-b",
+            token=second.token,
+            expected_version=second.task.version,
+            now=now + timedelta(seconds=32),
+        )
+        self.assertEqual(running.status, TaskStatus.RUNNING)
+
+    def test_worker_can_complete_task_and_terminal_transition_releases_lease(self):
+        self.repo.create("Complete task", owner_id="user-1")
+        now = datetime.now(timezone.utc)
+        claim = self.repo.claim_next("worker-a", now=now)
+        running = self.repo.transition_claimed(
+            claim.task.task_id,
+            TaskStatus.RUNNING,
+            owner_id="user-1",
+            worker_id="worker-a",
+            token=claim.token,
+            expected_version=claim.task.version,
+            now=now,
+        )
+        succeeded = self.repo.transition_claimed(
+            claim.task.task_id,
+            TaskStatus.SUCCEEDED,
+            owner_id="user-1",
+            worker_id="worker-a",
+            token=claim.token,
+            expected_version=running.version,
+            now=now,
+        )
+        self.assertEqual(succeeded.status, TaskStatus.SUCCEEDED)
+        self.assertFalse(self.repo.release_claim(
+            claim.task.task_id, "worker-a", claim.token,
+        ))
+        self.assertIsNone(self.repo.claim_next("worker-b", now=now))
+
+    def test_user_cancellation_invalidates_active_worker_lease(self):
+        task = self.repo.create("Cancel running task", owner_id="user-1")
+        now = datetime.now(timezone.utc)
+        claim = self.repo.claim_next("worker-a", now=now)
+        self.repo.transition(
+            task.task_id,
+            TaskStatus.CANCELLED,
+            owner_id="user-1",
+            expected_version=claim.task.version,
+            reason="cancelled by owner",
+        )
+        with self.assertRaises(TaskLeaseError):
+            self.repo.transition_claimed(
+                task.task_id,
+                TaskStatus.RUNNING,
+                owner_id="user-1",
+                worker_id="worker-a",
+                token=claim.token,
+                expected_version=claim.task.version,
+                now=now,
+            )
+
+    def test_empty_worker_and_nonpositive_lease_are_rejected(self):
+        with self.assertRaises(ValueError):
+            self.repo.claim_next(" ")
+        with self.assertRaises(ValueError):
+            self.repo.claim_next("worker", lease_ttl=timedelta(seconds=0))
 
     def test_stale_version_is_rejected(self):
         task = self.repo.create("Concurrent", owner_id="user-1")
