@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from enum import StrEnum
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.models.contracts import (
@@ -52,6 +52,7 @@ class AgentRunResult:
     usage: TokenUsage
     error_kind: str | None = None
     approval_id: str | None = None
+    provider_state: Mapping[str, object] | None = None
 
 
 class ModelAgentLoop:
@@ -89,6 +90,7 @@ class ModelAgentLoop:
         authorization: AuthorizationContext,
         task_id: str | None = None,
         owner_id: str | None = None,
+        provider_state: Mapping[str, object] | None = None,
     ) -> AgentRunResult:
         if self._approval_repository is not None and (
             not task_id or not owner_id
@@ -116,7 +118,6 @@ class ModelAgentLoop:
         input_tokens = 0
         output_tokens = 0
         cached_tokens = 0
-        provider_state = None
         available_approvals = set(authorization.approved_tool_calls)
 
         for _ in range(self._max_turns):
@@ -279,11 +280,13 @@ class ModelAgentLoop:
                 AgentRunStatus.COMPLETED, history, results, model_calls,
                 tool_calls_count, input_tokens, output_tokens, cached_tokens,
                 final_text=final_text,
+                provider_state=provider_state,
             )
 
         return self._result(
             AgentRunStatus.TURN_LIMIT_REACHED, history, results, model_calls,
             tool_calls_count, input_tokens, output_tokens, cached_tokens,
+            provider_state=provider_state,
         )
 
     async def resume_after_approval(
@@ -294,6 +297,7 @@ class ModelAgentLoop:
         authorization: AuthorizationContext,
         task_id: str | None = None,
         owner_id: str | None = None,
+        provider_state: Mapping[str, object] | None = None,
     ) -> AgentRunResult:
         """Execute one previously paused call under a fresh exact-call grant."""
         if not pending_tool_call_id.strip():
@@ -351,7 +355,8 @@ class ModelAgentLoop:
             tool_call_id=call.call_id,
         ))
         return await self.run(
-            history, authorization=authorization, task_id=task_id, owner_id=owner_id
+            history, authorization=authorization, task_id=task_id, owner_id=owner_id,
+            provider_state=provider_state,
         )
 
     @staticmethod
@@ -369,6 +374,7 @@ class ModelAgentLoop:
         pending_tool: ModelToolExecutionResult | None = None,
         error_kind: str | None = None,
         approval_id: str | None = None,
+        provider_state: Mapping[str, object] | None = None,
     ) -> AgentRunResult:
         return AgentRunResult(
             status=status,
@@ -385,4 +391,5 @@ class ModelAgentLoop:
             ),
             error_kind=error_kind,
             approval_id=approval_id,
+            provider_state=provider_state,
         )
