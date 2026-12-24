@@ -47,6 +47,27 @@ class SQLiteMemoryRepositoryTests(unittest.TestCase):
         loaded = reopened.get(record.memory_id, owner_id="owner-1")
         self.assertEqual(loaded.content, "Use concise technical explanations.")
 
+    def test_memory_uses_domain_separated_key_not_raw_root_key(self):
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        record = self.create()
+        with sqlite3.connect(self.database) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute(
+                "SELECT * FROM memory_records WHERE memory_id = ?",
+                (record.memory_id,),
+            ).fetchone()
+        aad = self.repository._aad(
+            row["owner_id"], row["memory_id"], row["kind"],
+            row["sensitivity"], row["share_with_model"],
+            row["retention_until"], row["version"],
+        )
+        with self.assertRaises(InvalidTag):
+            AESGCM(self.key).decrypt(
+                row["nonce"], row["payload_ciphertext"], aad
+            )
+
     def test_memory_is_owner_scoped(self):
         record = self.create()
         self.assertIsNone(self.repository.get(record.memory_id, owner_id="owner-2"))
