@@ -126,28 +126,64 @@ class SQLiteMemoryRepository:
             """)
 
     @staticmethod
-    def _aad(owner_id: str, memory_id: str) -> bytes:
-        return _AAD_PREFIX + owner_id.encode("utf-8") + b":" + memory_id.encode("utf-8")
+    def _aad(
+        owner_id: str,
+        memory_id: str,
+        kind: str,
+        sensitivity: str,
+        share_with_model: int,
+        retention_until: str | None,
+        version: int,
+    ) -> bytes:
+        metadata = json.dumps(
+            [owner_id, memory_id, kind, sensitivity, share_with_model,
+             retention_until, version],
+            separators=(",", ":"), ensure_ascii=False,
+        ).encode("utf-8")
+        return _AAD_PREFIX + metadata
 
-    def _encrypt(self, owner_id: str, memory_id: str, payload: dict[str, Any]):
+    def _encrypt(
+        self,
+        owner_id: str,
+        memory_id: str,
+        payload: dict[str, Any],
+        *,
+        kind: str,
+        sensitivity: str,
+        share_with_model: bool,
+        retention_until: str | None,
+        version: int,
+    ):
         plaintext = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
         ).encode("utf-8")
         if len(plaintext) > _MAX_CONTENT_BYTES:
             raise ValueError("memory payload exceeds the 64 KiB limit")
         nonce = os.urandom(_NONCE_BYTES)
-        return nonce, self._cipher.encrypt(nonce, plaintext, self._aad(owner_id, memory_id))
+        aad = self._aad(
+            owner_id, memory_id, kind, sensitivity, int(share_with_model),
+            retention_until, version,
+        )
+        return nonce, self._cipher.encrypt(nonce, plaintext, aad)
 
     def _decrypt(self, row: sqlite3.Row) -> dict[str, Any]:
         try:
             plaintext = self._cipher.decrypt(
                 row["nonce"], row["payload_ciphertext"],
-                self._aad(row["owner_id"], row["memory_id"]),
+                self._aad(
+                    row["owner_id"], row["memory_id"], row["kind"],
+                    row["sensitivity"], row["share_with_model"],
+                    row["retention_until"], row["version"],
+                ),
             )
             payload = json.loads(plaintext.decode("utf-8"))
         except (InvalidTag, UnicodeDecodeError, json.JSONDecodeError, TypeError):
             raise MemoryIntegrityError("memory record failed integrity verification") from None
-        if not isinstance(payload, dict):
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"title", "content", "source", "provenance"}
+            or not all(isinstance(value, str) for value in payload.values())
+        ):
             raise MemoryIntegrityError("memory record payload is malformed")
         return payload
 
@@ -222,7 +258,15 @@ class SQLiteMemoryRepository:
             "source": clean_source,
             "provenance": clean_provenance,
         }
-        nonce, ciphertext = self._encrypt(owner_id, memory_id, payload)
+        expires_text = expires.isoformat() if expires else None
+        nonce, ciphertext = self._encrypt(
+            owner_id, memory_id, payload,
+            kind=memory_kind.value,
+            sensitivity=memory_sensitivity.value,
+            share_with_model=share_with_model,
+            retention_until=expires_text,
+            version=0,
+        )
         with self._connection() as connection:
             connection.execute(
                 """INSERT INTO memory_records (
@@ -232,7 +276,7 @@ class SQLiteMemoryRepository:
                 ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)""",
                 (
                     memory_id, owner_id, memory_kind.value, memory_sensitivity.value,
-                    int(share_with_model), expires.isoformat() if expires else None,
+                    int(share_with_model), expires_text,
                     nonce, ciphertext, current.isoformat(), current.isoformat(),
                 ),
             )
@@ -316,6 +360,16 @@ class SQLiteMemoryRepository:
             ).fetchall()
         return tuple(self._to_record(row) for row in rows)
 
+    def _kind_for_update(self, memory_id: str, owner_id: str) -> str:
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT kind FROM memory_records WHERE memory_id = ? AND owner_id = ?",
+                (memory_id, owner_id),
+            ).fetchone()
+        if row is None:
+            raise MemoryError("memory record not found for this owner")
+        return row["kind"]
+
     def update(
         self,
         memory_id: str,
@@ -353,7 +407,15 @@ class SQLiteMemoryRepository:
         }
         current = _utc(now or datetime.now(timezone.utc))
         expires = current + timedelta(days=retention_days) if retention_days else None
-        nonce, ciphertext = self._encrypt(owner_id, memory_id, payload)
+        expires_text = expires.isoformat() if expires else None
+        nonce, ciphertext = self._encrypt(
+            owner_id, memory_id, payload,
+            kind=self._kind_for_update(memory_id, owner_id),
+            sensitivity=memory_sensitivity.value,
+            share_with_model=share_with_model,
+            retention_until=expires_text,
+            version=expected_version + 1,
+        )
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -371,7 +433,7 @@ class SQLiteMemoryRepository:
                    WHERE memory_id = ? AND owner_id = ? AND version = ?""",
                 (
                     memory_sensitivity.value, int(share_with_model),
-                    expires.isoformat() if expires else None, nonce, ciphertext,
+                    expires_text, nonce, ciphertext,
                     current.isoformat(), memory_id, owner_id, expected_version,
                 ),
             )
