@@ -48,6 +48,10 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
                 owner_id="user-1", expected_version=0,
             )
 
+    def test_memory_database_is_rejected_for_multi_connection_repository(self):
+        with self.assertRaises(ValueError):
+            SQLiteTaskRepository(":memory:")
+
     def test_empty_owner_is_rejected(self):
         with self.assertRaises(ValueError):
             self.repo.create("No owner", owner_id=" ")
