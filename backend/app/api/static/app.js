@@ -18,13 +18,57 @@
     $(selector).textContent = message || "";
   }
 
-  async function api(path, options = {}) {
-    const headers = new Headers(options.headers || {});
-    if (token) headers.set("Authorization", "Bearer " + token);
-    if (options.body && !(options.body instanceof FormData)) {
-      headers.set("Content-Type", "application/json");
+  let refreshInFlight = null;
+
+  async function refreshAccessToken(failedToken) {
+    if (token !== failedToken) return token;
+    if (refreshInFlight) return refreshInFlight;
+    refreshInFlight = (async () => {
+      const response = await fetch("/v1/auth/refresh", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + failedToken },
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        token = "";
+        sessionStorage.removeItem(tokenKey);
+        throw new Error("Session expired. Sign in again.");
+      }
+      const data = await response.json();
+      if (!data.access_token) throw new Error("Session refresh returned no access token.");
+      token = data.access_token;
+      sessionStorage.setItem(tokenKey, token);
+      if (data.user && data.user.email) currentUser = data.user.email;
+      return token;
+    })();
+    try {
+      return await refreshInFlight;
+    } finally {
+      refreshInFlight = null;
     }
-    const response = await fetch(path, { ...options, headers, cache: "no-store" });
+  }
+
+  async function api(path, options = {}) {
+    const send = async (authToken) => {
+      const headers = new Headers(options.headers || {});
+      if (authToken) headers.set("Authorization", "Bearer " + authToken);
+      if (options.body && !(options.body instanceof FormData)) {
+        headers.set("Content-Type", "application/json");
+      }
+      return fetch(path, { ...options, headers, cache: "no-store" });
+    };
+    let usedToken = token;
+    let response = await send(usedToken);
+    if (response.status === 401 && usedToken) {
+      try {
+        if (token === usedToken) await refreshAccessToken(usedToken);
+        usedToken = token;
+        if (!usedToken) throw new Error("Session expired. Sign in again.");
+        response = await send(usedToken);
+      } catch (error) {
+        throw error;
+      }
+    }
     const text = await response.text();
     let data = {};
     try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: "Invalid server response" }; }
