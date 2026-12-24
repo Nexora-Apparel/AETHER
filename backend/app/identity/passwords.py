@@ -38,7 +38,7 @@ def hash_password(password: str) -> str:
         maxmem=_MAX_MEMORY,
     )
     encode = lambda value: base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
-    return f"{_ALGORITHM}$${_N}$${_R}$${_P}$${encode(salt)}$${encode(derived)}"
+    return "$".join((_ALGORITHM, str(_N), str(_R), str(_P), encode(salt), encode(derived)))
 
 
 def verify_password(password: str, encoded: str) -> bool:
