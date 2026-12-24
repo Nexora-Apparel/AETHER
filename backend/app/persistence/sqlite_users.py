@@ -1,7 +1,7 @@
 """Local SQLite user repository for the single-user development backend.
 
-This persistence primitive includes bounded per-identity login lockouts. It does
-not expose public registration, email verification, or account recovery.
+This persistence primitive includes bounded login throttling and one-time
+recovery codes. Email verification and public registration remain separate concerns.
 """
 from __future__ import annotations
 
@@ -34,15 +34,20 @@ class SQLiteUserRepository:
         lockout_duration: timedelta = timedelta(minutes=15),
         max_ip_failed_attempts: int = 20,
         ip_lockout_duration: timedelta = timedelta(minutes=5),
+        max_recovery_attempts: int = 10,
+        recovery_lockout_duration: timedelta = timedelta(hours=1),
     ) -> None:
         if (max_failed_attempts < 1 or lockout_duration.total_seconds() <= 0
-                or max_ip_failed_attempts < 1 or ip_lockout_duration.total_seconds() <= 0):
-            raise ValueError("login throttle settings must be positive")
+                or max_ip_failed_attempts < 1 or ip_lockout_duration.total_seconds() <= 0
+                or max_recovery_attempts < 1 or recovery_lockout_duration.total_seconds() <= 0):
+            raise ValueError("authentication throttle settings must be positive")
         self._path = str(database_path)
         self._max_failed_attempts = max_failed_attempts
         self._lockout_duration = lockout_duration
         self._max_ip_failed_attempts = max_ip_failed_attempts
         self._ip_lockout_duration = ip_lockout_duration
+        self._max_recovery_attempts = max_recovery_attempts
+        self._recovery_lockout_duration = recovery_lockout_duration
         if self._path == ":memory:":
             raise ValueError("use a file-backed database for user persistence")
         db_file = Path(self._path)
@@ -73,6 +78,11 @@ class SQLiteUserRepository:
                 );
                 CREATE INDEX IF NOT EXISTS idx_recovery_codes_user
                     ON recovery_codes(user_id, used_at);
+                CREATE TABLE IF NOT EXISTS recovery_attempts (
+                    ip_hash TEXT PRIMARY KEY,
+                    failed_attempts INTEGER NOT NULL,
+                    locked_until TEXT
+                );
                 CREATE TABLE IF NOT EXISTS sessions (
                     session_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
@@ -295,31 +305,55 @@ class SQLiteUserRepository:
         new_password: str,
         *,
         now: datetime | None = None,
+        client_ip: str | None = None,
     ) -> bool:
         try:
             normalized = self.normalize_email(email)
         except (TypeError, ValueError):
-            return False
-        if not isinstance(recovery_code, str) or not recovery_code:
-            return False
+            normalized = None
+        code_value = recovery_code if isinstance(recovery_code, str) else ""
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
-        code_digest = hashlib.sha256(recovery_code.encode("utf-8")).hexdigest()
+        ip_value = client_ip.strip() if isinstance(client_ip, str) and client_ip.strip() else "unknown"
+        ip_hash = hashlib.sha256(f"recovery-ip:{ip_value}".encode("utf-8")).hexdigest()
+        code_digest = hashlib.sha256(code_value.encode("utf-8")).hexdigest()
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            user = connection.execute(
-                "SELECT * FROM users WHERE email = ? AND disabled_at IS NULL",
-                (normalized,),
+            attempt = connection.execute(
+                "SELECT * FROM recovery_attempts WHERE ip_hash = ?",
+                (ip_hash,),
             ).fetchone()
-            if user is None:
+            locked_until = (
+                datetime.fromisoformat(attempt["locked_until"])
+                if attempt is not None and attempt["locked_until"] else None
+            )
+            if locked_until is not None and current < locked_until:
                 return False
-            recovery = connection.execute(
-                """SELECT code_id FROM recovery_codes
-                   WHERE user_id = ? AND code_digest = ? AND used_at IS NULL""",
-                (user["user_id"], code_digest),
-            ).fetchone()
-            if recovery is None:
+            user = None
+            if normalized is not None:
+                user = connection.execute(
+                    "SELECT * FROM users WHERE email = ? AND disabled_at IS NULL",
+                    (normalized,),
+                ).fetchone()
+            recovery = None
+            if user is not None and code_value:
+                recovery = connection.execute(
+                    """SELECT code_id FROM recovery_codes
+                       WHERE user_id = ? AND code_digest = ? AND used_at IS NULL""",
+                    (user["user_id"], code_digest),
+                ).fetchone()
+            if user is None or recovery is None:
+                failures = (attempt["failed_attempts"] if attempt is not None else 0) + 1
+                next_lock = current + self._recovery_lockout_duration if failures >= self._max_recovery_attempts else None
+                connection.execute(
+                    """INSERT INTO recovery_attempts (ip_hash, failed_attempts, locked_until)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(ip_hash) DO UPDATE SET
+                         failed_attempts = excluded.failed_attempts,
+                         locked_until = excluded.locked_until""",
+                    (ip_hash, failures, next_lock.isoformat() if next_lock else None),
+                )
                 return False
             new_digest = hash_password(new_password)
             connection.execute(
@@ -332,7 +366,15 @@ class SQLiteUserRepository:
             )
             connection.execute(
                 "DELETE FROM login_attempts WHERE identity_hash = ?",
-                (hashlib.sha256(normalized.encode("utf-8")).hexdigest(),),
+                (hashlib.sha256(f"email:{normalized}".encode("utf-8")).hexdigest(),),
+            )
+            connection.execute(
+                "DELETE FROM login_attempts WHERE identity_hash = ?",
+                (hashlib.sha256(f"ip:{ip_value}".encode("utf-8")).hexdigest(),),
+            )
+            connection.execute(
+                "DELETE FROM recovery_attempts WHERE ip_hash = ?",
+                (ip_hash,),
             )
             # Invalidate all sessions in the same transaction as the password
             # reset so previously issued bearer tokens cannot remain active.
