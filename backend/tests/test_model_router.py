@@ -1,0 +1,120 @@
+import unittest
+
+from backend.app.models.contracts import (
+    ModelCapabilities,
+    ModelMessage,
+    ModelProviderError,
+    ModelRequest,
+    MessageRole,
+    TextPart,
+)
+from backend.app.models.mock_provider import MockModelProvider
+from backend.app.models.registry import (
+    CostClass,
+    DataClass,
+    ModelRecord,
+    ModelRegistry,
+    RoutingPolicy,
+)
+from backend.app.models.router import ModelRouter
+
+
+def verified_free_record(*, model_id="free-model", remaining=2, capabilities=None, **overrides):
+    values = {
+        "provider": "mock",
+        "model_id": model_id,
+        "capabilities": capabilities or ModelCapabilities(tool_calling=True),
+        "cost_class": CostClass.FREE,
+        "free_tier_verified": True,
+        "remaining_free_requests": remaining,
+        "context_window_tokens": 4096,
+        "accepted_data_classes": frozenset({DataClass.PUBLIC}),
+    }
+    values.update(overrides)
+    return ModelRecord(**values)
+
+
+def request(model="free-model", tools=()):
+    return ModelRequest(
+        model=model,
+        messages=(ModelMessage(MessageRole.USER, (TextPart("test prompt"),)),),
+        tools=tools,
+    )
+
+
+class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_router_consumes_known_free_quota_before_dispatch(self):
+        registry = ModelRegistry([verified_free_record(remaining=1)])
+        provider = MockModelProvider("Routed response.")
+        router = ModelRouter(
+            registry,
+            {("mock", "free-model"): provider},
+            policy=RoutingPolicy(),
+        )
+
+        response = await router.generate(request())
+
+        self.assertEqual(response.message.content[0].text, "Routed response.")
+        self.assertEqual(registry.get("mock", "free-model").remaining_free_requests, 0)
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request())
+        self.assertEqual(len(provider.requests), 1)
+
+    async def test_paid_or_unverified_model_never_reaches_provider(self):
+        registry = ModelRegistry([
+            verified_free_record(
+                cost_class=CostClass.PAID,
+                free_tier_verified=False,
+            )
+        ])
+        provider = MockModelProvider()
+        router = ModelRouter(registry, {("mock", "free-model"): provider})
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request())
+        self.assertEqual(provider.requests, [])
+
+    async def test_model_id_is_pinned_and_unknown_model_fails_closed(self):
+        registry = ModelRegistry([verified_free_record()])
+        provider = MockModelProvider()
+        router = ModelRouter(registry, {("mock", "free-model"): provider})
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request("unregistered-model"))
+        self.assertEqual(provider.requests, [])
+
+    async def test_router_does_not_route_tool_requests_to_incapable_model(self):
+        registry = ModelRegistry([
+            verified_free_record(capabilities=ModelCapabilities(tool_calling=False))
+        ])
+        provider = MockModelProvider()
+        router = ModelRouter(registry, {("mock", "free-model"): provider})
+        tool_request = request(
+            tools=(
+                # A minimal valid tool definition is enough to trigger capability gating.
+                __import__("backend.app.models.contracts", fromlist=["ToolDefinition"]).ToolDefinition(
+                    name="lookup",
+                    description="Lookup",
+                    input_schema={"type": "object", "properties": {}},
+                ),
+            )
+        )
+        with self.assertRaises(ModelProviderError):
+            await router.generate(tool_request)
+        self.assertEqual(provider.requests, [])
+
+    async def test_health_check_is_local_and_requires_eligible_config(self):
+        registry = ModelRegistry([verified_free_record()])
+        router = ModelRouter(
+            registry,
+            {("mock", "free-model"): MockModelProvider()},
+        )
+        self.assertTrue(await router.health_check())
+
+        exhausted = ModelRouter(
+            ModelRegistry([verified_free_record(remaining=0)]),
+            {("mock", "free-model"): MockModelProvider()},
+        )
+        self.assertFalse(await exhausted.health_check())
+
+
+if __name__ == "__main__":
+    unittest.main()
