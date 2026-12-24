@@ -12,13 +12,12 @@ Security is a system property. A prompt saying "be secure" is not a security con
 
 | Class | Examples | Default handling |
 |---|---|---|
-| Public | Public web pages, public repository source | May be sent to eligible providers |
-| User content | Chats, task descriptions, drafts, user uploads | User-scoped; provider sharing depends on settings |
-| Sensitive | Personal documents, private correspondence, account exports | Restricted provider routing; encrypted at rest |
+| Public | Public web pages, public repository source | May be sent only to providers that explicitly accept public data |
+| Internal | Non-public operational notes without personal or secret content | Local/private provider only unless separately approved |
+| Confidential | Chats, task descriptions, drafts, personal documents, private correspondence | Default model-request classification; local/private provider only |
 | Secret | Passwords, API tokens, refresh tokens, private keys, vault key material | Never place in ordinary model context or logs |
-| Execution state | Browser cookies, workspace files, command output | Isolated, short-lived, scoped, audited |
 
-Each object and task must carry an owner ID and classification. Access checks must happen server-side on every read and mutation.
+Every task and stored object must carry an owner ID and classification. The current model contract carries a request-level `data_class`; it defaults to `confidential`, and the model router checks it against the selected model's accepted data classes. Task-level classification, user controls, and automatic content classification are not yet implemented. Secrets must still be filtered before model context construction. Access checks must happen server-side on every read and mutation.
 
 ## 3. Threat actors and trust boundaries
 
