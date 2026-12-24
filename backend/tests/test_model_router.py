@@ -102,6 +102,43 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
             await router.generate(tool_request)
         self.assertEqual(provider.requests, [])
 
+    async def test_local_model_routes_without_fake_free_quota(self):
+        local_record = verified_free_record(
+            cost_class=CostClass.LOCAL,
+            free_tier_verified=False,
+            remaining_free_requests=None,
+            local_execution=True,
+        )
+        registry = ModelRegistry([local_record])
+        provider = MockModelProvider("Local inference response.")
+        router = ModelRouter(
+            registry,
+            {("mock", "free-model"): provider},
+            policy=RoutingPolicy(),
+        )
+        response = await router.generate(request())
+        self.assertEqual(response.message.content[0].text, "Local inference response.")
+        self.assertIsNone(
+            registry.get("mock", "free-model").remaining_free_requests
+        )
+
+    async def test_local_inference_can_be_disabled_by_policy(self):
+        local_record = verified_free_record(
+            cost_class=CostClass.LOCAL,
+            free_tier_verified=False,
+            remaining_free_requests=None,
+            local_execution=True,
+        )
+        provider = MockModelProvider()
+        router = ModelRouter(
+            ModelRegistry([local_record]),
+            {("mock", "free-model"): provider},
+            policy=RoutingPolicy(allow_local_inference=False),
+        )
+        with self.assertRaises(ModelProviderError):
+            await router.generate(request())
+        self.assertEqual(provider.requests, [])
+
     async def test_model_id_cannot_be_ambiguous_across_provider_adapters(self):
         registry = ModelRegistry([verified_free_record()])
         with self.assertRaisesRegex(ValueError, "exactly one provider"):
