@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from backend.app.models.contracts import ModelProvider
+from backend.app.models.openrouter import build_openrouter_free_router
 
 from backend.app.models.mock_provider import MockModelProvider
 from backend.app.orchestration.agent_loop import ModelAgentLoop
@@ -72,4 +73,26 @@ def build_mock_worker(
         provider=MockModelProvider(response_text=mock_response),
         model=model,
         worker_id=worker_id,
+    )
+
+
+
+def build_openrouter_worker(
+    database_path: str | Path,
+    checkpoint_key: bytes,
+    api_key: str,
+    *,
+    model_id: str = "nvidia/nemotron-3.5-super-vl:free",
+    worker_id: str = "openrouter-free-worker",
+    register_tools: Callable[[ModelToolRegistry], None] | None = None,
+) -> TaskWorker:
+    """Compose the optional public-data-only OpenRouter free inference worker."""
+    provider = build_openrouter_free_router(api_key, model_id=model_id)
+    return build_agent_worker(
+        database_path,
+        checkpoint_key,
+        provider=provider,
+        model=model_id,
+        worker_id=worker_id,
+        register_tools=register_tools,
     )
