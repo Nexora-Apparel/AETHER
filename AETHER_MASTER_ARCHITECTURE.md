@@ -489,7 +489,8 @@ This is the target structure, not a requirement to create every directory before
 
 Committed backend foundations:
 
-- `backend/app/models/contracts.py`, `registry.py`, `router.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, atomic known-free-quota reservations, fail-closed model routing, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter. The hosted adapter is not enabled by the default app.
+- `backend/app/models/contracts.py`, `registry.py`, `router.py`, `mock_provider.py`, and `openai_compatible.py`: provider-neutral model contracts, atomic known-free-quota reservations, fail-closed model routing, deterministic offline mock inference, and a standard-library OpenAI-compatible Chat Completions adapter.
+- Model requests default to `confidential` data classification; the router checks the request classification against each provider model's accepted data classes. Public-only hosted free endpoints reject default personal-assistant requests. The hosted adapter is not enabled by the default app.
 - `backend/app/orchestration/agent_loop.py`: bounded provider-neutral model/tool loop with validated tool calls, structured conversation history, turn/tool limits, persistent approval stops, and exact-call resumption.
 - `backend/app/orchestration/serialization.py` and `checkpoints.py`: bounded conversation serialization and typed checkpoint facade.
 - `backend/app/persistence/sqlite_tasks.py`: owner-scoped task/event persistence, optimistic concurrency, atomic worker leases, heartbeats, expired-lease recovery, and cancellation invalidation. Single-instance local SQLite only.
