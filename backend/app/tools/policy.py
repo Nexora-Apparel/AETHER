@@ -31,6 +31,7 @@ class ToolSpec:
     enabled: bool = True
     requires_network: bool = False
     required_scopes: frozenset[str] = frozenset()
+    supports_idempotency_key: bool = False
 
     def __post_init__(self) -> None:
         if not self.name.strip():
