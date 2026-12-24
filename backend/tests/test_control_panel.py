@@ -1,4 +1,5 @@
 import json
+from html.parser import HTMLParser
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,26 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app.api.app import create_app
+
+
+
+class FormStructureParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.form_depth = 0
+        self.nested_form = False
+        self.unclosed_form = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "form":
+            if self.form_depth:
+                self.nested_form = True
+            self.form_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.form_depth = max(0, self.form_depth - 1)
+
 
 
 class ControlPanelTests(unittest.TestCase):
@@ -20,6 +41,12 @@ class ControlPanelTests(unittest.TestCase):
                 self.assertEqual(page.status_code, 200)
                 self.assertIn("AETHER", page.text)
                 self.assertIn('/static/app.js', page.text)
+                parser = FormStructureParser()
+                parser.feed(page.text)
+                self.assertFalse(parser.nested_form)
+                self.assertEqual(parser.form_depth, 0)
+                self.assertIn('id="recover-form"', page.text)
+                self.assertIn('id="new-recovery"', page.text)
                 self.assertIn("default-src 'self'", page.headers["content-security-policy"])
                 self.assertEqual(page.headers["x-frame-options"], "DENY")
                 script = client.get("/static/app.js")
@@ -30,6 +57,8 @@ class ControlPanelTests(unittest.TestCase):
                 self.assertIn("sessionStorage", script.text)
                 self.assertIn("refreshAccessToken", script.text)
                 self.assertIn("refreshInFlight", script.text)
+                self.assertIn('api("/v1/auth/recover"', script.text)
+                self.assertIn('api("/v1/auth/recovery-codes"', script.text)
                 self.assertIn('fetch("/v1/auth/refresh"', script.text)
                 self.assertIn("response.status === 401", script.text)
                 self.assertIn("recovery_codes", script.text)
