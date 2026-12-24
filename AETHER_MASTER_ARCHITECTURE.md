@@ -501,7 +501,7 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/models/openai_compatible.py`: standard-library HTTP adapter for endpoints that implement the OpenAI-compatible Chat Completions contract. This is not a universal adapter for native OpenAI Responses, Anthropic Messages, or Gemini APIs.
 - `backend/app/orchestration/plan.py`: validates dependency-aware execution plans, rejects cycles and unknown dependencies, and identifies ready steps.
 - `backend/app/tasks/state.py`: validated task state transitions, event history, and optimistic version checks.
-- `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, and restrictive database-file permissions. It is for single-instance development, not multi-instance production.
+- `backend/app/persistence/sqlite_tasks.py`: local file-backed SQLite task/event persistence with owner-scoped reads/writes, transaction boundaries, optimistic concurrency, atomic worker leases, heartbeat, expired-lease recovery, and cancellation invalidation. It is for single-instance development, not multi-instance production.
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
 - `backend/app/identity/sessions.py`: high-entropy opaque session token issuance, digesting, and expiry checks.
 - `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
@@ -514,11 +514,11 @@ The following foundations have been committed and checked into the repository:
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
 - `docs/LOCAL_DEVELOPMENT.md` and `scripts/run_local.sh`: local SQLite/FastAPI setup for desktop or Android Termux, with loopback-only defaults and no paid provider requirement.
 
-**Verified CI:** GitHub Actions run [51591405267](https://github.com/Nexora-Apparel/AETHER/actions/runs/51591405267) completed successfully on Python 3.11. It compiled the backend, validated the local launcher shell syntax, and ran **85 unit tests**, all passing.
+**Verified CI:** GitHub Actions run [51591741502](https://github.com/Nexora-Apparel/AETHER/actions/runs/51591741502) completed successfully on Python 3.11. It compiled the backend, validated the local launcher shell syntax, and ran **91 unit tests**, all passing.
 
 ### Remaining blockers before a usable application
 
-- No durable background task worker or end-to-end model-driven agent loop.
+- No continuously running background task worker or end-to-end model-driven agent loop; only the durable claim/lease primitives exist.
 - No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
 - No real tool executor or isolated coding/browser sandbox.
 - No memory service or encrypted vault implementation.
