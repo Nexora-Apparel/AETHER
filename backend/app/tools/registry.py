@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 from backend.app.models.contracts import ToolCall, ToolDefinition
+from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.tools.policy import (
     AuthorizationContext,
     Decision,
@@ -93,6 +94,9 @@ class ModelToolRegistry:
         call: ToolCall,
         *,
         authorization: AuthorizationContext,
+        approval_repository: SQLiteApprovalRepository | None = None,
+        task_id: str | None = None,
+        owner_id: str | None = None,
     ) -> ModelToolExecutionResult:
         registered = self._tools.get(call.name)
         if registered is None:
@@ -120,10 +124,28 @@ class ModelToolRegistry:
                 decision.reason,
             )
         if decision.decision is Decision.REQUIRE_APPROVAL:
-            return ModelToolExecutionResult(
-                call.call_id, call.name, ModelToolExecutionStatus.APPROVAL_REQUIRED,
-                decision.reason,
-            )
+            if approval_repository is not None and task_id and owner_id:
+                consumed = approval_repository.consume(
+                    task_id,
+                    owner_id=owner_id,
+                    tool_name=call.name,
+                    call_id=call.call_id,
+                    arguments=dict(call.arguments),
+                )
+                if consumed:
+                    authorization = replace(
+                        authorization,
+                        approved_tool_calls=authorization.approved_tool_calls
+                        | frozenset({(call.name, call.call_id)}),
+                    )
+                    decision = authorize_tool(
+                        registered.spec, authorization, call_id=call.call_id
+                    )
+            if decision.decision is Decision.REQUIRE_APPROVAL:
+                return ModelToolExecutionResult(
+                    call.call_id, call.name, ModelToolExecutionStatus.APPROVAL_REQUIRED,
+                    decision.reason,
+                )
         try:
             output = await registered.handler(arguments)
         except Exception:
