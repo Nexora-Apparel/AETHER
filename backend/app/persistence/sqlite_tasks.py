@@ -27,6 +27,10 @@ class TaskLeaseError(RuntimeError):
     pass
 
 
+class TaskCapacityExceeded(RuntimeError):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class TaskLeaseClaim:
     task: TaskRecord
@@ -109,6 +113,54 @@ class SQLiteTaskRepository:
         task = TaskRecord.create(title)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                """INSERT INTO tasks
+                   (task_id, owner_id, title, status, version, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    task.task_id, owner_id, task.title, task.status.value, task.version,
+                    task.created_at.isoformat(), task.updated_at.isoformat(),
+                ),
+            )
+            self._insert_event(connection, task.events[0])
+        return task
+
+    def create_with_limits(
+        self,
+        title: str,
+        *,
+        owner_id: str,
+        max_active_tasks: int = 10,
+        max_created_per_minute: int = 5,
+        now: datetime | None = None,
+    ) -> TaskRecord:
+        """Atomically enforce per-owner queue and submission limits."""
+        if not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        if max_active_tasks <= 0 or max_created_per_minute <= 0:
+            raise ValueError("task limits must be positive")
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        cutoff = (current - timedelta(minutes=1)).isoformat()
+        terminal = tuple(status.value for status in TERMINAL_STATUSES)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            active_count = connection.execute(
+                """SELECT COUNT(*) FROM tasks
+                   WHERE owner_id = ? AND status NOT IN (?, ?, ?)""",
+                (owner_id, *terminal),
+            ).fetchone()[0]
+            if active_count >= max_active_tasks:
+                raise TaskCapacityExceeded("active task capacity reached")
+            recent_count = connection.execute(
+                """SELECT COUNT(*) FROM tasks
+                   WHERE owner_id = ? AND created_at >= ?""",
+                (owner_id, cutoff),
+            ).fetchone()[0]
+            if recent_count >= max_created_per_minute:
+                raise TaskCapacityExceeded("task submission rate limit reached")
+            task = TaskRecord.create(title)
             connection.execute(
                 """INSERT INTO tasks
                    (task_id, owner_id, title, status, version, created_at, updated_at)
