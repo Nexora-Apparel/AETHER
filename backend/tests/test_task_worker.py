@@ -77,11 +77,31 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.repository.heartbeat = original_heartbeat
         self.assertEqual(outcome, WorkerOutcome.LEASE_LOST)
         self.assertTrue(cancelled.is_set())
-        # The task remains recoverable; expiry reclamation is handled by claim_next.
         self.assertEqual(
             self.repository.get(task.task_id, owner_id="owner-1").status,
             TaskStatus.RUNNING,
         )
+
+    async def test_polling_loop_stops_after_handler_signals_stop(self):
+        self.repository.create("one task", owner_id="owner-1")
+        stop_event = asyncio.Event()
+        executions = []
+
+        async def handler(_):
+            executions.append("ran")
+            stop_event.set()
+            return TaskStatus.SUCCEEDED
+
+        worker = TaskWorker(
+            self.repository,
+            handler,
+            WorkerConfig("worker-a", heartbeat_interval=0.02, lease_ttl=timedelta(seconds=1)),
+        )
+        await asyncio.wait_for(
+            worker.run_forever(stop_event, idle_poll_interval=0.01),
+            timeout=1,
+        )
+        self.assertEqual(executions, ["ran"])
 
     def test_worker_config_rejects_heartbeat_longer_than_lease(self):
         with self.assertRaisesRegex(ValueError, "shorter"):
