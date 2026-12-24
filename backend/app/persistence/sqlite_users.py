@@ -32,12 +32,17 @@ class SQLiteUserRepository:
         *,
         max_failed_attempts: int = 5,
         lockout_duration: timedelta = timedelta(minutes=15),
+        max_ip_failed_attempts: int = 20,
+        ip_lockout_duration: timedelta = timedelta(minutes=5),
     ) -> None:
-        if max_failed_attempts < 1 or lockout_duration.total_seconds() <= 0:
-            raise ValueError("login lockout settings must be positive")
+        if (max_failed_attempts < 1 or lockout_duration.total_seconds() <= 0
+                or max_ip_failed_attempts < 1 or ip_lockout_duration.total_seconds() <= 0):
+            raise ValueError("login throttle settings must be positive")
         self._path = str(database_path)
         self._max_failed_attempts = max_failed_attempts
         self._lockout_duration = lockout_duration
+        self._max_ip_failed_attempts = max_ip_failed_attempts
+        self._ip_lockout_duration = ip_lockout_duration
         if self._path == ":memory:":
             raise ValueError("use a file-backed database for user persistence")
         db_file = Path(self._path)
@@ -135,17 +140,31 @@ class SQLiteUserRepository:
         password: str,
         *,
         now: datetime | None = None,
+        client_ip: str | None = None,
     ) -> UserRecord | None:
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None or current.utcoffset() is None:
             raise ValueError("now must be timezone-aware")
         try:
             normalized = self.normalize_email(email)
-            identity_material = normalized
+            identity_material = f"email:{normalized}"
         except (TypeError, ValueError):
             normalized = None
-            identity_material = f"invalid:{type(email).__name__}:{str(email)[:254]}"
-        identity_hash = hashlib.sha256(identity_material.encode("utf-8")).hexdigest()
+            identity_material = f"email:invalid:{type(email).__name__}:{str(email)[:254]}"
+        identity_keys = [
+            (
+                hashlib.sha256(identity_material.encode("utf-8")).hexdigest(),
+                self._max_failed_attempts,
+                self._lockout_duration,
+            )
+        ]
+        if isinstance(client_ip, str) and client_ip.strip():
+            ip_material = f"ip:{client_ip.strip()}"
+            identity_keys.append((
+                hashlib.sha256(ip_material.encode("utf-8")).hexdigest(),
+                self._max_ip_failed_attempts,
+                self._ip_lockout_duration,
+            ))
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = None
@@ -154,39 +173,49 @@ class SQLiteUserRepository:
                     "SELECT * FROM users WHERE email = ?",
                     (normalized,),
                 ).fetchone()
-            attempt = connection.execute(
-                "SELECT * FROM login_attempts WHERE identity_hash = ?",
-                (identity_hash,),
-            ).fetchone()
-            locked_until = (
-                datetime.fromisoformat(attempt["locked_until"])
-                if attempt is not None and attempt["locked_until"] else None
+            attempts = [
+                connection.execute(
+                    "SELECT * FROM login_attempts WHERE identity_hash = ?",
+                    (identity_hash,),
+                ).fetchone()
+                for identity_hash, _, _ in identity_keys
+            ]
+            locked = any(
+                attempt is not None
+                and attempt["locked_until"] is not None
+                and current < datetime.fromisoformat(attempt["locked_until"])
+                for attempt in attempts
             )
-            locked = locked_until is not None and current < locked_until
             digest = row["password_digest"] if row is not None else self._dummy_digest
             valid = verify_password(password, digest)
             if locked or row is None or not valid or row["disabled_at"] is not None:
-                failures = (attempt["failed_attempts"] if attempt is not None else 0) + 1
-                next_lock = locked_until if locked else None
-                if failures >= self._max_failed_attempts:
-                    next_lock = current + self._lockout_duration
-                connection.execute(
-                    """INSERT INTO login_attempts (identity_hash, failed_attempts, locked_until)
-                       VALUES (?, ?, ?)
-                       ON CONFLICT(identity_hash) DO UPDATE SET
-                         failed_attempts = excluded.failed_attempts,
-                         locked_until = excluded.locked_until""",
-                    (
-                        identity_hash,
-                        failures,
-                        next_lock.isoformat() if next_lock else None,
-                    ),
-                )
+                for (identity_hash, threshold, duration), attempt in zip(identity_keys, attempts):
+                    failures = (attempt["failed_attempts"] if attempt is not None else 0) + 1
+                    existing_lock = (
+                        datetime.fromisoformat(attempt["locked_until"])
+                        if attempt is not None and attempt["locked_until"] else None
+                    )
+                    next_lock = existing_lock if locked and existing_lock and current < existing_lock else None
+                    if failures >= threshold and next_lock is None:
+                        next_lock = current + duration
+                    connection.execute(
+                        """INSERT INTO login_attempts (identity_hash, failed_attempts, locked_until)
+                           VALUES (?, ?, ?)
+                           ON CONFLICT(identity_hash) DO UPDATE SET
+                             failed_attempts = excluded.failed_attempts,
+                             locked_until = excluded.locked_until""",
+                        (
+                            identity_hash,
+                            failures,
+                            next_lock.isoformat() if next_lock else None,
+                        ),
+                    )
                 return None
-            connection.execute(
-                "DELETE FROM login_attempts WHERE identity_hash = ?",
-                (identity_hash,),
-            )
+            for identity_hash, _, _ in identity_keys:
+                connection.execute(
+                    "DELETE FROM login_attempts WHERE identity_hash = ?",
+                    (identity_hash,),
+                )
             return self._to_record(row)
 
     def issue_recovery_codes(self, user_id: str, *, count: int = 10) -> tuple[str, ...]:
