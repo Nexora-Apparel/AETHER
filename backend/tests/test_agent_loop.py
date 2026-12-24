@@ -149,6 +149,19 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, AgentRunStatus.TOOL_LIMIT_REACHED)
         self.assertEqual(executed, [])
 
+    async def test_malformed_duplicate_tool_call_ids_are_rejected(self):
+        duplicate = ToolCall("same-id", "missing", {})
+        provider = ScriptedProvider(
+            tool_response(duplicate, duplicate),
+        )
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model")
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("hello"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.INVALID_PROVIDER_RESPONSE)
+        self.assertEqual(result.error_kind, "malformed_tool_call")
+
     async def test_provider_errors_are_normalized_in_result(self):
         provider = ScriptedProvider(
             ModelProviderError(
