@@ -1,8 +1,4 @@
-"""AETHER's initial authenticated HTTP API.
-
-The API currently manages account bootstrap, opaque sessions, recovery codes,
-and durable task records. It does not execute agent plans or external tools yet.
-"""
+"""AETHER authenticated API for identity, durable tasks, approvals, and results."""
 from __future__ import annotations
 
 import asyncio
@@ -18,6 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.app.models.contracts import MessageRole, TextPart
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_approvals import ApprovalConflict, ApprovalStatus, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository, decode_checkpoint_key
@@ -364,6 +361,42 @@ def create_app(
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return _task_payload(task)
+
+    @app.get("/v1/tasks/{task_id}/result")
+    def get_task_result(
+        task_id: str,
+        request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.status is not TaskStatus.SUCCEEDED:
+            raise HTTPException(status_code=409, detail="Task has no completed result")
+        checkpoint_store = request.app.state.checkpoints
+        if checkpoint_store is None:
+            raise HTTPException(status_code=503, detail="Encrypted checkpoint key is not configured")
+        checkpoint = checkpoint_store.load(task_id, owner_id=user.user_id)
+        if checkpoint is None:
+            raise HTTPException(status_code=404, detail="Task result is unavailable")
+        final_messages = [
+            message for message in reversed(checkpoint.messages)
+            if message.role is MessageRole.ASSISTANT and not message.tool_calls
+        ]
+        if not final_messages:
+            raise HTTPException(status_code=409, detail="Task has no final assistant response")
+        result_text = "".join(
+            part.text for part in final_messages[0].content
+            if isinstance(part, TextPart)
+        )
+        return {
+            "task_id": task_id,
+            "status": task.status.value,
+            "result": result_text,
+            "model": checkpoint.model,
+            "checkpoint_version": checkpoint.version,
+        }
 
     @app.get("/v1/tasks/{task_id}/approvals")
     def list_task_approvals(
