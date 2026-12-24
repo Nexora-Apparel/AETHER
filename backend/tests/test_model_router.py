@@ -40,6 +40,7 @@ def request(model="free-model", tools=()):
         model=model,
         messages=(ModelMessage(MessageRole.USER, (TextPart("test prompt"),)),),
         tools=tools,
+        data_class="public",
     )
 
 
@@ -100,6 +101,18 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(ModelProviderError):
             await router.generate(tool_request)
+        self.assertEqual(provider.requests, [])
+
+    async def test_private_request_is_not_sent_to_public_only_free_model(self):
+        registry = ModelRegistry([verified_free_record()])
+        provider = MockModelProvider()
+        router = ModelRouter(registry, {("mock", "free-model"): provider})
+        private_request = ModelRequest(
+            model="free-model",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("private"),)),),
+        )
+        with self.assertRaises(ModelProviderError):
+            await router.generate(private_request)
         self.assertEqual(provider.requests, [])
 
     async def test_local_model_routes_without_fake_free_quota(self):
