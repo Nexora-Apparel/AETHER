@@ -215,6 +215,44 @@ class TaskApprovalApiTests(unittest.TestCase):
         )
         self.assertEqual(resumed.status_code, 409, resumed.text)
 
+    def test_task_event_history_and_sse_stream_are_owner_scoped(self):
+        created = self.client.post(
+            "/v1/tasks", headers=self.headers, json={"title": "Observe events"}
+        )
+        task_id = created.json()["task_id"]
+        cancelled = self.client.post(
+            f"/v1/tasks/{task_id}/cancel",
+            headers=self.headers,
+            json={"expected_version": 0},
+        )
+        self.assertEqual(cancelled.status_code, 200, cancelled.text)
+
+        history = self.client.get(
+            f"/v1/tasks/{task_id}/events", headers=self.headers
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        self.assertEqual(
+            [item["to_status"] for item in history.json()["items"]],
+            ["queued", "cancelled"],
+        )
+        later = self.client.get(
+            f"/v1/tasks/{task_id}/events?after_index=1", headers=self.headers
+        )
+        self.assertEqual(len(later.json()["items"]), 1)
+        self.assertEqual(later.json()["items"][0]["to_status"], "cancelled")
+
+        stream = self.client.get(
+            f"/v1/tasks/{task_id}/events/stream", headers=self.headers
+        )
+        self.assertEqual(stream.status_code, 200)
+        self.assertIn("event: task_event", stream.text)
+        self.assertIn("event: done", stream.text)
+
+        missing = self.client.get(
+            "/v1/tasks/not-a-task/events", headers=self.headers
+        )
+        self.assertEqual(missing.status_code, 404)
+
     def test_approval_review_requires_checkpoint_encryption_key(self):
         other_db = Path(self.temp_dir.name) / "no-key.sqlite3"
         app = create_app(database_path=other_db, bootstrap_token=self.bootstrap_token)
