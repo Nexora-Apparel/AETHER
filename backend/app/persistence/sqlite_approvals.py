@@ -156,6 +156,12 @@ class SQLiteApprovalRepository:
                 if existing["status"] in {
                     ApprovalStatus.PENDING.value, ApprovalStatus.APPROVED.value,
                 }:
+                    if current >= datetime.fromisoformat(existing["expires_at"]):
+                        connection.execute(
+                            "UPDATE tool_approvals SET status = ? WHERE approval_id = ?",
+                            (ApprovalStatus.EXPIRED.value, existing["approval_id"]),
+                        )
+                        raise ApprovalConflict("this tool call approval has expired")
                     return self._to_record(existing)
                 raise ApprovalConflict("this tool call already reached a terminal approval state")
             connection.execute(
@@ -177,7 +183,9 @@ class SQLiteApprovalRepository:
     def get(self, approval_id: str, *, owner_id: str) -> ApprovalRecord | None:
         with self._connect() as connection:
             row = connection.execute(
-                "SELECT * FROM tool_approvals WHERE approval_id = ? AND owner_id = ?",
+                """SELECT a.*, t.status AS task_status
+                   FROM tool_approvals a JOIN tasks t ON t.task_id = a.task_id
+                   WHERE a.approval_id = ? AND a.owner_id = ?""",
                 (approval_id, owner_id),
             ).fetchone()
         return self._to_record(row) if row else None
@@ -214,8 +222,16 @@ class SQLiteApprovalRepository:
             if row is None:
                 return None
             if row["status"] == ApprovalStatus.APPROVED.value:
+                if current >= datetime.fromisoformat(row["expires_at"]):
+                    connection.execute(
+                        "UPDATE tool_approvals SET status = ? WHERE approval_id = ?",
+                        (ApprovalStatus.EXPIRED.value, approval_id),
+                    )
+                    return None
                 return self._to_record(row)
             if row["status"] != ApprovalStatus.PENDING.value:
+                return None
+            if row["task_status"] != "waiting_for_approval":
                 return None
             if current >= datetime.fromisoformat(row["expires_at"]):
                 connection.execute(
@@ -266,15 +282,16 @@ class SQLiteApprovalRepository:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                """SELECT approval_id, expires_at FROM tool_approvals
-                   WHERE task_id = ? AND owner_id = ? AND tool_name = ?
-                     AND call_id = ? AND arguments_digest = ? AND status = ?""",
+                """SELECT a.approval_id, a.expires_at, t.status AS task_status
+                   FROM tool_approvals a JOIN tasks t ON t.task_id = a.task_id
+                   WHERE a.task_id = ? AND a.owner_id = ? AND a.tool_name = ?
+                     AND a.call_id = ? AND a.arguments_digest = ? AND a.status = ?""",
                 (
                     task_id, owner_id, tool_name, call_id, digest,
                     ApprovalStatus.APPROVED.value,
                 ),
             ).fetchone()
-            if row is None:
+            if row is None or row["task_status"] != "running":
                 return False
             if current >= datetime.fromisoformat(row["expires_at"]):
                 connection.execute(
