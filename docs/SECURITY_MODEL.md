@@ -190,3 +190,10 @@ The local SQLite task repository restricts the database file to owner read/write
 ## Session persistence implementation
 
 AETHER now has opaque high-entropy session-token primitives and a SQLite session repository. The repository stores SHA-256 digests rather than raw bearer tokens, supports expiry checks, atomically rotates a valid token while revoking its predecessor, and supports per-session and owner-wide revocation. Raw tokens must be shown only once over TLS and must never be logged. The repository is a persistence primitive, not a complete authentication system: account ownership must come from trusted server-side authentication context, and production still requires login throttling, session/device management, recovery, CSRF protections where cookies are used, and a reviewed transport/session design.
+
+
+## Account recovery and login throttling
+
+The local SQLite identity repository now supports persistent per-email failed-login counters and a configurable temporary lockout. It uses a dummy scrypt verifier for unknown identities to reduce a simple timing-based account-enumeration signal. This is not sufficient by itself for a public login endpoint: add trusted-proxy-aware IP/network rate limiting, abuse monitoring, generic responses, and a recovery abuse policy before exposing authentication to the internet. Per-email lockouts can be abused to deny the legitimate account owner access.
+
+Users can generate a bounded set of high-entropy one-time recovery codes. Only SHA-256 digests are persisted; raw codes are returned once and must be saved offline by the user. Regenerating codes invalidates unused prior codes. A successful recovery-code password reset consumes the code, clears the email's failed-login counter, and revokes all sessions in the same database transaction. If the user loses both the password and all recovery codes, this implementation cannot recover the account. No email delivery or identity verification is implemented yet.
