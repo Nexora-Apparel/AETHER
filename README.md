@@ -55,6 +55,37 @@ See [Zero-Budget Operating Plan](docs/ZERO_BUDGET_OPERATING_PLAN.md).
 - [HTTP API reference](docs/API.md)
 - [Current capabilities and limitations](docs/CURRENT_CAPABILITIES.md)
 
+## Run AETHER from an Android browser (no Termux)
+
+A private GitHub Codespaces configuration is included for phone-first testing.
+It installs the Python dependencies, creates private local-only bootstrap and
+encryption credentials, starts the deterministic mock worker, and forwards
+the control panel on port 8000. The first-account bootstrap token is prefilled
+in the browser through a setup endpoint that exists only in the mock app and
+only when `AETHER_CODESPACES_SETUP=1` is configured. Keep the forwarded port
+**Private**; never change it to Public.
+
+1. Open [Create an AETHER Codespace](https://github.com/codespaces/new?repo=Nexora-Apparel%2FAETHER&ref=main).
+2. Keep the default 2-core machine (do not select a larger machine).
+3. Create the Codespace and wait for the setup to finish.
+4. The control panel should open automatically on port 8000. Create the first
+   account with your email and a password of at least 12 characters; the
+   bootstrap token is filled automatically.
+5. Save the recovery codes displayed after account creation.
+
+This Codespaces configuration uses the deterministic mock provider. It tests
+the application workflow and task persistence, but it does **not** provide
+real model inference. It is not an always-on hosting deployment. GitHub Free
+personal accounts currently include 120 compute core-hours and 15 GB-month of
+storage. A 2-core machine consumes two core-hours per active hour. Stop the
+Codespace when finished; storage can still count while it exists. Usage is
+blocked after the included quota if no payment method is configured. Codespaces
+billing can differ for organization-owned repositories; check the repository
+owner's Codespaces policy before creating one.
+
+See [GitHub Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
+for current limits and billing rules.
+
 ## Run the local API
 
 Follow [the local development guide](docs/LOCAL_DEVELOPMENT.md). It uses a local SQLite database and the mock provider; no paid service or API key is required. The API binds to `127.0.0.1` by default and must not be exposed publicly.
