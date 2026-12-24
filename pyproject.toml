@@ -24,4 +24,4 @@ include = ["backend*"]
 
 
 [tool.setuptools.package-data]
-"backend.app.api" = ["static/*.html", "static/*.js", "static/*.css"]
+"backend.app.api" = ["static/*.html", "static/*.js", "static/*.css", "static/*.webmanifest", "static/*.svg"]
