@@ -118,6 +118,49 @@ class SQLiteUserRepository:
             raise ValueError("email address is invalid")
         return normalized
 
+    def bootstrap_first_user(
+        self,
+        email: str,
+        password: str,
+        *,
+        recovery_code_count: int = 10,
+    ) -> tuple[UserRecord, tuple[str, ...]]:
+        """Atomically create the first account and return its one-time recovery codes."""
+        normalized = self.normalize_email(email)
+        if not 1 <= recovery_code_count <= 20:
+            raise ValueError("recovery code count must be between 1 and 20")
+        password_digest = hash_password(password)
+        now = datetime.now(timezone.utc)
+        user_id = str(uuid4())
+        codes = tuple(secrets.token_urlsafe(24) for _ in range(recovery_code_count))
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            count = connection.execute("SELECT COUNT(*) AS count FROM users").fetchone()["count"]
+            if count:
+                raise ValueError("initial account has already been created")
+            connection.execute(
+                """INSERT INTO users (user_id, email, password_digest, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (user_id, normalized, password_digest, now.isoformat()),
+            )
+            for code in codes:
+                connection.execute(
+                    """INSERT INTO recovery_codes
+                       (code_id, user_id, code_digest, created_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (
+                        str(uuid4()), user_id,
+                        hashlib.sha256(code.encode("utf-8")).hexdigest(),
+                        now.isoformat(),
+                    ),
+                )
+        return UserRecord(user_id, normalized, now), codes
+
+    def count_users(self) -> int:
+        with self._connection() as connection:
+            row = connection.execute("SELECT COUNT(*) AS count FROM users").fetchone()
+        return int(row["count"])
+
     def create_user(self, email: str, password: str) -> UserRecord:
         normalized = self.normalize_email(email)
         digest = hash_password(password)
