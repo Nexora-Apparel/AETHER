@@ -1,6 +1,7 @@
 import asyncio
 import tempfile
 import threading
+import time
 import unittest
 from datetime import timedelta
 from pathlib import Path
@@ -68,7 +69,12 @@ class ApiWorkerLifecycleTests(unittest.TestCase):
             self.assertEqual(created.status_code, 201, created.text)
             task_id = created.json()["task_id"]
             self.assertTrue(processed.wait(timeout=3))
-            loaded = client.get(f"/v1/tasks/{task_id}", headers=headers)
+            loaded = None
+            for _ in range(40):
+                loaded = client.get(f"/v1/tasks/{task_id}", headers=headers)
+                if loaded.json()["status"] == "succeeded":
+                    break
+                time.sleep(0.05)
             self.assertEqual(loaded.json()["status"], "succeeded")
 
     def test_api_shutdown_cancels_active_worker_and_pauses_task(self):
