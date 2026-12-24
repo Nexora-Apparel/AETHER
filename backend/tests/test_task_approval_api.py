@@ -184,9 +184,18 @@ class TaskApprovalApiTests(unittest.TestCase):
             [item["to_status"] for item in page.json()["items"]],
             ["planning", "running"],
         )
-        self.assertTrue(page.json()["has_more"])
+        self.assertTrue(page.json()["has_more"], page.json())
         self.assertEqual(page.json()["after_index"], 1)
         self.assertEqual(page.json()["next_index"], 3)
+        final_page = self.client.get(
+            f"/v1/tasks/{task_id}/events?after_index=3&limit=2",
+            headers=self.headers,
+        )
+        self.assertEqual(
+            [item["to_status"] for item in final_page.json()["items"]],
+            ["succeeded"],
+        )
+        self.assertFalse(final_page.json()["has_more"])
 
     def test_task_event_stream_emits_history_and_terminal_event(self):
         created = self.client.post(
