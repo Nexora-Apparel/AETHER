@@ -1,15 +1,16 @@
 """Local SQLite user repository for the single-user development backend.
 
-Email verification, recovery, login throttling, and public registration endpoints
-are intentionally not exposed by this persistence primitive.
+This persistence primitive includes bounded per-identity login lockouts. It does
+not expose public registration, email verification, or account recovery.
 """
 from __future__ import annotations
 
-import sqlite3
+import hashlib
 import secrets
+import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -25,8 +26,18 @@ class UserRecord:
 
 
 class SQLiteUserRepository:
-    def __init__(self, database_path: str | Path) -> None:
+    def __init__(
+        self,
+        database_path: str | Path,
+        *,
+        max_failed_attempts: int = 5,
+        lockout_duration: timedelta = timedelta(minutes=15),
+    ) -> None:
+        if max_failed_attempts < 1 or lockout_duration.total_seconds() <= 0:
+            raise ValueError("login lockout settings must be positive")
         self._path = str(database_path)
+        self._max_failed_attempts = max_failed_attempts
+        self._lockout_duration = lockout_duration
         if self._path == ":memory:":
             raise ValueError("use a file-backed database for user persistence")
         db_file = Path(self._path)
@@ -43,10 +54,15 @@ class SQLiteUserRepository:
                     disabled_at TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+                CREATE TABLE IF NOT EXISTS login_attempts (
+                    identity_hash TEXT PRIMARY KEY,
+                    failed_attempts INTEGER NOT NULL,
+                    locked_until TEXT
+                );
             """)
         db_file.chmod(0o600)
-        # A random dummy verifier equalizes the expensive scrypt operation for
-        # unknown-email and wrong-password authentication attempts.
+        # A random dummy verifier equalizes expensive scrypt work for unknown
+        # identities and wrong-password attempts.
         self._dummy_digest = hash_password(secrets.token_urlsafe(32))
 
     @contextmanager
@@ -93,23 +109,65 @@ class SQLiteUserRepository:
             raise ValueError("email address is already registered") from None
         return UserRecord(user_id, normalized, now)
 
-    def authenticate(self, email: str, password: str) -> UserRecord | None:
+    def authenticate(
+        self,
+        email: str,
+        password: str,
+        *,
+        now: datetime | None = None,
+    ) -> UserRecord | None:
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
         try:
             normalized = self.normalize_email(email)
+            identity_material = normalized
         except (TypeError, ValueError):
-            # Keep the expensive verifier path for malformed/unknown identities.
-            verify_password(password, self._dummy_digest)
-            return None
+            normalized = None
+            identity_material = f"invalid:{type(email).__name__}:{str(email)[:254]}"
+        identity_hash = hashlib.sha256(identity_material.encode("utf-8")).hexdigest()
         with self._connection() as connection:
-            row = connection.execute(
-                "SELECT * FROM users WHERE email = ?",
-                (normalized,),
+            connection.execute("BEGIN IMMEDIATE")
+            row = None
+            if normalized is not None:
+                row = connection.execute(
+                    "SELECT * FROM users WHERE email = ?",
+                    (normalized,),
+                ).fetchone()
+            attempt = connection.execute(
+                "SELECT * FROM login_attempts WHERE identity_hash = ?",
+                (identity_hash,),
             ).fetchone()
-        digest = row["password_digest"] if row is not None else self._dummy_digest
-        valid = verify_password(password, digest)
-        if row is None or not valid or row["disabled_at"] is not None:
-            return None
-        return self._to_record(row)
+            locked_until = (
+                datetime.fromisoformat(attempt["locked_until"])
+                if attempt is not None and attempt["locked_until"] else None
+            )
+            locked = locked_until is not None and current < locked_until
+            digest = row["password_digest"] if row is not None else self._dummy_digest
+            valid = verify_password(password, digest)
+            if locked or row is None or not valid or row["disabled_at"] is not None:
+                failures = (attempt["failed_attempts"] if attempt is not None else 0) + 1
+                next_lock = locked_until if locked else None
+                if failures >= self._max_failed_attempts:
+                    next_lock = current + self._lockout_duration
+                connection.execute(
+                    """INSERT INTO login_attempts (identity_hash, failed_attempts, locked_until)
+                       VALUES (?, ?, ?)
+                       ON CONFLICT(identity_hash) DO UPDATE SET
+                         failed_attempts = excluded.failed_attempts,
+                         locked_until = excluded.locked_until""",
+                    (
+                        identity_hash,
+                        failures,
+                        next_lock.isoformat() if next_lock else None,
+                    ),
+                )
+                return None
+            connection.execute(
+                "DELETE FROM login_attempts WHERE identity_hash = ?",
+                (identity_hash,),
+            )
+            return self._to_record(row)
 
     def get_by_id(self, user_id: str) -> UserRecord | None:
         with self._connection() as connection:
