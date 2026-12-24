@@ -17,6 +17,7 @@ from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_approvals import ApprovalStatus, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.agent_handler import AgentTaskHandler
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.worker import TaskExecutionContext
@@ -82,12 +83,13 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
             owner_id="owner-1", expected_version=1,
         )
         self.approvals = SQLiteApprovalRepository(self.database)
+        self.operations = SQLiteToolOperationRepository(self.database, b"o" * 32)
         self.checkpoints = AgentCheckpointStore(
             SQLiteCheckpointRepository(self.database, b"c" * 32)
         )
 
     async def test_handler_runs_agent_and_persists_encrypted_checkpoint(self):
-        registry = ModelToolRegistry()
+        registry = ModelToolRegistry(operation_repository=self.operations)
         provider = ScriptedProvider(final_response("Project summary ready."))
         loop = ModelAgentLoop(
             provider, registry, model="test-model",
