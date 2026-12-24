@@ -20,6 +20,7 @@ from backend.app.models.contracts import (
 from backend.app.orchestration.agent_loop import AgentRunStatus, ModelAgentLoop
 from backend.app.persistence.sqlite_approvals import ApprovalConflict, ApprovalStatus, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.state import TaskStatus
 from backend.app.tools.policy import AuthorizationContext, ToolRisk, ToolSpec
@@ -72,8 +73,20 @@ def final_response(text):
 
 
 class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.database = Path(self.temp_dir.name) / "agent-loop.sqlite3"
+        self.task = SQLiteTaskRepository(self.database).create(
+            "agent loop test task", owner_id="owner-1"
+        )
+        self.operations = SQLiteToolOperationRepository(self.database, b"l" * 32)
+
+    def make_registry(self):
+        return ModelToolRegistry(operation_repository=self.operations)
+
     async def test_executes_read_only_tool_and_preserves_conversation_protocol(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         calls = []
 
         async def search(arguments: SearchArguments) -> str:
@@ -105,7 +118,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(follow_up[-1].tool_call_id, "call-1")
 
     async def test_side_effect_pauses_for_approval_without_running_handler(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         executed = []
 
         async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -125,6 +138,8 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         result = await loop.run(
             (ModelMessage(MessageRole.USER, (TextPart("Publish this"),)),),
             authorization=AuthorizationContext(),
+            task_id=self.task.task_id,
+            owner_id="owner-1",
         )
         self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
         self.assertEqual(result.pending_tool.call_id, "call-2")
@@ -132,7 +147,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.model_calls, 1)
 
     async def test_approval_is_consumed_after_one_model_tool_call(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         executed = []
 
         async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -157,7 +172,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             authorization=AuthorizationContext(
                 approved_tool_calls=frozenset({("publish", "approved-call")})
             ),
-            task_id="task-1",
+            task_id=self.task.task_id,
             owner_id="owner-1",
         )
         self.assertEqual(result.status, AgentRunStatus.APPROVAL_REQUIRED)
@@ -165,7 +180,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(executed, ["first"])
 
     async def test_tool_output_truncation_uses_real_newline(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
 
         async def search(arguments: SearchArguments) -> str:
             return "123456"
@@ -195,7 +210,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_checkpoint_callback_persists_pending_call_before_tool_execution(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         executed = []
         checkpoints = []
 
@@ -232,7 +247,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after_tool[2], ("AETHER",))
 
     async def test_pending_tool_call_resumes_after_exact_approval(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         executed = []
 
         async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -261,7 +276,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             authorization=AuthorizationContext(
                 approved_tool_calls=frozenset({("publish", "call-approve")})
             ),
-            task_id="task-approval-resume",
+            task_id=self.task.task_id,
             owner_id="owner-1",
         )
         self.assertEqual(result.status, AgentRunStatus.COMPLETED)
@@ -282,7 +297,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 owner_id="owner-1", expected_version=1,
             )
             approvals = SQLiteApprovalRepository(database)
-            registry = ModelToolRegistry()
+            registry = self.make_registry()
             executed = []
 
             async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -356,7 +371,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(executed, ["draft"])
 
     async def test_pending_tool_call_remains_blocked_without_exact_approval(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         executed = []
 
         async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -397,7 +412,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 owner_id="owner-1", expected_version=1,
             )
             approvals = SQLiteApprovalRepository(database)
-            registry = ModelToolRegistry()
+            registry = self.make_registry()
             executed = []
 
             async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -475,7 +490,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 owner_id="owner-1", expected_version=1,
             )
             approvals = SQLiteApprovalRepository(database)
-            registry = ModelToolRegistry()
+            registry = self.make_registry()
             executed = []
 
             async def publish(arguments: SearchArguments, context: ToolExecutionContext) -> str:
@@ -576,7 +591,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def test_tool_call_limit_is_checked_before_any_call_in_batch_runs(self):
-        registry = ModelToolRegistry()
+        registry = self.make_registry()
         executed = []
 
         async def search(arguments: SearchArguments) -> str:
