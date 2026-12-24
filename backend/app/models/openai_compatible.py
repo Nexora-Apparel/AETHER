@@ -100,7 +100,7 @@ class OpenAICompatibleChatProvider:
         self,
         *,
         base_url: str,
-        api_key: str,
+        api_key: str | None = None,
         transport: JsonTransport | None = None,
         timeout_seconds: float = 45.0,
     ) -> None:
@@ -109,18 +109,22 @@ class OpenAICompatibleChatProvider:
             raise ValueError("base_url must be an absolute HTTP(S) URL")
         if parsed.scheme != "https" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("non-local provider endpoints must use HTTPS")
-        if not api_key.strip():
-            raise ValueError("api_key must not be empty")
+        is_local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if api_key is not None and not api_key.strip():
+            raise ValueError("api_key must not be empty when supplied")
+        if not is_local and not api_key:
+            raise ValueError("remote provider endpoints require an API key")
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         self._endpoint = base_url.rstrip("/") + "/chat/completions"
         self._api_key = api_key
+        self._is_local = is_local
         self._transport = transport or UrllibJsonTransport()
         self._timeout_seconds = timeout_seconds
 
     async def health_check(self) -> bool:
         # Avoid hidden network requests or billing just to check configuration.
-        return bool(self._endpoint and self._api_key)
+        return bool(self._endpoint and (self._is_local or self._api_key))
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         validate_request_shape(request)
@@ -147,13 +151,15 @@ class OpenAICompatibleChatProvider:
                 for tool in request.tools
             ]
         try:
+            headers = {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            }
+            if self._api_key is not None:
+                headers["Authorization"] = f"Bearer {self._api_key}"
             raw = await self._transport.post_json(
                 self._endpoint,
-                {
-                    "Authorization": f"Bearer {self._api_key}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                },
+                headers,
                 payload,
                 self._timeout_seconds,
             )
