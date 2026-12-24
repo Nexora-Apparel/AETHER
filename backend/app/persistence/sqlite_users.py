@@ -59,6 +59,26 @@ class SQLiteUserRepository:
                     failed_attempts INTEGER NOT NULL,
                     locked_until TEXT
                 );
+                CREATE TABLE IF NOT EXISTS recovery_codes (
+                    code_id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    code_digest TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    used_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_recovery_codes_user
+                    ON recovery_codes(user_id, used_at);
+                CREATE TABLE IF NOT EXISTS sessions (
+                    session_id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    token_digest TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    replaced_by_session_id TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_owner
+                    ON sessions(owner_id, created_at DESC);
             """)
         db_file.chmod(0o600)
         # A random dummy verifier equalizes expensive scrypt work for unknown
@@ -168,6 +188,88 @@ class SQLiteUserRepository:
                 (identity_hash,),
             )
             return self._to_record(row)
+
+    def issue_recovery_codes(self, user_id: str, *, count: int = 10) -> tuple[str, ...]:
+        if not 1 <= count <= 20:
+            raise ValueError("recovery code count must be between 1 and 20")
+        now = datetime.now(timezone.utc)
+        codes = tuple(secrets.token_urlsafe(24) for _ in range(count))
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            user = connection.execute(
+                "SELECT user_id FROM users WHERE user_id = ? AND disabled_at IS NULL",
+                (user_id,),
+            ).fetchone()
+            if user is None:
+                raise ValueError("user does not exist or is disabled")
+            connection.execute(
+                "DELETE FROM recovery_codes WHERE user_id = ? AND used_at IS NULL",
+                (user_id,),
+            )
+            for code in codes:
+                digest = hashlib.sha256(code.encode("utf-8")).hexdigest()
+                connection.execute(
+                    """INSERT INTO recovery_codes
+                       (code_id, user_id, code_digest, created_at)
+                       VALUES (?, ?, ?, ?)""",
+                    (str(uuid4()), user_id, digest, now.isoformat()),
+                )
+        return codes
+
+    def reset_password_with_recovery(
+        self,
+        email: str,
+        recovery_code: str,
+        new_password: str,
+        *,
+        now: datetime | None = None,
+    ) -> bool:
+        try:
+            normalized = self.normalize_email(email)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(recovery_code, str) or not recovery_code:
+            return False
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        code_digest = hashlib.sha256(recovery_code.encode("utf-8")).hexdigest()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            user = connection.execute(
+                "SELECT * FROM users WHERE email = ? AND disabled_at IS NULL",
+                (normalized,),
+            ).fetchone()
+            if user is None:
+                return False
+            recovery = connection.execute(
+                """SELECT code_id FROM recovery_codes
+                   WHERE user_id = ? AND code_digest = ? AND used_at IS NULL""",
+                (user["user_id"], code_digest),
+            ).fetchone()
+            if recovery is None:
+                return False
+            new_digest = hash_password(new_password)
+            connection.execute(
+                "UPDATE users SET password_digest = ? WHERE user_id = ?",
+                (new_digest, user["user_id"]),
+            )
+            connection.execute(
+                "UPDATE recovery_codes SET used_at = ? WHERE code_id = ? AND used_at IS NULL",
+                (current.isoformat(), recovery["code_id"]),
+            )
+            connection.execute(
+                "DELETE FROM login_attempts WHERE identity_hash = ?",
+                (hashlib.sha256(normalized.encode("utf-8")).hexdigest(),),
+            )
+            # Invalidate all sessions in the same transaction as the password
+            # reset so previously issued bearer tokens cannot remain active.
+            connection.execute(
+                """UPDATE sessions SET revoked_at = ?
+                   WHERE owner_id = ? AND revoked_at IS NULL""",
+                (current.isoformat(), user["user_id"]),
+            )
+        return True
 
     def get_by_id(self, user_id: str) -> UserRecord | None:
         with self._connection() as connection:
