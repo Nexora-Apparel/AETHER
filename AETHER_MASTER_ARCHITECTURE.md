@@ -512,8 +512,9 @@ The following foundations have been committed and checked into the repository:
 - `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
 - `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
+- `docs/LOCAL_DEVELOPMENT.md` and `scripts/run_local.sh`: local SQLite/FastAPI setup for desktop or Android Termux, with loopback-only defaults and no paid provider requirement.
 
-**Verified CI:** GitHub Actions run [51590809070](https://github.com/Nexora-Apparel/AETHER/actions/runs/51590809070) completed successfully on Python 3.11. It compiled the backend and ran **84 unit tests**, all passing.
+**Verified CI:** GitHub Actions run [51591405267](https://github.com/Nexora-Apparel/AETHER/actions/runs/51591405267) completed successfully on Python 3.11. It compiled the backend, validated the local launcher shell syntax, and ran **85 unit tests**, all passing.
 
 ### Remaining blockers before a usable application
 
