@@ -6,6 +6,7 @@ multi-instance deployment must use a transactional shared database adapter.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -20,8 +21,9 @@ from backend.app.tasks.state import (
 class SQLiteTaskRepository:
     def __init__(self, database_path: str | Path) -> None:
         self._path = str(database_path)
-        if self._path != ":memory:":
-            Path(self._path).parent.mkdir(parents=True, exist_ok=True)
+        if self._path == ":memory:":
+            raise ValueError("use a file-backed database; repository operations open separate connections")
+        Path(self._path).parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
@@ -31,8 +33,22 @@ class SQLiteTaskRepository:
         connection.execute("PRAGMA busy_timeout = 10000")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            if connection.in_transaction:
+                connection.commit()
+        except Exception:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS tasks (
                     task_id TEXT PRIMARY KEY,
@@ -61,7 +77,7 @@ class SQLiteTaskRepository:
         if not owner_id.strip():
             raise ValueError("owner_id must not be empty")
         task = TaskRecord.create(title)
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """INSERT INTO tasks
