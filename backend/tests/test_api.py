@@ -86,6 +86,20 @@ class AetherApiTests(unittest.TestCase):
         )
         self.assertEqual(conflict.status_code, 409)
 
+    def test_task_listing_is_authenticated_and_paginated(self):
+        token = self.bootstrap_and_login()
+        headers = {"Authorization": f"Bearer {token}"}
+        self.client.post("/v1/tasks", headers=headers, json={"title": "First"})
+        self.client.post("/v1/tasks", headers=headers, json={"title": "Second"})
+        unauthenticated = self.client.get("/v1/tasks")
+        self.assertEqual(unauthenticated.status_code, 401)
+        page = self.client.get("/v1/tasks?limit=1&offset=0", headers=headers)
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(len(page.json()["items"]), 1)
+        self.assertTrue(page.json()["has_more"])
+        invalid = self.client.get("/v1/tasks?limit=101", headers=headers)
+        self.assertEqual(invalid.status_code, 422)
+
     def test_logout_revokes_bearer_token(self):
         token = self.bootstrap_and_login()
         headers = {"Authorization": f"Bearer {token}"}
