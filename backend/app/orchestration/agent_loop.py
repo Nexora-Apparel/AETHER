@@ -105,9 +105,13 @@ class ModelAgentLoop:
         authorization: AuthorizationContext,
         task_id: str | None = None,
         owner_id: str | None = None,
+        data_class: str | None = None,
         provider_state: Mapping[str, object] | None = None,
         checkpoint_callback: CheckpointCallback | None = None,
     ) -> AgentRunResult:
+        request_data_class = self._data_class if data_class is None else data_class
+        if request_data_class not in {"public", "internal", "confidential"}:
+            raise ValueError("model request data_class must be public, internal, or confidential")
         if self._approval_repository is not None and (
             not task_id or not owner_id
         ):
@@ -145,7 +149,7 @@ class ModelAgentLoop:
                 tools=self._tools.definitions(),
                 max_output_tokens=self._max_output_tokens,
                 provider_state=provider_state,
-                data_class=self._data_class,
+                data_class=request_data_class,
             )
             validate_request_shape(request)
             try:
@@ -349,6 +353,7 @@ class ModelAgentLoop:
         authorization: AuthorizationContext,
         task_id: str | None = None,
         owner_id: str | None = None,
+        data_class: str | None = None,
         provider_state: Mapping[str, object] | None = None,
         checkpoint_callback: CheckpointCallback | None = None,
     ) -> AgentRunResult:
@@ -451,7 +456,8 @@ class ModelAgentLoop:
 
         return await self.run(
             history, authorization=authorization, task_id=task_id, owner_id=owner_id,
-            provider_state=provider_state, checkpoint_callback=checkpoint_callback,
+            data_class=data_class, provider_state=provider_state,
+            checkpoint_callback=checkpoint_callback,
         )
 
     @staticmethod
