@@ -5,6 +5,7 @@ from pathlib import Path
 
 from backend.app.persistence.sqlite_approvals import (
     ApprovalConflict,
+    ApprovalError,
     ApprovalStatus,
     SQLiteApprovalRepository,
 )
@@ -18,9 +19,26 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
         self.database = Path(self.temp_dir.name) / "aether.sqlite3"
         self.tasks = SQLiteTaskRepository(self.database)
         self.task = self.tasks.create("approval task", owner_id="owner-a")
+        self.task = self.tasks.transition(
+            self.task.task_id, TaskStatus.PLANNING,
+            owner_id="owner-a", expected_version=0,
+        )
+        self.task = self.tasks.transition(
+            self.task.task_id, TaskStatus.WAITING_FOR_APPROVAL,
+            owner_id="owner-a", expected_version=1,
+        )
         self.approvals = SQLiteApprovalRepository(self.database)
         self.now = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
         self.arguments = {"target": "draft-1", "publish": True}
+
+    def mark_task_running(self):
+        from backend.app.tasks.state import TaskStatus
+        self.task = self.tasks.transition(
+            self.task.task_id,
+            TaskStatus.RUNNING,
+            owner_id="owner-a",
+            expected_version=self.task.version,
+        )
 
     def test_approval_is_bound_to_exact_tool_and_arguments_and_consumed_once(self):
         pending = self.approvals.request(
@@ -36,6 +54,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             pending.approval_id, owner_id="owner-a", now=self.now + timedelta(seconds=1)
         )
         self.assertEqual(approved.status, ApprovalStatus.APPROVED)
+        self.mark_task_running()
         self.assertTrue(self.approvals.consume(
             self.task.task_id,
             owner_id="owner-a",
@@ -63,6 +82,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             call_id="call-2", arguments=self.arguments, now=self.now,
         )
         self.approvals.approve(pending.approval_id, owner_id="owner-a", now=self.now)
+        self.mark_task_running()
         self.assertFalse(self.approvals.consume(
             self.task.task_id, owner_id="owner-a", tool_name="publish",
             call_id="call-2", arguments={"target": "different", "publish": True},
@@ -126,7 +146,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
         ))
 
     def test_task_owner_is_required_when_requesting_approval(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(ApprovalError):
             self.approvals.request(
                 self.task.task_id, owner_id="owner-b", tool_name="publish",
                 call_id="call-7", arguments=self.arguments, now=self.now,
