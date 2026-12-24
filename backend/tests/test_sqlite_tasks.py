@@ -1,3 +1,5 @@
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
@@ -47,6 +49,11 @@ class SQLiteTaskRepositoryTests(unittest.TestCase):
                 task.task_id, TaskStatus.CANCELLED,
                 owner_id="user-1", expected_version=0,
             )
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permissions required")
+    def test_database_file_is_private_to_current_user(self):
+        mode = stat.S_IMODE(self.db_path.stat().st_mode)
+        self.assertEqual(mode, 0o600)
 
     def test_memory_database_is_rejected_for_multi_connection_repository(self):
         with self.assertRaises(ValueError):
