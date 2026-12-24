@@ -146,6 +146,16 @@ class SQLiteMemoryRepositoryTests(unittest.TestCase):
         with self.assertRaises(MemoryIntegrityError):
             self.repository.get(record.memory_id, owner_id="owner-1")
 
+    def test_security_metadata_tampering_breaks_authenticated_decryption(self):
+        record = self.create()
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "UPDATE memory_records SET share_with_model = 0 WHERE memory_id = ?",
+                (record.memory_id,),
+            )
+        with self.assertRaises(MemoryIntegrityError):
+            self.repository.get(record.memory_id, owner_id="owner-1")
+
     def test_rejects_invalid_retention_and_oversized_fields(self):
         with self.assertRaises(ValueError):
             self.create(retention_days=0)
