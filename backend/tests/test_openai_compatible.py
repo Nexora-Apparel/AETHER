@@ -104,6 +104,7 @@ class OpenAICompatibleTests(unittest.IsolatedAsyncioTestCase):
         )
         await provider.generate(request)
         messages = transport.calls[0][2]["messages"]
+        self.assertIsNone(messages[0]["content"])
         self.assertEqual(messages[0]["tool_calls"][0]["id"], "call-9")
         self.assertEqual(
             messages[0]["tool_calls"][0]["function"]["arguments"],
