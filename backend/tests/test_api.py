@@ -59,6 +59,21 @@ class AetherApiTests(unittest.TestCase):
         )
         self.assertEqual(second.status_code, 409)
 
+    def test_long_task_instruction_requires_encryption_key(self):
+        token = self.bootstrap_and_login()
+        headers = {"Authorization": f"Bearer {token}"}
+        response = self.client.post(
+            "/v1/tasks",
+            headers=headers,
+            json={
+                "title": "Research summary",
+                "instruction": "Compare several sources and provide citations.",
+            },
+        )
+        self.assertEqual(response.status_code, 503)
+        tasks = self.client.get("/v1/tasks", headers=headers)
+        self.assertEqual(tasks.json()["items"], [])
+
     def test_task_submission_is_rate_limited_without_unbounded_queue_growth(self):
         token = self.bootstrap_and_login()
         headers = {"Authorization": f"Bearer {token}"}
