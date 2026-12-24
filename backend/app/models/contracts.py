@@ -103,6 +103,9 @@ class ModelRequest:
     # Provider-specific continuation data is opaque to AETHER Core.
     provider_state: JsonObject | None = None
     metadata: JsonObject = field(default_factory=dict)
+    # External model providers default to confidential data; public routing
+    # must be an explicit caller decision.
+    data_class: str = "confidential"
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +170,8 @@ def validate_request_shape(request: ModelRequest) -> None:
         raise ValueError("at least one message is required")
     if request.max_output_tokens is not None and request.max_output_tokens <= 0:
         raise ValueError("max_output_tokens must be positive")
+    if request.data_class not in {"public", "internal", "confidential", "secret"}:
+        raise ValueError("data_class must be public, internal, confidential, or secret")
     if request.temperature is not None and not 0 <= request.temperature <= 2:
         raise ValueError("temperature must be between 0 and 2")
     names = [tool.name for tool in request.tools]
