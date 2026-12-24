@@ -100,6 +100,21 @@ class AetherApiTests(unittest.TestCase):
         invalid = self.client.get("/v1/tasks?limit=101", headers=headers)
         self.assertEqual(invalid.status_code, 422)
 
+    def test_refresh_rotates_token_and_rejects_reuse(self):
+        token = self.bootstrap_and_login()
+        headers = {"Authorization": f"Bearer {token}"}
+        refreshed = self.client.post("/v1/auth/refresh", headers=headers)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        new_token = refreshed.json()["access_token"]
+        self.assertNotEqual(token, new_token)
+        old_token_reuse = self.client.post("/v1/auth/refresh", headers=headers)
+        self.assertEqual(old_token_reuse.status_code, 401)
+        new_headers = {"Authorization": f"Bearer {new_token}"}
+        task = self.client.post(
+            "/v1/tasks", headers=new_headers, json={"title": "Fresh session"},
+        )
+        self.assertEqual(task.status_code, 201)
+
     def test_logout_revokes_bearer_token(self):
         token = self.bootstrap_and_login()
         headers = {"Authorization": f"Bearer {token}"}
