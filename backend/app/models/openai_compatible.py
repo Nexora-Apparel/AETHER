@@ -124,7 +124,7 @@ class OpenAICompatibleChatProvider:
 
     async def generate(self, request: ModelRequest) -> ModelResponse:
         validate_request_shape(request)
-        if request.provider_state:
+        if request.provider_state is not None:
             raise ValueError("this adapter does not accept provider-specific continuation state")
         payload: dict[str, Any] = {
             "model": request.model,
