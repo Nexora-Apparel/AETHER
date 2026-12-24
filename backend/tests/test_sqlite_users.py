@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from backend.app.persistence.sqlite_users import SQLiteUserRepository
+from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository
 
 
 class SQLiteUserRepositoryTests(unittest.TestCase):
@@ -59,6 +60,47 @@ class SQLiteUserRepositoryTests(unittest.TestCase):
             ).user_id,
             user.user_id,
         )
+
+    def test_recovery_code_resets_password_once_and_revokes_sessions(self):
+        user = self.repo.create_user("recover@example.com", "old password")
+        codes = self.repo.issue_recovery_codes(user.user_id, count=2)
+        sessions = SQLiteSessionRepository(self.path)
+        session = sessions.create(
+            owner_id=user.user_id,
+            ttl=timedelta(hours=1),
+            now=datetime(2026, 12, 24, tzinfo=timezone.utc),
+        )
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        self.assertTrue(self.repo.reset_password_with_recovery(
+            "recover@example.com", codes[0], "new password", now=now,
+        ))
+        self.assertIsNone(sessions.verify(session.raw_token, now=now))
+        self.assertIsNone(self.repo.authenticate("recover@example.com", "old password", now=now))
+        self.assertEqual(
+            self.repo.authenticate("recover@example.com", "new password", now=now).user_id,
+            user.user_id,
+        )
+        self.assertFalse(self.repo.reset_password_with_recovery(
+            "recover@example.com", codes[0], "third password", now=now,
+        ))
+
+    def test_regenerating_recovery_codes_invalidates_unused_previous_codes(self):
+        user = self.repo.create_user("codes@example.com", "password")
+        old_code = self.repo.issue_recovery_codes(user.user_id, count=1)[0]
+        new_code = self.repo.issue_recovery_codes(user.user_id, count=1)[0]
+        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
+        self.assertFalse(self.repo.reset_password_with_recovery(
+            "codes@example.com", old_code, "new password", now=now,
+        ))
+        self.assertTrue(self.repo.reset_password_with_recovery(
+            "codes@example.com", new_code, "new password", now=now,
+        ))
+
+    def test_recovery_codes_require_existing_enabled_account(self):
+        with self.assertRaises(ValueError):
+            self.repo.issue_recovery_codes("missing", count=1)
+        with self.assertRaises(ValueError):
+            self.repo.issue_recovery_codes("missing", count=0)
 
     def test_user_lookup_is_scoped_by_user_id(self):
         user = self.repo.create_user("person@example.com", "password")
