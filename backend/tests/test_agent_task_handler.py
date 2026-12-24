@@ -19,6 +19,7 @@ from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepositor
 from backend.app.persistence.sqlite_memory import (
     MemoryKind, MemorySensitivity, SQLiteMemoryRepository,
 )
+from backend.app.persistence.sqlite_task_inputs import SQLiteTaskInputRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.agent_handler import AgentTaskHandler
@@ -92,6 +93,33 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.checkpoints = AgentCheckpointStore(
             SQLiteCheckpointRepository(self.database, b"c" * 32)
         )
+
+    async def test_handler_uses_encrypted_long_form_task_instruction(self):
+        task = self.tasks.create(
+            "Short task title", owner_id="owner-1", data_class="public"
+        )
+        inputs = SQLiteTaskInputRepository(self.database, b"i" * 32)
+        instruction = "Compare three public sources and explain conflicting evidence."
+        inputs.save(task.task_id, instruction, owner_id="owner-1")
+        task = self.tasks.transition(
+            task.task_id, TaskStatus.PLANNING,
+            owner_id="owner-1", expected_version=0,
+        )
+        task = self.tasks.transition(
+            task.task_id, TaskStatus.RUNNING,
+            owner_id="owner-1", expected_version=1,
+        )
+        provider = ScriptedProvider(final_response("Research completed."))
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model")
+        handler = AgentTaskHandler(
+            loop, self.checkpoints, model="test-model",
+            task_input_repository=inputs,
+        )
+        outcome = await handler(TaskExecutionContext(task, "owner-1"))
+        self.assertEqual(outcome, TaskStatus.SUCCEEDED)
+        user_message = provider.requests[0].messages[-1]
+        self.assertEqual(user_message.content[0].text, instruction)
+        self.assertNotIn("Short task title", user_message.content[0].text)
 
     async def test_handler_runs_agent_and_persists_encrypted_checkpoint(self):
         registry = ModelToolRegistry(operation_repository=self.operations)
