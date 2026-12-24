@@ -207,3 +207,10 @@ This is a development API, not a public production identity service. The current
 
 
 The initial HTTP bootstrap and password-recovery endpoints now require a minimum 12-character password (maximum 1,024 characters). Login continues to accept existing credentials, while new account creation and recovery enforce the stronger minimum. The local `data/` directory is excluded from version control so runtime databases and generated state are not accidentally committed.
+
+
+## Durable task worker leases
+
+The local SQLite task repository now supports atomic task claiming, opaque lease tokens (only SHA-256 digests are stored), lease heartbeats, expiry-based reclamation, worker-authorized state transitions, and cancellation/terminal-state lease invalidation. If a worker lease expires while a task is running, the task is moved through `PAUSED` back to `PLANNING` with explicit audit events before another worker receives it. These are queue/lease primitives, not a running worker service.
+
+Lease expiry provides at-least-once recovery, not exactly-once side effects. A process can perform an external action and crash before recording completion; a replacement worker may then repeat the action. Before enabling external writes, every operation needs an idempotency strategy or explicit approval and reconciliation. Financial, destructive, publication, and account-security operations must never rely on lease semantics alone. SQLite lease coordination is only approved for one local instance; multi-instance deployments require a transactional shared database and distributed-worker review.
