@@ -91,6 +91,45 @@ class ModelToolRegistryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(executed, ["approved"])
         self.assertEqual(idempotency_keys, ["aether:task-1:call-3"])
 
+    async def test_write_tool_requires_task_identity_even_when_approved(self):
+        registry = ModelToolRegistry()
+        executed = []
+
+        async def publish(arguments: PublishArguments, context: ToolExecutionContext) -> str:
+            executed.append(context.idempotency_key)
+            return "published"
+
+        registry.register(
+            spec=ToolSpec(
+                "publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT,
+                supports_idempotency_key=True,
+            ),
+            arguments_model=PublishArguments,
+            handler=publish,
+            accepts_context=True,
+        )
+        result = await registry.execute(
+            ToolCall("call-no-task", "publish", {"content": "draft"}),
+            authorization=AuthorizationContext(
+                approved_tool_calls=frozenset({("publish", "call-no-task")})
+            ),
+        )
+        self.assertEqual(result.status, ModelToolExecutionStatus.DENIED)
+        self.assertEqual(executed, [])
+
+    async def test_write_tool_registration_requires_idempotency_contract(self):
+        registry = ModelToolRegistry()
+
+        async def publish(arguments: PublishArguments) -> str:
+            return "published"
+
+        with self.assertRaisesRegex(ValueError, "idempotency-key"):
+            registry.register(
+                spec=ToolSpec("publish", "Publish content", ToolRisk.EXTERNAL_SIDE_EFFECT),
+                arguments_model=PublishArguments,
+                handler=publish,
+            )
+
     async def test_named_plan_approval_cannot_authorize_model_tool_call(self):
         registry = ModelToolRegistry()
         executed = []
