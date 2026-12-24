@@ -191,7 +191,14 @@ class OperationReconciliationApiTests(unittest.TestCase):
                 json={"email": "second@example.com", "password": "another strong password"},
             )
             headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-            response = client.get("/v1/tasks/missing/operations", headers=headers)
+            created = client.post(
+                "/v1/tasks", headers=headers, json={"title": "Test operation visibility"}
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            response = client.get(
+                f"/v1/tasks/{created.json()['task_id']}/operations",
+                headers=headers,
+            )
             self.assertEqual(response.status_code, 503)
         finally:
             client.close()
