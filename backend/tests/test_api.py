@@ -146,6 +146,17 @@ class AetherApiTests(unittest.TestCase):
         )
         self.assertEqual(new_login.status_code, 200)
 
+    def test_bootstrap_rejects_short_password_without_echoing_it(self):
+        short_password = "tiny"
+        response = self.client.post(
+            "/v1/auth/bootstrap",
+            headers={"X-Aether-Bootstrap-Token": self.bootstrap_token},
+            json={"email": "owner@example.com", "password": short_password},
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(short_password, response.text)
+        self.assertEqual(self.app.state.users.count_users(), 0)
+
     def test_validation_response_does_not_echo_submitted_password(self):
         response = self.client.post(
             "/v1/auth/login",
