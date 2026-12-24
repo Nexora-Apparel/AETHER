@@ -504,11 +504,11 @@ Committed backend foundations:
 
 The ordinary `backend.app.api.app:app` entry point does not start a worker by default. The local mock app explicitly injects one. No hosted inference, production database, Android app, encrypted personal vault, browser automation, isolated coding sandbox, or always-on hosting is delivered.
 
-**Verified CI:** GitHub Actions run [51601238846](https://github.com/Nexora-Apparel/AETHER/actions/runs/51601238846) completed successfully on Python 3.11. Backend compilation, both launcher syntax checks, and all **188 unit/integration tests** passed, including per-owner task capacity/rate limits, atomic approval transitions, sequential multi-call approval, paginated task events, authenticated SSE, and stable idempotency context for write tools.
+**Verified CI:** GitHub Actions run [51601787802](https://github.com/Nexora-Apparel/AETHER/actions/runs/51601787802) completed successfully on Python 3.11. Backend compilation, both launcher syntax checks, and all **200 unit/integration tests** passed, including local no-key inference routing, per-owner task capacity/rate limits, atomic approval transitions, sequential multi-call approval, paginated task events, authenticated SSE, and encrypted operation-ledger recovery primitives.
 
 ### Remaining engineering work
 
-1. Add a durable external-operation ledger and operator reconciliation after a crash between side effect and checkpoint commit; write-tool handlers now receive a stable task-scoped idempotency key.
+1. Wire the encrypted external-operation ledger into the model-tool registry and authenticated reconciliation API; the persistence primitive and stable task-scoped idempotency context are implemented.
 2. Expand expired-approval recovery tests and add crash/restart integration coverage for the full worker lifecycle.
 3. Add model-provider routing behind strict free-quota checks; do not enable paid inference.
 4. Design a real isolated tool sandbox before registering browser, shell, or coding tools.
