@@ -11,7 +11,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Cost-aware model registry that rejects paid, unknown-cost, unverified, and exhausted-quota models under the strict zero-budget policy.
 - Deterministic mock provider for offline tests.
 - Standard-library OpenAI-compatible Chat Completions adapter.
-- FastAPI HTTP API for first-account bootstrap, login, session refresh/logout, recovery-code rotation/recovery, and owner-scoped task create/list/read/cancel.
+- FastAPI HTTP API for first-account bootstrap, login, session refresh/logout, recovery-code rotation/recovery, owner-scoped task create/list/read/cancel/resume, approval review, and completed-result retrieval.
 - SQLite task/event repository for local single-instance development, with owner scoping, private database-file permissions, atomic worker leases, heartbeat, expiry recovery, and cancellation invalidation.
 - Versioned scrypt password hashing and opaque session-token primitives.
 - SQLite persistence for task events and hashed sessions, including atomic token rotation and revocation.
