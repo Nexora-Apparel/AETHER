@@ -8,7 +8,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -54,6 +54,7 @@ class RecoveryInput(StrictModel):
 
 class CreateTaskInput(StrictModel):
     title: str = Field(min_length=1, max_length=200)
+    data_class: Literal["public", "internal", "confidential"] = "confidential"
 
 
 class CancelTaskInput(StrictModel):
@@ -78,6 +79,7 @@ def _task_payload(task: TaskRecord) -> dict[str, Any]:
     return {
         "task_id": task.task_id,
         "title": task.title,
+        "data_class": task.data_class,
         "status": task.status.value,
         "version": task.version,
         "created_at": task.created_at,
@@ -335,7 +337,9 @@ def create_app(
     ):
         user, _ = identity
         try:
-            task = request.app.state.tasks.create_with_limits(payload.title, owner_id=user.user_id)
+            task = request.app.state.tasks.create_with_limits(
+                payload.title, owner_id=user.user_id, data_class=payload.data_class
+            )
         except TaskCapacityExceeded:
             raise HTTPException(
                 status_code=429,
