@@ -379,10 +379,10 @@ class SQLiteToolOperationRepository:
         result: str,
         *,
         owner_id: str,
-        expected_task_version: int | None = None,
+        expected_task_version: int,
         now: datetime | None = None,
     ) -> ToolOperationRecord:
-        if expected_task_version is not None and (
+        if (
             isinstance(expected_task_version, bool)
             or not isinstance(expected_task_version, int)
             or expected_task_version < 0
@@ -403,10 +403,9 @@ class SQLiteToolOperationRepository:
             ).fetchone()
             if row is None:
                 raise ToolOperationError("operation not found for this owner")
-            if expected_task_version is not None:
-                self._assert_task_reconcilable(
-                    connection, row["task_id"], owner_id, expected_task_version
-                )
+            self._assert_task_reconcilable(
+                connection, row["task_id"], owner_id, expected_task_version
+            )
             if row["status"] not in {
                 ToolOperationStatus.STARTED.value, ToolOperationStatus.UNCERTAIN.value,
             }:
@@ -435,22 +434,27 @@ class SQLiteToolOperationRepository:
         idempotency_key: str,
         *,
         owner_id: str,
-        expected_task_version: int | None = None,
+        expected_task_version: int,
         now: datetime | None = None,
     ) -> ToolOperationRecord:
+        if (
+            isinstance(expected_task_version, bool)
+            or not isinstance(expected_task_version, int)
+            or expected_task_version < 0
+        ):
+            raise ValueError("expected_task_version must be a non-negative integer")
         current = now or datetime.now(timezone.utc)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            if expected_task_version is not None:
-                operation = connection.execute(
+            operation = connection.execute(
                     "SELECT task_id FROM tool_operations WHERE idempotency_key = ? AND owner_id = ?",
                     (idempotency_key, owner_id),
                 ).fetchone()
-                if operation is None:
-                    raise ToolOperationError("operation not found for this owner")
-                self._assert_task_reconcilable(
-                    connection, operation["task_id"], owner_id, expected_task_version
-                )
+            if operation is None:
+                raise ToolOperationError("operation not found for this owner")
+            self._assert_task_reconcilable(
+                connection, operation["task_id"], owner_id, expected_task_version
+            )
             cursor = connection.execute(
                 """UPDATE tool_operations
                    SET status = ?, nonce = NULL, result_ciphertext = NULL, updated_at = ?
