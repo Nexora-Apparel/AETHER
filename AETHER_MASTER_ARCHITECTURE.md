@@ -508,7 +508,7 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/persistence/sqlite_users.py`: local account records, scrypt verifier checks, persistent per-identity and client-IP login throttles, recovery-attempt throttling, one-time recovery codes, password reset, and atomic session invalidation after recovery.
 - `backend/app/api/app.py`: initial FastAPI API for guarded first-account bootstrap, login, atomic session refresh/logout, recovery-code rotation and password recovery, and owner-scoped task create/list/read/cancel.
 - `backend/app/tools/policy.py`: fail-closed authorization decisions.
-- `backend/app/tools/runtime.py`: deterministic in-process plan runner; checks authorization immediately before each registered handler, pauses for approval, blocks dependent steps after failures, and avoids persisting exception messages. This is not a sandbox and only trusted local functions may be registered.
+- `backend/app/tools/runtime.py`: deterministic in-process plan runner; checks authorization immediately before each registered handler, pauses for approval, blocks dependent steps after failures, and avoids persisting exception messages. This is not a sandbox and only trusted local functions may be registered.\n- `backend/app/tools/registry.py`: provider-facing model tool registry; derives JSON schemas from Pydantic argument models, validates model-supplied arguments, and delegates authorization to the central fail-closed tool policy. It executes only trusted application handlers and is not a sandbox.\n- `backend/app/tasks/worker.py`: bounded asynchronous task worker with a stoppable polling loop, lease heartbeats, cooperative handler cancellation on lease loss, and persisted task outcomes. Lease recovery is at-least-once, not exactly-once.
 - `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
 - `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
@@ -518,11 +518,11 @@ The following foundations have been committed and checked into the repository:
 
 ### Remaining blockers before a usable application
 
-- No continuously running background task worker or end-to-end model-driven agent loop; only the durable claim/lease primitives exist.
+- The lease-aware background worker runtime is implemented as a local library component; it is not yet wired into a managed service or the model-driven agent loop.
 - No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
-- No real tool executor or isolated coding/browser sandbox.
+- No isolated coding/browser sandbox; the model tool registry dispatches only trusted in-process application handlers.
 - No memory service or encrypted vault implementation.
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
-The next implementation sequence is a deterministic local task runner with a mock model, then read-only tool execution and event streaming. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
+The next implementation sequence is the end-to-end model-driven loop: connect the mock provider, preserve assistant tool-call/result messages, dispatch through the typed model tool registry and central authorization policy, and persist bounded execution checkpoints. Event streaming follows after the loop is tested. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
