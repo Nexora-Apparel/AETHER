@@ -16,6 +16,9 @@ from backend.app.orchestration.agent_loop import ModelAgentLoop
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_approvals import ApprovalStatus, SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
+from backend.app.persistence.sqlite_memory import (
+    MemoryKind, MemorySensitivity, SQLiteMemoryRepository,
+)
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.agent_handler import AgentTaskHandler
@@ -104,6 +107,65 @@ class AgentTaskHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome, TaskStatus.SUCCEEDED)
         self.assertEqual(saved.messages[-1].content[0].text, "Project summary ready.")
         self.assertIsNone(saved.pending_tool_call_id)
+
+    async def test_handler_injects_only_consented_memory_allowed_by_task_class(self):
+        public_task = self.tasks.create(
+            "Prepare a public project summary",
+            owner_id="owner-1",
+            data_class="public",
+        )
+        public_task = self.tasks.transition(
+            public_task.task_id, TaskStatus.PLANNING,
+            owner_id="owner-1", expected_version=0,
+        )
+        public_task = self.tasks.transition(
+            public_task.task_id, TaskStatus.RUNNING,
+            owner_id="owner-1", expected_version=1,
+        )
+        memory = SQLiteMemoryRepository(self.database, b"m" * 32)
+        memory.create(
+            owner_id="owner-1",
+            kind=MemoryKind.SEMANTIC,
+            sensitivity=MemorySensitivity.PUBLIC,
+            title="Public style preference",
+            content="Use short headings.",
+            source="user-approved",
+            provenance="Explicit user entry",
+            share_with_model=True,
+        )
+        memory.create(
+            owner_id="owner-1",
+            kind=MemoryKind.SEMANTIC,
+            sensitivity=MemorySensitivity.CONFIDENTIAL,
+            title="Private detail",
+            content="NEVER_SEND_PRIVATE_DETAIL",
+            source="user-approved",
+            provenance="Explicit user entry",
+            share_with_model=True,
+        )
+        memory.create(
+            owner_id="owner-1",
+            kind=MemoryKind.SEMANTIC,
+            sensitivity=MemorySensitivity.PUBLIC,
+            title="Local-only detail",
+            content="NEVER_SEND_LOCAL_ONLY",
+            source="user-approved",
+            provenance="Explicit user entry",
+            share_with_model=False,
+        )
+        provider = ScriptedProvider(final_response("Public summary."))
+        loop = ModelAgentLoop(provider, ModelToolRegistry(), model="test-model")
+        handler = AgentTaskHandler(
+            loop, self.checkpoints, model="test-model", memory_repository=memory
+        )
+        outcome = await handler(TaskExecutionContext(public_task, "owner-1"))
+        self.assertEqual(outcome, TaskStatus.SUCCEEDED)
+        user_message = provider.requests[0].messages[-1]
+        context_text = "".join(part.text for part in user_message.content if isinstance(part, TextPart))
+        self.assertIn("Use short headings.", context_text)
+        self.assertNotIn("NEVER_SEND_PRIVATE_DETAIL", context_text)
+        self.assertNotIn("NEVER_SEND_LOCAL_ONLY", context_text)
+        self.assertIn("Current task:", context_text)
 
     async def test_handler_passes_public_task_classification_to_provider(self):
         public_task = self.tasks.create(
