@@ -31,7 +31,7 @@ recovery codes offline; they are returned only once.
 
 | Method and path | Purpose |
 |---|---|
-| `POST /v1/tasks` | Create a task with a title and optional `data_class` (`public`, `internal`, or `confidential`; default `confidential`). |
+| `POST /v1/tasks` | Create a task with a title, optional encrypted `instruction` (up to 16 KiB), and optional `data_class` (`public`, `internal`, or `confidential`; default `confidential`). |
 | `GET /v1/tasks?limit=50&offset=0` | List the authenticated owner's tasks. |
 | `GET /v1/tasks/{task_id}` | Read one task and its status history. |
 | `POST /v1/tasks/{task_id}/cancel` | Cancel using `expected_version`; unconsumed approvals are revoked atomically. |
@@ -45,7 +45,7 @@ minute. Capacity/rate-limit rejection returns HTTP 429 with a `Retry-After`
 header. State-changing requests require the current task `expected_version`;
 stale versions return HTTP 409.
 
-Task classification is persisted and survives database restarts. Explicit `public` classification is the user's opt-in to public-only hosted model routing; AETHER does not automatically inspect task text to verify that label. Do not label personal or confidential content as public. Secret-classified content is not accepted as model input. Existing databases are migrated with the conservative `confidential` default.
+Task classification is persisted and survives database restarts. Explicit `public` classification is the user's opt-in to public-only hosted model routing; AETHER does not automatically inspect task text to verify that label. Do not label personal or confidential content as public. Secret-classified content is not accepted as model input. Existing databases are migrated with the conservative `confidential` default. The short task title remains plaintext list metadata; the optional full instruction is encrypted with AES-256-GCM in a separate owner-scoped table and is persisted before the task is moved from paused to queued. Supplying `instruction` requires `AETHER_CHECKPOINT_KEY`; if secure persistence is unavailable, the API rejects the request instead of queueing plaintext. The worker refuses title-only fallback if a task marked as requiring encrypted input has no instruction record.
 
 The event cursor is a zero-based index. Use the response's `next_index` as the
 next request's `after_index`. The SSE stream emits `task_event` records,
