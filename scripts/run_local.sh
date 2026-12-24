@@ -13,6 +13,11 @@ if [[ -z "${AETHER_BOOTSTRAP_TOKEN:-}" ]]; then
   exit 1
 fi
 
+if [[ "$AETHER_BOOTSTRAP_TOKEN" == REPLACE_* ]]; then
+  echo "Replace the template bootstrap token with a generated secret." >&2
+  exit 1
+fi
+
 if (( ${#AETHER_BOOTSTRAP_TOKEN} < 32 )); then
   echo "AETHER_BOOTSTRAP_TOKEN must be at least 32 characters." >&2
   exit 1
