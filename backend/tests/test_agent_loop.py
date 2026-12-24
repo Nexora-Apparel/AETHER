@@ -8,6 +8,7 @@ from backend.app.models.contracts import (
     ModelMessage,
     ModelProviderError,
     ModelResponse,
+    ProviderErrorKind,
     TextPart,
     TokenUsage,
     ToolCall,
@@ -151,9 +152,7 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_provider_errors_are_normalized_in_result(self):
         provider = ScriptedProvider(
             ModelProviderError(
-                kind=__import__(
-                    "backend.app.models.contracts", fromlist=["ProviderErrorKind"]
-                ).ProviderErrorKind.RATE_LIMIT,
+                kind=ProviderErrorKind.RATE_LIMIT,
                 message="quota",
                 retryable=True,
             )
