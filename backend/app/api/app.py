@@ -5,8 +5,10 @@ and durable task records. It does not execute agent plans or external tools yet.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import secrets
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepositor
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_users import SQLiteUserRepository, UserRecord
+from backend.app.tasks.worker import TaskWorker
 from backend.app.tasks.state import (
     InvalidTaskTransition,
     TaskRecord,
@@ -98,6 +101,7 @@ def create_app(
     database_path: str | Path | None = None,
     bootstrap_token: str | None = None,
     checkpoint_key: str | None = None,
+    worker: TaskWorker | None = None,
 ) -> FastAPI:
     db_path = database_path or os.environ.get("AETHER_DB_PATH", "data/aether.sqlite3")
     configured_bootstrap = bootstrap_token or os.environ.get("AETHER_BOOTSTRAP_TOKEN")
@@ -122,18 +126,34 @@ def create_app(
         else None
     )
 
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        if worker is None:
+            yield
+            return
+        stop_event = asyncio.Event()
+        worker_task = asyncio.create_task(worker.run_forever(stop_event))
+        app.state.worker_task = worker_task
+        try:
+            yield
+        finally:
+            stop_event.set()
+            await worker_task
+
     app = FastAPI(
         title="AETHER API",
         version="0.1.0",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.state.users = users
     app.state.sessions = sessions
     app.state.tasks = tasks
     app.state.approvals = approvals
     app.state.checkpoints = checkpoints
+    app.state.worker = worker
     app.state.bootstrap_token = configured_bootstrap
 
     @app.middleware("http")
