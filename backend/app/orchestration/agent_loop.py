@@ -1,0 +1,233 @@
+"""Bounded provider-neutral model/tool conversation loop.
+
+This is an in-process orchestration primitive, not a durable agent service.
+Callers must persist checkpoints before relying on restart recovery. Tools are
+dispatched only through ModelToolRegistry and its central authorization policy.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Sequence
+
+from backend.app.models.contracts import (
+    ModelMessage,
+    ModelProvider,
+    ModelProviderError,
+    ModelRequest,
+    TextPart,
+    TokenUsage,
+    validate_request_shape,
+)
+from backend.app.tools.policy import AuthorizationContext
+from backend.app.tools.registry import (
+    ModelToolExecutionResult,
+    ModelToolExecutionStatus,
+    ModelToolRegistry,
+)
+
+
+class AgentRunStatus(StrEnum):
+    COMPLETED = "completed"
+    APPROVAL_REQUIRED = "approval_required"
+    TOOL_LIMIT_REACHED = "tool_limit_reached"
+    TURN_LIMIT_REACHED = "turn_limit_reached"
+    PROVIDER_ERROR = "provider_error"
+    INVALID_PROVIDER_RESPONSE = "invalid_provider_response"
+    TOOL_FAILED = "tool_failed"
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunResult:
+    status: AgentRunStatus
+    messages: tuple[ModelMessage, ...]
+    final_text: str | None
+    pending_tool: ModelToolExecutionResult | None
+    tool_results: tuple[ModelToolExecutionResult, ...]
+    model_calls: int
+    tool_calls: int
+    usage: TokenUsage
+    error_kind: str | None = None
+
+
+class ModelAgentLoop:
+    def __init__(
+        self,
+        provider: ModelProvider,
+        tool_registry: ModelToolRegistry,
+        *,
+        model: str,
+        max_turns: int = 6,
+        max_tool_calls: int = 12,
+        max_tool_result_chars: int = 8000,
+        max_output_tokens: int = 1200,
+    ) -> None:
+        if not model.strip():
+            raise ValueError("model must not be empty")
+        if max_turns <= 0 or max_tool_calls <= 0 or max_tool_result_chars <= 0:
+            raise ValueError("agent limits must be positive")
+        if max_output_tokens <= 0:
+            raise ValueError("max_output_tokens must be positive")
+        self._provider = provider
+        self._tools = tool_registry
+        self._model = model
+        self._max_turns = max_turns
+        self._max_tool_calls = max_tool_calls
+        self._max_tool_result_chars = max_tool_result_chars
+        self._max_output_tokens = max_output_tokens
+
+    async def run(
+        self,
+        messages: Sequence[ModelMessage],
+        *,
+        authorization: AuthorizationContext,
+    ) -> AgentRunResult:
+        history = list(messages)
+        if not history:
+            raise ValueError("at least one conversation message is required")
+        results: list[ModelToolExecutionResult] = []
+        model_calls = 0
+        tool_calls_count = 0
+        input_tokens = 0
+        output_tokens = 0
+        cached_tokens = 0
+        provider_state = None
+
+        for _ in range(self._max_turns):
+            request = ModelRequest(
+                model=self._model,
+                messages=tuple(history),
+                tools=self._tools.definitions(),
+                max_output_tokens=self._max_output_tokens,
+                provider_state=provider_state,
+            )
+            validate_request_shape(request)
+            try:
+                response = await self._provider.generate(request)
+            except ModelProviderError as exc:
+                return self._result(
+                    AgentRunStatus.PROVIDER_ERROR, history, results, model_calls,
+                    tool_calls_count, input_tokens, output_tokens, cached_tokens,
+                    error_kind=exc.kind.value,
+                )
+            except Exception:
+                return self._result(
+                    AgentRunStatus.PROVIDER_ERROR, history, results, model_calls,
+                    tool_calls_count, input_tokens, output_tokens, cached_tokens,
+                    error_kind="unknown",
+                )
+
+            model_calls += 1
+            input_tokens += response.usage.input_tokens or 0
+            output_tokens += response.usage.output_tokens or 0
+            cached_tokens += response.usage.cached_input_tokens or 0
+            provider_state = response.provider_state
+
+            response_message = response.message
+            calls = response.tool_calls or (
+                response_message.tool_calls if response_message is not None else ()
+            )
+            if calls:
+                if response_message is not None and response_message.role.value != "assistant":
+                    return self._result(
+                        AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                        model_calls, tool_calls_count, input_tokens, output_tokens,
+                        cached_tokens, error_kind="assistant_tool_call_role_invalid",
+                    )
+                assistant_content = response_message.content if response_message else ()
+                history.append(ModelMessage(
+                    role=__import__(
+                        "backend.app.models.contracts", fromlist=["MessageRole"]
+                    ).MessageRole.ASSISTANT,
+                    content=assistant_content,
+                    tool_calls=tuple(calls),
+                ))
+                for call in calls:
+                    if tool_calls_count >= self._max_tool_calls:
+                        return self._result(
+                            AgentRunStatus.TOOL_LIMIT_REACHED, history, results,
+                            model_calls, tool_calls_count, input_tokens, output_tokens,
+                            cached_tokens,
+                        )
+                    tool_calls_count += 1
+                    result = await self._tools.execute(
+                        call, authorization=authorization
+                    )
+                    results.append(result)
+                    if result.status is ModelToolExecutionStatus.APPROVAL_REQUIRED:
+                        return self._result(
+                            AgentRunStatus.APPROVAL_REQUIRED, history, results,
+                            model_calls, tool_calls_count, input_tokens, output_tokens,
+                            cached_tokens, pending_tool=result,
+                        )
+                    clipped = result.content[:self._max_tool_result_chars]
+                    if len(result.content) > self._max_tool_result_chars:
+                        clipped += "\n[tool output truncated]"
+                    history.append(ModelMessage(
+                        role=__import__(
+                            "backend.app.models.contracts", fromlist=["MessageRole"]
+                        ).MessageRole.TOOL,
+                        content=(TextPart(clipped),),
+                        name=call.name,
+                        tool_call_id=call.call_id,
+                    ))
+                    if result.status is ModelToolExecutionStatus.FAILED:
+                        return self._result(
+                            AgentRunStatus.TOOL_FAILED, history, results,
+                            model_calls, tool_calls_count, input_tokens, output_tokens,
+                            cached_tokens,
+                        )
+                continue
+
+            if response_message is None or response_message.role.value != "assistant":
+                return self._result(
+                    AgentRunStatus.INVALID_PROVIDER_RESPONSE, history, results,
+                    model_calls, tool_calls_count, input_tokens, output_tokens,
+                    cached_tokens, error_kind="missing_assistant_message",
+                )
+            history.append(response_message)
+            final_text = "".join(
+                part.text for part in response_message.content
+                if isinstance(part, TextPart)
+            )
+            return self._result(
+                AgentRunStatus.COMPLETED, history, results, model_calls,
+                tool_calls_count, input_tokens, output_tokens, cached_tokens,
+                final_text=final_text,
+            )
+
+        return self._result(
+            AgentRunStatus.TURN_LIMIT_REACHED, history, results, model_calls,
+            tool_calls_count, input_tokens, output_tokens, cached_tokens,
+        )
+
+    @staticmethod
+    def _result(
+        status: AgentRunStatus,
+        messages: list[ModelMessage],
+        tool_results: list[ModelToolExecutionResult],
+        model_calls: int,
+        tool_calls: int,
+        input_tokens: int,
+        output_tokens: int,
+        cached_tokens: int,
+        *,
+        final_text: str | None = None,
+        pending_tool: ModelToolExecutionResult | None = None,
+        error_kind: str | None = None,
+    ) -> AgentRunResult:
+        return AgentRunResult(
+            status=status,
+            messages=tuple(messages),
+            final_text=final_text,
+            pending_tool=pending_tool,
+            tool_results=tuple(tool_results),
+            model_calls=model_calls,
+            tool_calls=tool_calls,
+            usage=TokenUsage(
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cached_input_tokens=cached_tokens,
+            ),
+            error_kind=error_kind,
+        )
