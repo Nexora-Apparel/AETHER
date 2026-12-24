@@ -83,6 +83,10 @@ class ModelAgentLoop:
         self._max_output_tokens = max_output_tokens
         self._approval_repository = approval_repository
 
+    @property
+    def model(self) -> str:
+        return self._model
+
     async def run(
         self,
         messages: Sequence[ModelMessage],
@@ -247,6 +251,7 @@ class ModelAgentLoop:
                             AgentRunStatus.APPROVAL_REQUIRED, history, results,
                             model_calls, tool_calls_count, input_tokens, output_tokens,
                             cached_tokens, pending_tool=result, approval_id=approval_id,
+                            provider_state=provider_state,
                         )
                     clipped = result.content[:self._max_tool_result_chars]
                     if len(result.content) > self._max_tool_result_chars:
