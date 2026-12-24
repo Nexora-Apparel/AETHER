@@ -87,6 +87,7 @@
     $("#auth-view").classList.add("hidden");
     $("#app-view").classList.remove("hidden");
     $("#logout").classList.remove("hidden");
+    $("#new-recovery").classList.remove("hidden");
     $("#connection").textContent = "AUTHENTICATED · LOCAL API";
     refreshTasks();
     refreshMemory();
@@ -96,6 +97,7 @@
     $("#auth-view").classList.remove("hidden");
     $("#app-view").classList.add("hidden");
     $("#logout").classList.add("hidden");
+    $("#new-recovery").classList.add("hidden");
     $("#connection").textContent = "LOCAL CONTROL PANEL";
   }
 
@@ -122,6 +124,29 @@
     }
   });
 
+  $("#recover-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setError("#recover-error", "");
+    try {
+      const email = String(form.get("email")).trim();
+      const newPassword = String(form.get("new_password"));
+      await api("/v1/auth/recover", {
+        method: "POST",
+        body: JSON.stringify({
+          email,
+          recovery_code: String(form.get("recovery_code")).trim(),
+          new_password: newPassword,
+        }),
+      });
+      event.currentTarget.reset();
+      toast("Password reset. Sign-in sessions were revoked.");
+      await login(email, newPassword);
+    } catch (error) {
+      setError("#recover-error", error.message);
+    }
+  });
+
   const recoveryDialog = $("#recovery-dialog");
   recoveryDialog.addEventListener("cancel", (event) => event.preventDefault());
   $("#copy-recovery").addEventListener("click", async () => {
@@ -134,6 +159,17 @@
     }
   });
   $("#close-recovery").addEventListener("click", () => recoveryDialog.close());
+
+  $("#new-recovery").addEventListener("click", async () => {
+    if (!window.confirm("Generate new recovery codes? All previously unused recovery codes will stop working.")) return;
+    try {
+      const data = await api("/v1/auth/recovery-codes", { method: "POST" });
+      $("#recovery-codes").textContent = (data.recovery_codes || []).join("\\n");
+      recoveryDialog.showModal();
+    } catch (error) {
+      toast(error.message);
+    }
+  });
 
   $("#bootstrap-form").addEventListener("submit", async (event) => {
     event.preventDefault();
