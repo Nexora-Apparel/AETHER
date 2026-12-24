@@ -288,6 +288,23 @@ class SQLiteApprovalRepository:
             )
         return cursor.rowcount == 1
 
+    def revoke_for_task(self, task_id: str, *, owner_id: str) -> int:
+        """Invalidate all unconsumed approvals after task cancellation."""
+        with self._connection() as connection:
+            cursor = connection.execute(
+                """UPDATE tool_approvals SET status = ?
+                   WHERE task_id = ? AND owner_id = ?
+                     AND status IN (?, ?)""",
+                (
+                    ApprovalStatus.REJECTED.value,
+                    task_id,
+                    owner_id,
+                    ApprovalStatus.PENDING.value,
+                    ApprovalStatus.APPROVED.value,
+                ),
+            )
+        return cursor.rowcount
+
     def consume(
         self,
         task_id: str,
