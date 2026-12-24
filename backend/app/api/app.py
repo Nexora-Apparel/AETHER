@@ -16,8 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.models.contracts import MessageRole, TextPart
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
+from backend.app.orchestration.serialization import ConversationSerializationError
 from backend.app.persistence.sqlite_approvals import ApprovalConflict, ApprovalStatus, SQLiteApprovalRepository
-from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository, decode_checkpoint_key
+from backend.app.persistence.sqlite_checkpoints import CheckpointError, SQLiteCheckpointRepository, decode_checkpoint_key
 from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_users import SQLiteUserRepository, UserRecord
@@ -206,6 +207,15 @@ def create_app(
             )
         return user, session
 
+    def load_owner_checkpoint(store, task_id: str, owner_id: str):
+        try:
+            return store.load(task_id, owner_id=owner_id)
+        except (CheckpointError, ConversationSerializationError, ValueError):
+            raise HTTPException(
+                status_code=409,
+                detail="Encrypted task state failed integrity or schema validation",
+            ) from None
+
     @app.get("/healthz")
     def health():
         return {"status": "ok"}
@@ -377,7 +387,7 @@ def create_app(
         checkpoint_store = request.app.state.checkpoints
         if checkpoint_store is None:
             raise HTTPException(status_code=503, detail="Encrypted checkpoint key is not configured")
-        checkpoint = checkpoint_store.load(task_id, owner_id=user.user_id)
+        checkpoint = load_owner_checkpoint(checkpoint_store, task_id, user.user_id)
         if checkpoint is None:
             raise HTTPException(status_code=404, detail="Task result is unavailable")
         final_messages = [
