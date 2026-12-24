@@ -10,7 +10,7 @@ from backend.app.persistence.sqlite_approvals import (
     SQLiteApprovalRepository,
 )
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
-from backend.app.tasks.state import TaskStatus
+from backend.app.tasks.state import TaskStatus, TaskVersionConflict
 
 
 class SQLiteApprovalRepositoryTests(unittest.TestCase):
@@ -165,7 +165,7 @@ class SQLiteApprovalRepositoryTests(unittest.TestCase):
             self.task.task_id, owner_id="owner-a", tool_name="publish",
             call_id="atomic-approve", arguments=self.arguments, now=self.now,
         )
-        with self.assertRaises(Exception):
+        with self.assertRaises(TaskVersionConflict):
             self.approvals.approve_and_requeue(
                 pending.approval_id,
                 task_id=self.task.task_id,
