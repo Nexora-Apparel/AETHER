@@ -123,8 +123,8 @@ class TaskWorker:
             }
             if target not in allowed:
                 raise ValueError("handler returned a non-terminal or unsupported task status")
-            self._transition(claim, target, "trusted task handler completed")
-            return allowed[target]
+            updated = self._transition(claim, target, "trusted task handler completed")
+            return allowed[target] if updated is not None else WorkerOutcome.LEASE_LOST
         except asyncio.CancelledError:
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
@@ -135,10 +135,12 @@ class TaskWorker:
             raise
         except Exception:
             try:
-                self._transition(claim, TaskStatus.FAILED, "task handler failed")
-            except TaskLeaseError:
+                updated = self._transition(
+                    claim, TaskStatus.FAILED, "task handler failed"
+                )
+            except (TaskLeaseError, RuntimeError):
                 return WorkerOutcome.LEASE_LOST
-            return WorkerOutcome.FAILED
+            return WorkerOutcome.FAILED if updated is not None else WorkerOutcome.LEASE_LOST
         finally:
             if not heartbeat.done():
                 heartbeat.cancel()
