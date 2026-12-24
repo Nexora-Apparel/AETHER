@@ -316,7 +316,7 @@ Implemented local API surface (all task/result/approval routes require an authen
 - `GET /v1/tasks/{task_id}/approvals`.
 - `POST /v1/tasks/{task_id}/approvals/{approval_id}/approve` and `/reject`.
 - `GET /v1/tasks/{task_id}/result` — completed result from the owner's encrypted checkpoint.
-- Authenticated SSE event streaming, memory, vault, and upload endpoints are planned, not implemented; paginated event polling is implemented.
+- Authenticated paginated event polling and bounded SSE streaming are implemented. Memory, vault, and upload endpoints remain planned.
 
 All endpoints require ownership checks, schema validation, rate limiting, and audit events. Streaming uses authenticated, resumable task event delivery; do not place long-running work inside a single HTTP request.
 
