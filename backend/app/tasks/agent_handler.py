@@ -99,6 +99,7 @@ class AgentTaskHandler:
             result.pending_tool.call_id
             if result.status is AgentRunStatus.APPROVAL_REQUIRED
             and result.pending_tool is not None
+            and result.approval_id is not None
             else None
         )
         self._checkpoints.save(
