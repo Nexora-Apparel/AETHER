@@ -67,6 +67,7 @@ class MemoryApiTests(unittest.TestCase):
             "source": "user-approved",
             "provenance": "User entered this memory explicitly.",
             "share_with_model": True,
+            "retention_days": None,
             "expected_version": 0,
         }
         updated = self.client.put(
