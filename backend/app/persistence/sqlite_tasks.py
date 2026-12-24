@@ -80,6 +80,7 @@ class SQLiteTaskRepository:
                     task_id TEXT PRIMARY KEY,
                     owner_id TEXT NOT NULL,
                     title TEXT NOT NULL,
+                    data_class TEXT NOT NULL DEFAULT 'confidential',
                     status TEXT NOT NULL,
                     version INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
@@ -106,20 +107,29 @@ class SQLiteTaskRepository:
                 CREATE INDEX IF NOT EXISTS idx_task_leases_expiry
                     ON task_leases(expires_at);
             """)
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
+            }
+            if "data_class" not in columns:
+                connection.execute(
+                    "ALTER TABLE tasks ADD COLUMN data_class TEXT NOT NULL DEFAULT 'confidential'"
+                )
 
-    def create(self, title: str, *, owner_id: str) -> TaskRecord:
+    def create(
+        self, title: str, *, owner_id: str, data_class: str = "confidential"
+    ) -> TaskRecord:
         if not owner_id.strip():
             raise ValueError("owner_id must not be empty")
-        task = TaskRecord.create(title)
+        task = TaskRecord.create(title, data_class=data_class)
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """INSERT INTO tasks
-                   (task_id, owner_id, title, status, version, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (task_id, owner_id, title, data_class, status, version, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    task.task_id, owner_id, task.title, task.status.value, task.version,
-                    task.created_at.isoformat(), task.updated_at.isoformat(),
+                    task.task_id, owner_id, task.title, task.data_class, task.status.value,
+                    task.version, task.created_at.isoformat(), task.updated_at.isoformat(),
                 ),
             )
             self._insert_event(connection, task.events[0])
@@ -132,6 +142,7 @@ class SQLiteTaskRepository:
         owner_id: str,
         max_active_tasks: int = 10,
         max_created_per_minute: int = 5,
+        data_class: str = "confidential",
         now: datetime | None = None,
     ) -> TaskRecord:
         """Atomically enforce per-owner queue and submission limits."""
@@ -160,14 +171,14 @@ class SQLiteTaskRepository:
             ).fetchone()[0]
             if recent_count >= max_created_per_minute:
                 raise TaskCapacityExceeded("task submission rate limit reached")
-            task = TaskRecord.create(title)
+            task = TaskRecord.create(title, data_class=data_class)
             connection.execute(
                 """INSERT INTO tasks
-                   (task_id, owner_id, title, status, version, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                   (task_id, owner_id, title, data_class, status, version, created_at, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
-                    task.task_id, owner_id, task.title, task.status.value, task.version,
-                    task.created_at.isoformat(), task.updated_at.isoformat(),
+                    task.task_id, owner_id, task.title, task.data_class, task.status.value,
+                    task.version, task.created_at.isoformat(), task.updated_at.isoformat(),
                 ),
             )
             self._insert_event(connection, task.events[0])
@@ -396,7 +407,8 @@ class SQLiteTaskRepository:
             occurred_at=datetime.fromisoformat(item["occurred_at"]), reason=item["reason"],
         ) for item in event_rows)
         return TaskRecord(
-            task_id=row["task_id"], title=row["title"], status=TaskStatus(row["status"]),
+            task_id=row["task_id"], title=row["title"], data_class=row["data_class"],
+            status=TaskStatus(row["status"]),
             version=row["version"], created_at=datetime.fromisoformat(row["created_at"]),
             updated_at=datetime.fromisoformat(row["updated_at"]), events=events,
         )
