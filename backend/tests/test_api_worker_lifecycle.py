@@ -9,7 +9,9 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from backend.app.api.app import create_app
+from backend.app.persistence.sqlite_checkpoints import decode_checkpoint_key, generate_checkpoint_key
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.tasks.factory import build_mock_worker
 from backend.app.tasks.state import TaskStatus
 from backend.app.tasks.worker import TaskWorker, WorkerConfig
 
@@ -76,6 +78,42 @@ class ApiWorkerLifecycleTests(unittest.TestCase):
                     break
                 time.sleep(0.05)
             self.assertEqual(loaded.json()["status"], "succeeded")
+
+    def test_mock_agent_result_is_available_through_authenticated_api(self):
+        encoded_key = generate_checkpoint_key()
+        worker = build_mock_worker(
+            self.database,
+            decode_checkpoint_key(encoded_key),
+            worker_id="api-mock-worker",
+            mock_response="Completed locally without external inference.",
+        )
+        app = create_app(
+            database_path=self.database,
+            bootstrap_token=self.bootstrap_token,
+            checkpoint_key=encoded_key,
+            worker=worker,
+        )
+        with TestClient(app) as client:
+            headers = self.create_owner(client)
+            created = client.post(
+                "/v1/tasks", headers=headers, json={"title": "Return a local result"}
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            task_id = created.json()["task_id"]
+            result = None
+            for _ in range(60):
+                result = client.get(
+                    f"/v1/tasks/{task_id}/result", headers=headers
+                )
+                if result.status_code == 200:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(
+                result.json()["result"],
+                "Completed locally without external inference.",
+            )
+            self.assertEqual(result.json()["status"], "succeeded")
 
     def test_api_shutdown_cancels_active_worker_and_pauses_task(self):
         started = threading.Event()
