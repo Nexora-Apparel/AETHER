@@ -530,4 +530,4 @@ The following foundations have been committed and checked into the repository:
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
-The next implementation sequence is durable orchestration integration: persist model conversation checkpoints and pending approvals, connect the agent loop to worker execution, then add authenticated task event streaming. The model loop is currently in-process and does not yet survive a process restart. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
+The next implementation sequence is durable orchestration integration: connect the typed encrypted checkpoint store to worker execution, add persistent approval records and API approval endpoints, then add authenticated task event streaming. The model loop is currently in-process and does not yet survive a process restart. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
