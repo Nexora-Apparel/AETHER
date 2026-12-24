@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -23,10 +24,16 @@ class ControlPanelTests(unittest.TestCase):
                 self.assertEqual(page.headers["x-frame-options"], "DENY")
                 script = client.get("/static/app.js")
                 style = client.get("/static/style.css")
+                manifest = client.get("/static/manifest.webmanifest")
+                worker = client.get("/sw.js")
                 self.assertEqual(script.status_code, 200)
                 self.assertIn("sessionStorage", script.text)
                 self.assertEqual(style.status_code, 200)
                 self.assertIn("max-width:720px", style.text)
+                self.assertEqual(json.loads(manifest.text)["display"], "standalone")
+                self.assertEqual(worker.status_code, 200)
+                self.assertEqual(worker.headers["service-worker-allowed"], "/")
+                self.assertIn('url.pathname.startsWith("/v1/")', worker.text)
 
     def test_control_panel_does_not_expose_api_documentation(self):
         with tempfile.TemporaryDirectory() as directory:
