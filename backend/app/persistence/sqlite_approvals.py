@@ -206,6 +206,9 @@ class SQLiteApprovalRepository:
         approval_id: str,
         *,
         owner_id: str,
+        tool_name: str,
+        call_id: str,
+        arguments: Mapping[str, Any],
         now: datetime | None = None,
     ) -> ApprovalRecord | None:
         current = now or datetime.now(timezone.utc)
@@ -221,6 +224,12 @@ class SQLiteApprovalRepository:
             ).fetchone()
             if row is None:
                 return None
+            if (
+                row["tool_name"] != tool_name
+                or row["call_id"] != call_id
+                or row["arguments_digest"] != _arguments_digest(arguments)
+            ):
+                raise ApprovalConflict("approval does not match the exact tool call and arguments")
             if row["status"] == ApprovalStatus.APPROVED.value:
                 if current >= datetime.fromisoformat(row["expires_at"]):
                     connection.execute(
