@@ -12,6 +12,7 @@ from backend.app.orchestration.agent_loop import ModelAgentLoop
 from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
+from backend.app.persistence.sqlite_memory import SQLiteMemoryRepository
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
 from backend.app.tasks.agent_handler import AgentTaskHandler
@@ -42,6 +43,7 @@ def build_agent_worker(
     checkpoints = AgentCheckpointStore(
         SQLiteCheckpointRepository(database_path, checkpoint_key)
     )
+    memory = SQLiteMemoryRepository(database_path, checkpoint_key)
     operations = SQLiteToolOperationRepository(database_path, checkpoint_key)
     tools = ModelToolRegistry(operation_repository=operations)
     register_builtin_tools(tools)
@@ -54,7 +56,9 @@ def build_agent_worker(
         approval_repository=approvals,
         operation_repository=operations,
     )
-    handler = AgentTaskHandler(loop, checkpoints, model=model)
+    handler = AgentTaskHandler(
+        loop, checkpoints, model=model, memory_repository=memory
+    )
     return TaskWorker(tasks, handler, WorkerConfig(worker_id=worker_id))
 
 
