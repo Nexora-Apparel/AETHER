@@ -105,12 +105,12 @@ class ModelToolRegistry:
         accepts_context: bool = False,
     ) -> None:
         if spec.risk is not ToolRisk.READ_ONLY:
-            if self._operation_repository is None:
-                raise ValueError("write-capable tools require a durable operation ledger")
             if not spec.supports_idempotency_key:
                 raise ValueError("write-capable tools must declare idempotency-key support")
             if not accepts_context:
                 raise ValueError("write-capable tools must accept ToolExecutionContext")
+            if self._operation_repository is None:
+                raise ValueError("write-capable tools require a durable operation ledger")
         if not _TOOL_NAME.fullmatch(spec.name):
             raise ValueError("tool name must be lowercase snake_case, at most 64 characters")
         if spec.name in self._tools:
