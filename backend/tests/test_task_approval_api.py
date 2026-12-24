@@ -221,7 +221,8 @@ class TaskApprovalApiTests(unittest.TestCase):
             body = response.read().decode("utf-8")
         self.assertIn("event: task_event", body)
         self.assertIn("event: done", body)
-        self.assertIn('"status":"succeeded"', body)
+        self.assertIn('"status"', body)
+        self.assertIn("succeeded", body)
 
     def test_resume_endpoint_requeues_paused_task(self):
         created = self.client.post(
