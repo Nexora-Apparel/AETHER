@@ -492,7 +492,7 @@ def create_app(
                     )
                     cursor += 1
                 if task.status in {TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED}:
-                    yield f"event: done\ndata: {json.dumps({'task_id': task_id, 'status': task.status.value})}\n\n"
+                    yield f"event: done\ndata: {json.dumps({'task_id': task_id, 'status': task.status.value}, separators=(',', ':'))}\n\n"
                     return
                 now = asyncio.get_running_loop().time()
                 if now - started >= 300:
