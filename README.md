@@ -20,7 +20,7 @@ A provider-neutral autonomous personal AI agent project built around durable tas
 - Fail-closed tool authorization policy and a deterministic in-process plan runner that requires explicit approval for non-read-only actions.
 - Automated Python compile and unit-test workflow.
 
-The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. Atomic worker-lease primitives exist, but a continuously running background worker and end-to-end model-driven agent loop are not implemented. The in-process tool runtime is not an OS/container sandbox and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
+The FastAPI application and initial account/task endpoints are implemented, but are not production-ready. The lease-aware worker is a local library component; it is not yet deployed as a managed service or connected to the model-driven agent loop. The in-process tool runtime and model tool registry are not OS/container sandboxes and must only host trusted registered functions. Production database integration, native OpenAI/Anthropic/Gemini adapters, Android application, encrypted vault, and isolated tool execution sandbox are **not implemented yet**. SQLite stores users, login/recovery throttles, recovery-code digests, sessions, tasks, and task events for local single-instance development only.
 
 ## Hard operating constraint: ₦0
 
