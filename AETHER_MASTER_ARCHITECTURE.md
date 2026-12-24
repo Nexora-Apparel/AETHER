@@ -488,7 +488,7 @@ This is the target structure, not a requirement to create every directory before
 6. Add the first read-only tool and end-to-end task test.
 7. Design vault cryptography and recovery before accepting private uploads.
 
-**Current implementation status:** architecture baseline only. No backend, Android application, model provider, database, or vault is claimed to be implemented by this document.
+**Current implementation status:** the backend now has initial model contracts, an offline mock provider, a standard-library OpenAI-compatible adapter, task orchestration primitives, local SQLite persistence, account/session primitives, and an initial FastAPI account/task API. It remains an early development build; no Android application, real tool executor, encrypted vault, production database, or production deployment is claimed.
 
 
 ## 20. Current implementation snapshot (2026-12-24)
@@ -505,22 +505,22 @@ The following foundations have been committed and checked into the repository:
 - `backend/app/identity/passwords.py`: versioned scrypt password hashing and constant-time verification.
 - `backend/app/identity/sessions.py`: high-entropy opaque session token issuance, digesting, and expiry checks.
 - `backend/app/persistence/sqlite_sessions.py`: hashed session persistence, atomic token rotation, per-session revocation, and owner-wide revocation.
-- `backend/app/persistence/sqlite_users.py`: local account records, scrypt verifier checks, persistent per-identity login lockouts, one-time recovery codes, password reset, and atomic session invalidation after recovery.
+- `backend/app/persistence/sqlite_users.py`: local account records, scrypt verifier checks, persistent per-identity and client-IP login throttles, recovery-attempt throttling, one-time recovery codes, password reset, and atomic session invalidation after recovery.
+- `backend/app/api/app.py`: initial FastAPI API for guarded first-account bootstrap, login, atomic session refresh/logout, recovery-code rotation and password recovery, and owner-scoped task create/list/read/cancel.
 - `backend/app/tools/policy.py`: fail-closed authorization decisions; this policy layer does not execute tools.
 - `backend/tests/`: automated tests for contracts, registry, mock provider, adapter mapping, task state, and tool authorization.
 - `.github/workflows/python-tests.yml`: compile and standard-library unit tests on GitHub Actions.
 - `docs/ZERO_BUDGET_OPERATING_PLAN.md`: enforceable design constraints for free-tier routing, quotas, storage, and service failures.
 
-**Verified CI:** GitHub Actions run [51589429568](https://github.com/Nexora-Apparel/AETHER/actions/runs/51589429568) completed successfully on Python 3.11. It compiled the backend and ran **66 unit tests**, all passing.
+**Verified CI:** GitHub Actions run [51590556428](https://github.com/Nexora-Apparel/AETHER/actions/runs/51590556428) completed successfully on Python 3.11. It compiled the backend and ran **78 unit tests**, all passing.
 
 ### Remaining blockers before a usable application
 
-- No FastAPI application or authentication flow.
-- No database-backed task/event persistence or worker.
+- No durable background task worker or agent execution loop.
 - No provider-specific adapter for native OpenAI Responses, Anthropic, or Gemini APIs.
 - No real tool executor or isolated coding/browser sandbox.
 - No memory service or encrypted vault implementation.
 - No Android client.
 - No production deployment or verified always-free hosting plan.
 
-The next implementation sequence is a minimal authenticated API around the existing task and session repositories, with persistent login throttling and account recovery designed before public exposure. SQLite remains a local single-instance development backend; PostgreSQL and hosting are production decisions and must not introduce a paid dependency.
+The next implementation sequence is a deterministic local task runner with a mock model, then read-only tool execution and event streaming. The current API is development-only. SQLite remains a local single-instance backend; production database and hosting decisions must not introduce a paid dependency.
