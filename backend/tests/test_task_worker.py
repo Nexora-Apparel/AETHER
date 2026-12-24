@@ -106,6 +106,36 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(executions, ["ran"])
 
+    async def test_shutdown_cancels_active_handler_and_pauses_task(self):
+        task = self.repository.create("long-running task", owner_id="owner-1")
+        stop_event = asyncio.Event()
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def handler(_):
+            started.set()
+            try:
+                await asyncio.sleep(5)
+                return TaskStatus.SUCCEEDED
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        worker = TaskWorker(
+            self.repository,
+            handler,
+            WorkerConfig("worker-a", heartbeat_interval=0.02, lease_ttl=timedelta(seconds=1)),
+        )
+        runner = asyncio.create_task(
+            worker.run_forever(stop_event, idle_poll_interval=0.01)
+        )
+        await asyncio.wait_for(started.wait(), timeout=1)
+        stop_event.set()
+        await asyncio.wait_for(runner, timeout=1)
+        saved = self.repository.get(task.task_id, owner_id="owner-1")
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(saved.status, TaskStatus.PAUSED)
+
     def test_worker_config_rejects_heartbeat_longer_than_lease(self):
         with self.assertRaisesRegex(ValueError, "shorter"):
             WorkerConfig("worker-a", lease_ttl=timedelta(seconds=1), heartbeat_interval=1)
