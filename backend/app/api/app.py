@@ -1,0 +1,297 @@
+"""AETHER's initial authenticated HTTP API.
+
+The API currently manages account bootstrap, opaque sessions, recovery codes,
+and durable task records. It does not execute agent plans or external tools yet.
+"""
+from __future__ import annotations
+
+import os
+import secrets
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.app.persistence.sqlite_sessions import SQLiteSessionRepository, SessionRecord
+from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
+from backend.app.persistence.sqlite_users import SQLiteUserRepository, UserRecord
+from backend.app.tasks.state import (
+    InvalidTaskTransition,
+    TaskRecord,
+    TaskStatus,
+    TaskVersionConflict,
+)
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class BootstrapInput(StrictModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class LoginInput(StrictModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class RecoveryInput(StrictModel):
+    email: str = Field(min_length=3, max_length=254)
+    recovery_code: str = Field(min_length=20, max_length=128)
+    new_password: str = Field(min_length=1, max_length=1024)
+
+
+class CreateTaskInput(StrictModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class CancelTaskInput(StrictModel):
+    expected_version: int = Field(ge=0)
+
+
+class IdentityContext(BaseModel):
+    user_id: str
+    email: str
+    session_id: str
+
+
+def _task_payload(task: TaskRecord) -> dict[str, Any]:
+    return {
+        "task_id": task.task_id,
+        "title": task.title,
+        "status": task.status.value,
+        "version": task.version,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+        "events": [
+            {
+                "event_id": event.event_id,
+                "from_status": event.from_status.value if event.from_status else None,
+                "to_status": event.to_status.value,
+                "occurred_at": event.occurred_at,
+                "reason": event.reason,
+            }
+            for event in task.events
+        ],
+    }
+
+
+def create_app(
+    *,
+    database_path: str | Path | None = None,
+    bootstrap_token: str | None = None,
+) -> FastAPI:
+    db_path = database_path or os.environ.get("AETHER_DB_PATH", "data/aether.sqlite3")
+    configured_bootstrap = bootstrap_token or os.environ.get("AETHER_BOOTSTRAP_TOKEN")
+    if configured_bootstrap is not None and len(configured_bootstrap) < 32:
+        raise ValueError("AETHER_BOOTSTRAP_TOKEN must contain at least 32 characters")
+
+    users = SQLiteUserRepository(db_path)
+    sessions = SQLiteSessionRepository(db_path)
+    tasks = SQLiteTaskRepository(db_path)
+
+    app = FastAPI(
+        title="AETHER API",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.users = users
+    app.state.sessions = sessions
+    app.state.tasks = tasks
+    app.state.bootstrap_token = configured_bootstrap
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def sanitized_validation_error(request: Request, exc: RequestValidationError):
+        # Pydantic errors can include the submitted input; never echo passwords
+        # or recovery codes back in validation responses.
+        errors = [
+            {
+                "loc": list(error.get("loc", ())),
+                "msg": error.get("msg", "Invalid request"),
+                "type": error.get("type", "value_error"),
+            }
+            for error in exc.errors()
+        ]
+        return JSONResponse(status_code=422, content={"detail": errors})
+
+    def require_identity(
+        request: Request,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> tuple[UserRecord, SessionRecord]:
+        if not authorization or not authorization.startswith("Bearer "):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        raw_token = authorization[7:].strip()
+        session = request.app.state.sessions.verify(raw_token)
+        if session is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired session",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        user = request.app.state.users.get_by_id(session.owner_id)
+        if user is None or user.disabled_at is not None:
+            request.app.state.sessions.revoke(
+                session.session_id,
+                owner_id=session.owner_id,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired session",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        return user, session
+
+    @app.get("/healthz")
+    def health():
+        return {"status": "ok"}
+
+    @app.post("/v1/auth/bootstrap", status_code=status.HTTP_201_CREATED)
+    def bootstrap(payload: BootstrapInput, request: Request):
+        configured = request.app.state.bootstrap_token
+        supplied = request.headers.get("x-aether-bootstrap-token", "")
+        if configured is None or not secrets.compare_digest(supplied, configured):
+            raise HTTPException(status_code=403, detail="Bootstrap is unavailable")
+        try:
+            user, recovery_codes = request.app.state.users.bootstrap_first_user(
+                payload.email,
+                payload.password,
+            )
+        except ValueError as exc:
+            message = str(exc)
+            code = 409 if "already been created" in message else 400
+            raise HTTPException(status_code=code, detail=message) from None
+        return {
+            "user_id": user.user_id,
+            "email": user.email,
+            "recovery_codes": list(recovery_codes),
+            "warning": "Save these recovery codes offline. They are shown only once.",
+        }
+
+    @app.post("/v1/auth/login")
+    def login(payload: LoginInput, request: Request):
+        client_ip = request.client.host if request.client else None
+        user = request.app.state.users.authenticate(
+            payload.email,
+            payload.password,
+            client_ip=client_ip,
+        )
+        if user is None:
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        issued = request.app.state.sessions.create(
+            owner_id=user.user_id,
+            ttl=timedelta(hours=12),
+        )
+        return {
+            "access_token": issued.raw_token,
+            "token_type": "bearer",
+            "expires_at": issued.expires_at,
+            "user": {"user_id": user.user_id, "email": user.email},
+        }
+
+    @app.post("/v1/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
+    def logout(
+        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
+        request: Request,
+    ):
+        user, session = identity
+        request.app.state.sessions.revoke(session.session_id, owner_id=user.user_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/v1/auth/recovery-codes")
+    def recovery_codes(
+        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
+        request: Request,
+    ):
+        user, _ = identity
+        codes = request.app.state.users.issue_recovery_codes(user.user_id)
+        return {
+            "recovery_codes": list(codes),
+            "warning": "Save these codes offline. They are shown only once.",
+        }
+
+    @app.post("/v1/auth/recover")
+    def recover(payload: RecoveryInput, request: Request):
+        client_ip = request.client.host if request.client else None
+        recovered = request.app.state.users.reset_password_with_recovery(
+            payload.email,
+            payload.recovery_code,
+            payload.new_password,
+            client_ip=client_ip,
+        )
+        if not recovered:
+            raise HTTPException(status_code=400, detail="Recovery could not be completed")
+        return {"recovered": True, "sessions_revoked": True}
+
+    @app.post("/v1/tasks", status_code=status.HTTP_201_CREATED)
+    def create_task(
+        payload: CreateTaskInput,
+        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
+        request: Request,
+    ):
+        user, _ = identity
+        try:
+            task = request.app.state.tasks.create(payload.title, owner_id=user.user_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+        return _task_payload(task)
+
+    @app.get("/v1/tasks/{task_id}")
+    def get_task(
+        task_id: str,
+        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
+        request: Request,
+    ):
+        user, _ = identity
+        task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return _task_payload(task)
+
+    @app.post("/v1/tasks/{task_id}/cancel")
+    def cancel_task(
+        task_id: str,
+        payload: CancelTaskInput,
+        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
+        request: Request,
+    ):
+        user, _ = identity
+        try:
+            task = request.app.state.tasks.transition(
+                task_id,
+                TaskStatus.CANCELLED,
+                owner_id=user.user_id,
+                expected_version=payload.expected_version,
+                reason="cancelled by user",
+            )
+        except TaskVersionConflict:
+            raise HTTPException(status_code=409, detail="Task version conflict") from None
+        except InvalidTaskTransition:
+            raise HTTPException(status_code=409, detail="Task cannot be cancelled in its current state") from None
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        return _task_payload(task)
+
+    return app
+
+
+app = create_app()
