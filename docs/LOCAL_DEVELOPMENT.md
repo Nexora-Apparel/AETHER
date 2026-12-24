@@ -166,6 +166,29 @@ is not an OS/container sandbox and is safe only with trusted registered handlers
 SQLite remains single-instance local storage; do not run multiple independent
 worker processes against this design as if it were distributed coordination.
 
+## Encrypted agent checkpoints
+
+The optional checkpoint repository uses AES-256-GCM through the maintained
+`cryptography` package. Conversation payloads are encrypted before SQLite
+storage, and task ID, owner ID, and checkpoint version are authenticated as
+associated data. The key is never written to the database.
+
+Generate a key locally after installing the project:
+
+```bash
+python -c "from backend.app.persistence.sqlite_checkpoints import generate_checkpoint_key; print(generate_checkpoint_key())"
+```
+
+Place the generated value in the ignored local `.env` file as
+`AETHER_CHECKPOINT_KEY`. Keep a separate offline backup of this key. If it is
+lost, encrypted checkpoints cannot be decrypted; there is no provider-side
+recovery. Never commit the key, include it in screenshots, or send it in chat.
+Do not enable checkpoint persistence until the key has been backed up safely.
+
+The repository is currently a persistence primitive and is not yet wired into
+the task worker or HTTP API. Key rotation and user-facing recovery workflows
+remain outstanding.
+
 ## Android / Termux notes
 
 Termux can host the Python backend on the same Android device without root or a
