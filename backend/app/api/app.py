@@ -9,7 +9,7 @@ import os
 import secrets
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
@@ -239,8 +239,8 @@ def create_app(
 
     @app.post("/v1/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     def logout(
-        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
         request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, session = identity
         request.app.state.sessions.revoke(session.session_id, owner_id=user.user_id)
@@ -248,8 +248,8 @@ def create_app(
 
     @app.post("/v1/auth/recovery-codes")
     def recovery_codes(
-        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
         request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, _ = identity
         codes = request.app.state.users.issue_recovery_codes(user.user_id)
@@ -274,8 +274,8 @@ def create_app(
     @app.post("/v1/tasks", status_code=status.HTTP_201_CREATED)
     def create_task(
         payload: CreateTaskInput,
-        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
         request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, _ = identity
         try:
@@ -286,10 +286,10 @@ def create_app(
 
     @app.get("/v1/tasks")
     def list_tasks(
-        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
         request: Request,
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, _ = identity
         tasks = request.app.state.tasks.list_for_owner(
@@ -307,8 +307,8 @@ def create_app(
     @app.get("/v1/tasks/{task_id}")
     def get_task(
         task_id: str,
-        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
         request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, _ = identity
         task = request.app.state.tasks.get(task_id, owner_id=user.user_id)
@@ -320,8 +320,8 @@ def create_app(
     def cancel_task(
         task_id: str,
         payload: CancelTaskInput,
-        identity: Annotated[tuple[UserRecord, SessionRecord], Depends(require_identity)],
         request: Request,
+        identity: tuple[UserRecord, SessionRecord] = Depends(require_identity),
     ):
         user, _ = identity
         try:
