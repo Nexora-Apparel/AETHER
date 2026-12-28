@@ -15,6 +15,7 @@ from .contracts import ModelCapabilities
 from .openai_compatible import OpenAICompatibleChatProvider
 from .registry import CostClass, DataClass, ModelRecord, ModelRegistry
 from .router import ModelRouter
+from backend.app.persistence.sqlite_quota import SQLiteQuotaLedger
 
 
 class OpenRouterQuotaError(RuntimeError):
@@ -103,6 +104,7 @@ def build_openrouter_free_router(
         "particle-ai/particle-1:free",
     ),
     timeout_seconds: float = 45.0,
+    quota_ledger: SQLiteQuotaLedger | None = None,
 ) -> ModelRouter:
     """Build a public-data-only router with bounded model failover.
 
@@ -133,6 +135,7 @@ def build_openrouter_free_router(
             context_window_tokens=1_000_000,
             accepted_data_classes=frozenset({DataClass.PUBLIC}),
             quota_refresh_required=True,
+            quota_bucket="free_model_daily_requests",
             notes="Pinned OpenRouter :free variant; public data only; live shared daily quota probe required.",
         )
         for identifier in model_ids
@@ -144,4 +147,5 @@ def build_openrouter_free_router(
         providers,
         quota_sources={"openrouter": quota_client.remaining_free_requests},
         max_fallbacks=len(model_ids) - 1,
+        quota_ledger=quota_ledger,
     )
