@@ -290,7 +290,7 @@
       const task = (context.tasks || []).find(item => item.task_id === args.task_id);
       if (!task) return { ok: false, error: "Task not found in the current owner's task list. Refresh AETHER context first." };
       if (name === "aether_cancel_task") {
-        if (!window.confirm("Cancel this background task?\\n\\n" + task.title + "\\nCurrent status: " + task.status)) return { ok: false, approved: false, message: "The owner declined. The task was not cancelled." };
+        if (!window.confirm("Cancel this background task?\n\n" + task.title + "\nCurrent status: " + task.status)) return { ok: false, approved: false, message: "The owner declined. The task was not cancelled." };
         const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/cancel", { method: "POST", body: JSON.stringify({ expected_version: task.version }) });
         state.changed = true;
         state.completedActions.push("Cancelled background task " + task.title);
@@ -299,7 +299,7 @@
       }
       if (name === "aether_resume_task") {
         if (!["paused", "waiting_for_resource"].includes(task.status)) return { ok: false, error: "Only paused or resource-waiting tasks can be resumed." };
-        if (!window.confirm("Resume this background task?\\n\\n" + task.title + "\\nCurrent status: " + task.status)) return { ok: false, approved: false, message: "The owner declined. The task was not resumed." };
+        if (!window.confirm("Resume this background task?\n\n" + task.title + "\nCurrent status: " + task.status)) return { ok: false, approved: false, message: "The owner declined. The task was not resumed." };
         const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/resume", { method: "POST", body: JSON.stringify({ expected_version: task.version }) });
         state.changed = true;
         state.completedActions.push("Resumed background task " + task.title);
@@ -307,7 +307,7 @@
         return { ok: true, task: result };
       }
       if (task.status !== "succeeded") return { ok: false, error: "The task has not completed successfully yet." };
-      if (!window.confirm("Send this completed task result to Puter/Claude?\\n\\n" + task.title + "\\nThe artifact may contain confidential task content.")) return { ok: false, approved: false, message: "The owner declined to share the result. No task result was loaded." };
+      if (!window.confirm("Send this completed task result to Puter/Claude?\n\n" + task.title + "\nThe artifact may contain confidential task content.")) return { ok: false, approved: false, message: "The owner declined to share the result. No task result was loaded." };
       const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/result");
       if (!result.available || typeof result.result !== "string") return { ok: false, error: "No completed task result is available yet." };
       return { ok: true, task_id: task.task_id, result: result.result };
