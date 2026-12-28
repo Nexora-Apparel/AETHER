@@ -531,7 +531,7 @@
       let answer = "";
       if (activeModelDriver === "puter") {
         if (!puterConsentGranted) {
-          const accepted = window.confirm("AETHER uses Claude Opus 5.5 through Puter by default. Before sending, AETHER loads your recent chat history, saved memory, goal progress, task summaries and registered plugin metadata from encrypted D1 and includes relevant context with your message. This information is sent to Puter/Claude for the response. Puter uses your account allowance and may offer paid overage. Claude turns are also saved in AETHER's encrypted D1 chat history. Continue?");
+          const accepted = window.confirm("You selected Claude Opus 5.5 through Puter. Before sending, AETHER loads your recent chat history, saved memory, goal progress, task summaries and registered plugin metadata from encrypted D1 and includes relevant context with your message. This information is sent to Puter/Claude for the response. Puter uses your account allowance and may offer paid overage. Claude turns are also saved in AETHER's encrypted D1 chat history. Continue?");
           if (!accepted) {
             const denied = new Error("Puter sharing consent was declined");
             denied.consentDenied = true;
@@ -568,6 +568,8 @@
         } catch (puterError) {
           if (puterError.consentDenied) throw puterError;
           if (state.changed) {
+            activeModelDriver = "cloudflare";
+            $("#model-selector").value = "cloudflare";
             answer = "Claude became unavailable after an AETHER tool completed. The tool was not repeated.\n\nCompleted actions:\n- " + state.completedActions.join("\n- ") + "\n\nRefresh AETHER context before continuing.";
             try {
               const saved = await api("/v1/assistant/turn", { method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null, message, answer, model: puterModel }) });
@@ -601,7 +603,14 @@
         pending.article.classList.remove("message-pending");
         return;
       }
-      if (error.consentDenied) { pending.body.textContent = "No message was sent to Puter. Claude remains the default; select Cloudflare Workers AI if you prefer not to share chat content with Puter."; pending.article.classList.remove("message-pending"); send.disabled = false; return; }
+      if (error.consentDenied) {
+        activeModelDriver = "cloudflare";
+        $("#model-selector").value = "cloudflare";
+        pending.body.textContent = "No message was sent to Puter. Cloudflare Workers AI remains the default.";
+        pending.article.classList.remove("message-pending");
+        send.disabled = false;
+        return;
+      }
       pending.body.textContent = error.status === 429 ? "We’ve reached today’s message limit. Please try again tomorrow." : activeModelDriver === "puter" ? "Puter or AETHER context is unavailable. Check your Puter sign-in and connection, then retry." : "AETHER couldn’t answer just now. Please try again shortly.";
       pending.article.classList.remove("message-pending");
     } finally {
