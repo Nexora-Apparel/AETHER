@@ -12,6 +12,7 @@ from crypto import encrypt_task_input
 from d1 import D1Database
 from identity_repository import D1AccessIdentityRepository
 from task_repository import D1TaskRepository
+from task_state import TaskStatus
 from task_worker import D1TaskRunner
 from chat_repository import D1ChatRepository
 from builtin_plugins import build_builtin_registry, calculator_context
@@ -200,6 +201,59 @@ async def get_task(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return _task_payload(task)
+
+
+class TaskTransitionRequest(BaseModel):
+    expected_version: int = Field(ge=0)
+
+
+@app.post("/v1/tasks/{task_id}/resume")
+async def resume_task(
+    task_id: str,
+    payload: TaskTransitionRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    repository = D1TaskRepository(D1Database(env.AETHER_DB))
+    try:
+        current = await repository.get(task_id, owner_id=owner.owner_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if current.status not in {TaskStatus.PAUSED, TaskStatus.WAITING_FOR_RESOURCE}:
+            raise HTTPException(status_code=409, detail="Only paused or resource-waiting tasks can be resumed")
+        updated = await repository.transition(
+            task_id, TaskStatus.QUEUED, owner_id=owner.owner_id,
+            expected_version=payload.expected_version, reason="owner resumed task",
+        )
+        return _task_payload(updated)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=409, detail="Task could not be resumed; refresh its version") from None
+
+
+@app.post("/v1/tasks/{task_id}/cancel")
+async def cancel_task(
+    task_id: str,
+    payload: TaskTransitionRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    repository = D1TaskRepository(D1Database(env.AETHER_DB))
+    try:
+        current = await repository.get(task_id, owner_id=owner.owner_id)
+        if current is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        updated = await repository.transition(
+            task_id, TaskStatus.CANCELLED, owner_id=owner.owner_id,
+            expected_version=payload.expected_version, reason="owner cancelled task",
+        )
+        return _task_payload(updated)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=409, detail="Task could not be cancelled; refresh its version") from None
+
 
 
 @app.get("/v1/tasks/{task_id}/result")
