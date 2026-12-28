@@ -55,6 +55,7 @@ class D1GoalRepository:
     ) -> dict[str, Any] | None:
         if status not in {"active", "paused", "completed"}:
             raise ValueError("invalid goal status")
+        await self.ensure_catalog(owner_id)
         result = await self._db.execute(
             """UPDATE project_goals
                SET status = ?, version = version + 1, updated_at = ?
