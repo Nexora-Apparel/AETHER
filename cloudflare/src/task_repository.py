@@ -172,9 +172,11 @@ class D1TaskRepository:
                ORDER BY updated_at DESC, task_id DESC LIMIT ? OFFSET ?""",
             (owner_id, limit, offset),
         )
-        return tuple(
-            self._record(row, await self._events(str(row["task_id"]))) for row in rows
-        )
+        records: list[TaskRecord] = []
+        for row in rows:
+            event_rows = await self._events(str(row["task_id"]))
+            records.append(self._record(row, event_rows))
+        return tuple(records)
 
     async def transition(
         self, task_id: str, target: TaskStatus, *, owner_id: str,
