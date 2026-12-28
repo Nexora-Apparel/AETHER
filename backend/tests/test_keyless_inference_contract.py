@@ -56,10 +56,11 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
         self.assertIn('getattr(runtime_env, "AI", None)', source)
         self.assertIn("OpenRouterLiveProvider", source)
+        self.assertIn("if pollinations_key", source)
 
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()
-        self.assertIn("requires a user secret key", docs)
+        self.assertIn("requires a secret key for generation", docs)
         self.assertIn("not a keyless or guaranteed-free service", docs)
 
 
