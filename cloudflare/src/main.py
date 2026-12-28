@@ -511,6 +511,29 @@ async def get_conversation(
 
 
 
+@app.delete("/v1/conversations/{conversation_id}")
+async def delete_conversation(
+    conversation_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Permanently delete one chat without clearing cross-conversation memory."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Chat storage is not configured")
+        deleted = await D1ChatRepository(D1Database(env.AETHER_DB), key).delete_for_owner(
+            conversation_id, owner.owner_id
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        return {"ok": True, "deleted": True, "conversation_id": conversation_id}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="This chat couldn’t be deleted") from None
+
+
 @app.get("/v1/conversations/{conversation_id}/memory")
 async def get_conversation_memory(
     conversation_id: str,
