@@ -119,3 +119,47 @@ class D1ChatRepository:
                 "created_at": str(row["created_at"]),
             })
         return result
+
+    async def get_memory_for_owner(
+        self, conversation_id: str, owner_id: str
+    ) -> str | None:
+        """Load the encrypted rolling summary only for its owning user."""
+        row = await self._db.fetch_one(
+            """SELECT nonce, summary_ciphertext FROM conversation_memory
+               WHERE conversation_id = ? AND owner_id = ?""",
+            (conversation_id, owner_id),
+        )
+        if row is None:
+            return None
+        return await decrypt_chat_message(
+            _blob(row["nonce"]), _blob(row["summary_ciphertext"]),
+            key_b64=self._key, owner_id=owner_id,
+            conversation_id=conversation_id, message_id="conversation-memory-v1",
+        )
+
+    async def save_memory_for_owner(
+        self, conversation_id: str, owner_id: str, summary: str
+    ) -> None:
+        """Encrypt and upsert a bounded summary with owner/conversation-bound AAD."""
+        if not isinstance(summary, str) or not summary.strip() or len(summary) > 6000:
+            raise ValueError("conversation summary must contain 1..6000 characters")
+        conversation = await self.get_for_owner(conversation_id, owner_id)
+        if conversation is None:
+            raise ValueError("conversation does not belong to this owner")
+        nonce, ciphertext = await encrypt_chat_message(
+            summary.strip(), key_b64=self._key, owner_id=owner_id,
+            conversation_id=conversation_id, message_id="conversation-memory-v1",
+        )
+        await self._db.execute(
+            """INSERT INTO conversation_memory
+               (conversation_id, owner_id, nonce, summary_ciphertext, version, updated_at)
+               VALUES (?, ?, ?, ?, 1, ?)
+               ON CONFLICT(conversation_id) DO UPDATE SET
+                 owner_id = excluded.owner_id,
+                 nonce = excluded.nonce,
+                 summary_ciphertext = excluded.summary_ciphertext,
+                 version = conversation_memory.version + 1,
+                 updated_at = excluded.updated_at
+               WHERE conversation_memory.owner_id = excluded.owner_id""",
+            (conversation_id, owner_id, nonce, ciphertext, self._now()),
+        )
