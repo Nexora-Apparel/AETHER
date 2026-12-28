@@ -156,3 +156,9 @@ Implement the first real provider integration from the original free-LLM resourc
 - The existing Cron worker remains Cloudflare Workers AI only, bounded to five task starts per UTC day, and currently produces encrypted text artifacts only. It does not edit GitHub repositories, execute code/tests, create PRs, or deploy. Queued coding requests can currently produce preparation/draft artifacts, not autonomous code changes.
 - Added unit/contract tests for intent parsing, goal repository ownership/versioning, migration readiness, Claude tool-call wiring, consent disclosure, and context exclusion of task instructions/results.
 - Live Puter function calls, live D1 migration, account billing/allowance, Cloudflare deployment and Android device behavior are not yet verified. No secrets were read or changed; no merge or deployment was performed.
+
+
+- Latest-head CI verification: GitHub Actions run #813 (push, `52364688054`) and run #814 (pull request, `52364698096`) both completed successfully on code/test head `39940741db7d902b9ce13951e09279eb51b5adb4`.
+- Both runs passed Python/Cloudflare compilation, PWA asset checks, Cloudflare D1 adapter tests, package validation, launcher/Codespaces checks, JavaScript syntax validation, and the complete 294-test suite including the new workflow integration tests.
+- The first integration CI run identified one stale PR #8 contract assertion that still expected Claude turns not to be saved in D1. The assertion was updated to require encrypted D1 persistence and the new assistant turn endpoint; the latest push and PR runs passed.
+- A report-only follow-up commit may trigger another CI run; no runtime code changed after the passing code/test head. Live Puter function calling, D1 migration against production, and Android UX still require the owner test after deployment.
