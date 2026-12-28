@@ -73,8 +73,8 @@ External write tools require an idempotency contract and approval.
 - There is no general web search, browser automation, email connector, social
   media connector, arbitrary file upload, or external account integration yet.
 - There is no isolated OS/container sandbox for generated code or shell.
-- There is no native Android application, encrypted file vault, or
-  multi-device/cloud database.
+- There is no native Android APK, encrypted file vault, or
+  multi-device/cloud database. The current client is an installable PWA shell; it still requires the same-origin backend to be running.
 - SQLite is single-instance local development storage, not a production
   multi-instance database.
 - Task titles remain plaintext metadata. Keep private details in the encrypted
