@@ -49,3 +49,15 @@ Implement the first real provider integration from the original free-LLM resourc
 1. Audit the local OpenRouter worker's runtime configuration and confirm it receives the intended secret without exposing it.
 2. Add provider-specific quota-aware routing for any additional provider that passes the zero-cost, privacy, and unattended-use checks.
 3. Continue the D1 scheduled task consumer and durable task-result reporting design.
+
+
+## Follow-up provider and repository audit — 2026-12-28
+
+- Reviewed the user's exact repositories: `Alishahryar1/free-claude-code`, `kuk-888/aws-quick2api`, and `IngARodriguez/openapis`.
+- Free Claude Code is a local multi-provider proxy, but its current license is AGPL-3.0-only and its project requires exactly Python 3.14.10 with a substantial dependency set. It is suitable for studying adapter/rate-limit patterns, not wholesale integration into AETHER.
+- aws-quick2api is MIT-licensed and self-hosted, but uses Amazon Quick OAuth/cookie/Outpost credentials rather than a normal AWS AI API key. It is not proof of an independently free inference entitlement. Its sample configuration defaults to loopback and incognito mode; upstream terms, credential handling, and update behavior still need a deeper audit before any local experiment.
+- IngARodriguez/openapis is a hosted third-party open-beta gateway, not a local proxy. Its README uses a shared endpoint and generic `admin` token. It is not approved for AETHER private data, secrets, code, or unattended routing.
+- Updated `docs/FREE_MODEL_PROVIDER_POLICY.md` with exact repository identities, licenses, runtime requirements, upstream dependencies, and safe-use boundaries.
+- Groq's published model-specific rate-limit headers are useful for post-response reconciliation but do not provide a reliable preflight quota guarantee. Durable local reservation/cooldown state is still required before safe integration.
+- No proxy was installed or executed. No provider credentials were created or transmitted. No live inference or production deployment occurred.
+- Next: implement durable provider quota reservations and reconciliation; keep all unofficial hosted gateways disabled and local proxy adoption optional.
