@@ -679,7 +679,7 @@ async def chat(
     except HTTPException:
         raise
     except Exception:
-        emit_provider_diagnostic("cloudflare", "inference", "runtime_error") if failure_stage == "inference" else print("AETHER_CHAT_FAILURE " + json.dumps({"stage": failure_stage, "code": "runtime_error"}, separators=(",", ":")))
+        print("AETHER_CHAT_FAILURE " + json.dumps({"stage": failure_stage, "code": "runtime_error"}, separators=(",", ":")))
         raise HTTPException(
             status_code=503,
             detail="AETHER couldn’t answer just now. Please try again shortly.",
