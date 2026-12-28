@@ -1,4 +1,5 @@
 name = "aether-cloud"
+account_id = "5f9fd1855dd738b21e1bc76ba97219be"
 main = "src/main.py"
 compatibility_date = "2026-12-28"
 compatibility_flags = ["python_workers"]
