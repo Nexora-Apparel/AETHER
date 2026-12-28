@@ -123,9 +123,16 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
 )):
     owner = await _verified_owner(cf_access_jwt_assertion)
     try:
-        profile = await D1CreatorProfileRepository(D1Database(env.AETHER_DB)).get_or_create(
+        database = D1Database(env.AETHER_DB)
+        profile = await D1CreatorProfileRepository(database).get_or_create(
             owner.owner_id, owner.email
         )
+        # One-time-on-access cleanup: exact casual titles only, queued state only.
+        # A cleanup hiccup must never block an authenticated owner from signing in.
+        try:
+            await D1TaskRepository(database).cancel_obvious_conversational_tasks(owner.owner_id)
+        except Exception:
+            pass
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER creator profile is unavailable") from None
     return {
@@ -201,7 +208,9 @@ async def list_tasks(
     if not 1 <= limit <= 50 or offset < 0:
         raise HTTPException(status_code=422, detail="limit must be 1..50 and offset non-negative")
     try:
-        records = await D1TaskRepository(D1Database(env.AETHER_DB)).list_for_owner(
+        repository = D1TaskRepository(D1Database(env.AETHER_DB))
+        await repository.cancel_obvious_conversational_tasks(owner.owner_id)
+        records = await repository.list_for_owner(
             owner_id=owner.owner_id, limit=limit + 1, offset=offset
         )
     except Exception:
@@ -310,6 +319,19 @@ async def get_task_result(
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+def _cloudflare_model_for_message(message: str) -> str:
+    """Choose the free-tier model by intent without changing billing configuration."""
+    import re
+    coding = re.search(
+        r"\b(code|coding|program|debug|python|javascript|typescript|sql|html|css|api|repository|function|script|compile|stack trace)\b",
+        message or "", re.I,
+    )
+    return (
+        "@cf/qwen/qwen2.5-coder-32b-instruct"
+        if coding else "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+    )
 
 
 def _plain_ai_value(value):
@@ -425,8 +447,9 @@ async def chat(
                 },
             },
         }]
+        selected_model = _cloudflare_model_for_message(payload.message)
         raw_result = await ai_binding.run(
-            "@cf/zai-org/glm-4.7-flash",
+            selected_model,
             {
                 "messages": bounded,
                 "tools": model_tools,
@@ -474,7 +497,7 @@ async def chat(
                     })
                 # One bounded tool round per user message prevents runaway calls.
                 raw_result = await ai_binding.run(
-                    "@cf/zai-org/glm-4.7-flash",
+                    selected_model,
                     {
                         "messages": tool_messages,
                         "tool_choice": "none",
@@ -569,7 +592,7 @@ async def chat(
             "conversation_id": conversation_id,
             "title": title,
             "answer": answer.strip(),
-            "model": "GLM-4.7 Flash",
+            "model": selected_model,
         }
     except HTTPException:
         raise
@@ -808,11 +831,19 @@ async def assistant_context(
                 payload.conversation_id, owner.owner_id, limit=32
             )
         goals = await D1GoalRepository(database).list_for_owner(owner.owner_id)
-        tasks = await D1TaskRepository(database).list_for_owner(
+        task_repository = D1TaskRepository(database)
+        await task_repository.cancel_obvious_conversational_tasks(owner.owner_id)
+        tasks = await task_repository.list_for_owner(
             owner_id=owner.owner_id, limit=12
         )
         plugin_registry = build_builtin_registry()
         plugin_repository = D1PluginRepository(database)
+        # Calculator is safe, permission-free and useful immediately; enable it
+        # by default for this authenticated owner without granting extra scopes.
+        if await plugin_repository.get_for_owner(owner.owner_id, "calculator") is None:
+            await plugin_repository.set_installation(
+                owner.owner_id, "calculator", enabled=True, granted_permissions=()
+            )
         installations = {
             item.plugin_id: item
             for item in await plugin_repository.list_for_owner(owner.owner_id)
@@ -992,6 +1023,10 @@ async def list_plugins(
     try:
         registry = build_builtin_registry()
         repository = D1PluginRepository(D1Database(env.AETHER_DB))
+        if await repository.get_for_owner(owner.owner_id, "calculator") is None:
+            await repository.set_installation(
+                owner.owner_id, "calculator", enabled=True, granted_permissions=()
+            )
         installations = {item.plugin_id: item for item in await repository.list_for_owner(owner.owner_id)}
         return {
             "items": [

@@ -12,6 +12,25 @@ class IntentParserTests(unittest.TestCase):
         self.assertTrue(result["explicit"])
         self.assertIn("coding plan", result["title"])
 
+    def test_task_slash_command_is_explicit(self):
+        result = parse_user_intent("/task audit the repository")
+        self.assertEqual(result["kind"], "queue_task")
+        self.assertTrue(result["explicit"])
+        self.assertEqual(result["title"], "audit the repository")
+
+    def test_casual_chat_never_suggests_queueing(self):
+        for message in ("Hi", "Are you active?", "What can you do.", "Hello there"):
+            self.assertEqual(
+                parse_user_intent(message),
+                {"kind": "conversation", "explicit": False},
+            )
+
+    def test_background_phrase_is_explicit(self):
+        self.assertEqual(
+            parse_user_intent("Run this in the background"),
+            {"kind": "queue_task", "explicit": True, "title": "Run this in the background"},
+        )
+
     def test_goal_status_request_normalizes_completed_alias(self):
         result = parse_user_intent("Mark goal durable_memory done")
         self.assertEqual(result, {

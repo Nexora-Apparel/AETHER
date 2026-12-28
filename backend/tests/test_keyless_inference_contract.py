@@ -23,27 +23,29 @@ class KeylessInferenceContractTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotIn(key, example)
 
-    def test_claude_opus_is_the_interactive_default_and_sonnet_is_fast_tier(self):
+    def test_cloudflare_is_the_interactive_default_and_puter_is_optional(self):
         html = (ROOT / "cloudflare/public/index.html").read_text()
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("https://js.puter.com/v2/", html)
-        self.assertIn('<option value="opus" selected>Claude Opus 5.5</option>', html)
-        self.assertIn('<option value="sonnet">Claude Sonnet 5.5 · Fast</option>', html)
-        self.assertIn('let activeModelDriver = "puter";', script)
+        self.assertIn('<option value="cloudflare" selected>Cloudflare AI · Free daily tier</option>', html)
+        self.assertIn('<option value="opus">Claude Opus 5.5 · Puter optional</option>', html)
+        self.assertIn('<option value="sonnet">Claude Sonnet 5.5 · Puter optional</option>', html)
+        self.assertIn('let activeModelDriver = "cloudflare";', script)
         self.assertIn('let puterModel = "claude-opus-5-5";', script)
         self.assertIn('puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";', script)
         self.assertIn("Puter uses your account allowance", script)
-        self.assertIn("saved in AETHER", script)
-        self.assertIn("encrypted D1 chat history", script)
         self.assertIn('"/v1/assistant/turn"', script)
-        self.assertNotIn("not saved in AETHER encrypted chat history", script)
-        self.assertIn("Powered by Puter", html)
+        self.assertNotIn("Powered by Puter", html)
+        self.assertIn("AETHER can make mistakes.", html)
 
-    def test_cloudflare_is_automatic_interactive_fallback_and_headless_cron_engine(self):
+    def test_cloudflare_is_primary_and_puter_quota_errors_switch_back_automatically(self):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         source = (ROOT / "cloudflare/src/main.py").read_text()
         self.assertIn('const fallback = await api("/v1/chat"', script)
-        self.assertIn("Claude is unavailable for this turn. Cloudflare Workers AI answered", script)
+        self.assertIn("Puter is unavailable or its allowance is exhausted. Switched to Cloudflare Workers AI.", script)
+        self.assertIn('activeModelDriver = "cloudflare";', script)
+        self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", source)
+        self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
         self.assertIn('getattr(runtime_env, "AI", None)', source)
         self.assertIn("@cf/zai-org/glm-4.7-flash", source)
 

@@ -4,11 +4,15 @@
   let ownerEmail = "";
   let conversations = [];
   let selectedTaskId = "";
-  let activeModelDriver = "puter";
+  let activeModelDriver = "cloudflare";
   let puterModel = "claude-opus-5-5";
   let puterConsentGranted = false;
   let clientHistory = [];
   let toastTimer = 0;
+  let activeAbortController = null;
+  let isGenerating = false;
+  let lastPrompt = "";
+  let creatorIdentity = null;
   const escapeText = (value) => String(value == null ? "" : value);
 
   function toast(message) {
@@ -23,7 +27,7 @@
     const headers = new Headers(options.headers || {});
     if (options.body) headers.set("Content-Type", "application/json");
     const response = await fetch(path, {
-      ...options, headers, credentials: "same-origin", cache: "no-store"
+      ...options, signal: options.signal || activeAbortController?.signal, headers, credentials: "same-origin", cache: "no-store"
     });
     const raw = await response.text();
     let data = {};
@@ -73,6 +77,7 @@
 
   function clearToNewChat() {
     selectedTaskId = "";
+    lastPrompt = "";
     clientHistory = [];
     $("#chat-messages").replaceChildren(emptyState());
     $("#suggestion-chips").hidden = false;
@@ -93,12 +98,71 @@
     label.textContent = "";
     const body = document.createElement("div");
     body.className = "message-body";
-    body.textContent = escapeText(content);
+    if (role === "assistant" && !pending && content !== "Thinking…") renderMarkdownInto(body, content);
+    else body.textContent = escapeText(content);
     if (role !== "user") article.append(label);
     article.append(body);
+    if (role === "assistant" && !pending && content !== "Thinking…") addResponseActions(article, content);
     list.append(article);
     list.scrollTop = list.scrollHeight;
     return { article, body };
+  }
+
+  function renderMarkdownInto(container, source) {
+    container.replaceChildren();
+    const lines = String(source || "").replace(/\r\n?/g, "\n").split("\n");
+    let list = null, code = null, codeLines = [];
+    const inline = (parent, value) => {
+      const pattern = /(\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|`[^`]+`)/g;
+      let last = 0, match;
+      while ((match = pattern.exec(value))) {
+        if (match.index > last) parent.append(document.createTextNode(value.slice(last, match.index)));
+        const token = match[0], node = document.createElement(token.startsWith("**") ? "strong" : token.startsWith("~~") ? "del" : token.startsWith("*") ? "em" : "code");
+        node.textContent = token.slice(token.startsWith("**") || token.startsWith("~~") ? 2 : 1, token.startsWith("**") || token.startsWith("~~") ? -2 : -1);
+        parent.append(node); last = pattern.lastIndex;
+      }
+      if (last < value.length) parent.append(document.createTextNode(value.slice(last)));
+    };
+    const flushList = () => { list = null; };
+    for (const line of lines) {
+      if (line.trim().startsWith("```")) {
+        flushList();
+        if (code) {
+          const wrap = document.createElement("div"); wrap.className = "code-block";
+          const head = document.createElement("div"); head.className = "code-block-header";
+          const lang = document.createElement("span"); lang.textContent = code; const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Copy code";
+          const codeText = codeLines.join("\n");
+          copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(codeText); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy code", 1400); } catch { toast("Clipboard access unavailable."); } });
+          head.append(lang, copy); const pre = document.createElement("pre"); const codeNode = document.createElement("code"); codeNode.textContent = codeText; pre.append(codeNode); wrap.append(head, pre); container.append(wrap); code = null; codeLines = [];
+        } else { code = line.trim().slice(3).trim() || "code"; codeLines = []; }
+        continue;
+      }
+      if (code) { codeLines.push(line); continue; }
+      const bullet = /^\s*[-*+]\s+/.exec(line), numbered = /^\s*\d+[.)]\s+/.exec(line);
+      if (bullet || numbered) {
+        const tag = numbered ? "ol" : "ul";
+        if (!list || list.tagName.toLowerCase() !== tag) { list = document.createElement(tag); container.append(list); }
+        const li = document.createElement("li"); inline(li, line.replace(bullet || numbered, "")); list.append(li); continue;
+      }
+      flushList();
+      if (!line.trim()) continue;
+      const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+      const node = document.createElement(heading ? "h" + heading[1].length : "p");
+      inline(node, heading ? heading[2] : line); container.append(node);
+    }
+    if (code) { const pre = document.createElement("pre"); pre.textContent = codeLines.join("\n"); container.append(pre); }
+  }
+
+  function addResponseActions(article, content) {
+    const actions = document.createElement("div"); actions.className = "response-actions";
+    const add = (label, symbol, fn) => { const button = document.createElement("button"); button.type = "button"; button.className = "response-action"; button.setAttribute("aria-label", label); button.title = label; button.textContent = symbol; button.addEventListener("click", fn); actions.append(button); return button; };
+    add("Copy response", "▢", async event => { const button = event.currentTarget; try { await navigator.clipboard.writeText(content); button.textContent = "✓"; setTimeout(() => button.textContent = "▢", 1300); } catch { toast("Clipboard access unavailable."); } });
+    let vote = "";
+    const up = add("Helpful", "👍", event => { vote = vote === "up" ? "" : "up"; event.currentTarget.classList.toggle("active", vote === "up"); down.classList.toggle("active", false); });
+    const down = add("Not helpful", "👎", event => { vote = vote === "down" ? "" : "down"; event.currentTarget.classList.toggle("active", vote === "down"); up.classList.toggle("active", false); });
+    add("Read aloud", "🔊", () => { if (!("speechSynthesis" in window)) { toast("Read aloud is unavailable."); return; } window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(content)); });
+    add("Regenerate", "↻", () => { if (lastPrompt && !isGenerating) sendMessage(lastPrompt); });
+    article.append(actions);
   }
 
   function groupKey(task) {
@@ -232,6 +296,7 @@
       const data = await api("/v1/conversations/" + encodeURIComponent(conversationId));
       $("#chat-messages").replaceChildren();
       clientHistory = (data.messages || []).filter(item => item.role === "user" || item.role === "assistant").map(item => ({ role: item.role, content: item.content }));
+      lastPrompt = [...clientHistory].reverse().find(item => item.role === "user")?.content || "";
       (data.messages || []).forEach(item => addMessage(item.role, item.content));
       renderHistory(conversations);
     } catch {
@@ -264,6 +329,9 @@
 
   async function dispatchAetherTool(name, args, context, state) {
     if (!args || typeof args !== "object" || Array.isArray(args)) return { ok: false, error: "Tool arguments must be an object." };
+    if (name === "aether_queue_task" && !(context.intent && context.intent.kind === "queue_task" && context.intent.explicit === true)) {
+      return { ok: false, queued: false, error: "Background tasks require an explicit /task command or a clear request to run work in the background. Ordinary conversation is never queued." };
+    }
     if (name === "aether_get_context") {
       const refreshed = await api("/v1/assistant/context", { method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null }) });
       Object.assign(context, refreshed);
@@ -419,6 +487,7 @@
   async function requestClaude(messages, context, state) {
     const options = { model: puterModel, tools: AETHER_TOOLS, toolChoice: "auto", parallelToolCalls: false, normalize: true };
     let response = await window.puter.ai.chat(messages, options);
+    if (state.signal?.aborted) throw new DOMException("Stopped", "AbortError");
     let callsUsed = 0;
     for (let round = 0; round < 4; round++) {
       const assistantMessage = response && response.message;
@@ -426,6 +495,7 @@
       if (!calls.length) break;
       messages.push(assistantMessage);
       for (const call of calls) {
+        if (state.signal?.aborted) throw new DOMException("Stopped", "AbortError");
         if (callsUsed >= 6) {
           messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, error: "AETHER reached its per-turn tool-call limit." }) });
           continue;
@@ -433,6 +503,7 @@
         callsUsed += 1;
         let toolResult;
         try {
+          if (state.signal?.aborted) throw new DOMException("Stopped", "AbortError");
           const fn = call.function || {};
           const args = typeof fn.arguments === "string" ? JSON.parse(fn.arguments || "{}") : (fn.arguments || {});
           toolResult = await dispatchAetherTool(fn.name, args, context, state);
@@ -447,8 +518,15 @@
   }
 
   async function sendMessage(message) {
+    if (isGenerating) return;
+    lastPrompt = message;
+    activeAbortController = new AbortController();
+    isGenerating = true;
     const send = $("#chat-send");
-    send.disabled = true;
+    send.disabled = false;
+    send.innerHTML = '<span class="stop-square" aria-hidden="true"></span>';
+    send.setAttribute("aria-label", "Stop generating");
+    resizeComposer();
     addMessage("user", message);
     const pending = addMessage("assistant", "Thinking…", true);
     $("#suggestion-chips").hidden = true;
@@ -456,7 +534,7 @@
       let answer = "";
       if (activeModelDriver === "puter") {
         if (!puterConsentGranted) {
-          const accepted = window.confirm("AETHER uses Claude Opus 5.5 through Puter by default. Before sending, AETHER loads your recent chat history, saved memory, goal progress, task summaries and registered plugin metadata from encrypted D1 and includes relevant context with your message. This information is sent to Puter/Claude for the response. Puter uses your account allowance and may offer paid overage. Claude turns are also saved in AETHER's encrypted D1 chat history. Continue?");
+          const accepted = window.confirm("You selected Claude Opus 5.5 through Puter. Before sending, AETHER loads your recent chat history, saved memory, goal progress, task summaries and registered plugin metadata from encrypted D1 and includes relevant context with your message. This information is sent to Puter/Claude for the response. Puter uses your account allowance and may offer paid overage. Claude turns are also saved in AETHER's encrypted D1 chat history. Continue?");
           if (!accepted) {
             const denied = new Error("Puter sharing consent was declined");
             denied.consentDenied = true;
@@ -467,11 +545,17 @@
         let context = await api("/v1/assistant/context", {
           method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null, message })
         });
-        const state = { changed: false, completedActions: [] };
+        const state = { changed: false, completedActions: [], signal: activeAbortController.signal };
         try {
           if (!window.puter || !window.puter.ai || typeof window.puter.ai.chat !== "function") throw new Error("Puter.js did not load");
           const messages = buildClaudeMessages(context, message);
-          answer = await requestClaude(messages, context, state);
+          const signal = activeAbortController.signal;
+          const stopped = new Promise((_, reject) => {
+            if (signal.aborted) reject(new DOMException("Stopped", "AbortError"));
+            else signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), { once: true });
+          });
+          answer = await Promise.race([requestClaude(messages, context, state), stopped]);
+          if (signal.aborted) throw new DOMException("Stopped", "AbortError");
           if (!answer) throw new Error("Claude returned an empty response");
           try {
             const saved = await api("/v1/assistant/turn", {
@@ -487,6 +571,8 @@
         } catch (puterError) {
           if (puterError.consentDenied) throw puterError;
           if (state.changed) {
+            activeModelDriver = "cloudflare";
+            $("#model-selector").value = "cloudflare";
             answer = "Claude became unavailable after an AETHER tool completed. The tool was not repeated.\n\nCompleted actions:\n- " + state.completedActions.join("\n- ") + "\n\nRefresh AETHER context before continuing.";
             try {
               const saved = await api("/v1/assistant/turn", { method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null, message, answer, model: puterModel }) });
@@ -496,11 +582,13 @@
               answer += "\n\n[This action summary could not be saved to encrypted AETHER history.]";
             }
           } else {
+            activeModelDriver = "cloudflare";
+            $("#model-selector").value = "cloudflare";
             const fallback = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
             selectedTaskId = fallback.conversation_id || selectedTaskId;
             answer = fallback.answer;
             await refreshHistory();
-            toast("Claude is unavailable for this turn. Cloudflare Workers AI answered using the server-side fallback.");
+            toast("Puter is unavailable or its allowance is exhausted. Switched to Cloudflare Workers AI.");
           }
         }
       } else {
@@ -509,14 +597,32 @@
         answer = result.answer;
         await refreshHistory();
       }
-      pending.body.textContent = answer;
+      renderMarkdownInto(pending.body, answer);
       pending.article.classList.remove("message-pending");
+      addResponseActions(pending.article, answer);
     } catch (error) {
-      if (error.consentDenied) { pending.body.textContent = "No message was sent to Puter. Claude remains the default; select Cloudflare Workers AI if you prefer not to share chat content with Puter."; pending.article.classList.remove("message-pending"); send.disabled = false; return; }
+      if (error.name === "AbortError") {
+        pending.body.textContent = "Generation stopped.";
+        pending.article.classList.remove("message-pending");
+        return;
+      }
+      if (error.consentDenied) {
+        activeModelDriver = "cloudflare";
+        $("#model-selector").value = "cloudflare";
+        pending.body.textContent = "No message was sent to Puter. Cloudflare Workers AI remains the default.";
+        pending.article.classList.remove("message-pending");
+        send.disabled = false;
+        return;
+      }
       pending.body.textContent = error.status === 429 ? "We’ve reached today’s message limit. Please try again tomorrow." : activeModelDriver === "puter" ? "Puter or AETHER context is unavailable. Check your Puter sign-in and connection, then retry." : "AETHER couldn’t answer just now. Please try again shortly.";
       pending.article.classList.remove("message-pending");
     } finally {
+      isGenerating = false;
+      activeAbortController = null;
       send.disabled = false;
+      send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
+      send.setAttribute("aria-label", "Send message");
+      resizeComposer();
       $("#chat-message").focus();
     }
   }
@@ -525,8 +631,8 @@
     const field = $("#chat-message");
     field.style.height = "auto";
     field.style.height = Math.min(field.scrollHeight, 180) + "px";
-    $("#chat-send").hidden = !field.value.trim();
-    $("#voice-button").hidden = !!field.value.trim();
+    $("#chat-send").hidden = !field.value.trim() && !isGenerating;
+    $("#voice-button").hidden = !!field.value.trim() || isGenerating;
   }
 
   async function openMemorySettings() {
@@ -562,6 +668,7 @@
   async function start() {
     try {
       const identity = await api("/v1/me");
+      creatorIdentity = identity;
       if (!identity.authenticated || !identity.email) throw new Error("not signed in");
       ownerEmail = identity.email;
       if (!identity.creator_authenticated || identity.role !== "creator") throw new Error("creator authentication missing");
@@ -593,6 +700,28 @@
   $("#header-new-chat").addEventListener("click", clearToNewChat);
   $("#drawer-new-chat").addEventListener("click", clearToNewChat);
   $("#memory-settings").addEventListener("click", openMemorySettings);
+  $("#creator-profile").addEventListener("click", async () => {
+    const dialog = $("#creator-dialog");
+    const status = $("#creator-status");
+    status.textContent = creatorIdentity?.creator_authenticated ? "Yes, you are my creator, Yusuf Humphrey. Your identity is verified by Cloudflare Access." : "Your creator identity has not been verified.";
+    if (typeof dialog.showModal === "function") dialog.showModal();
+  });
+  $("#creator-close").addEventListener("click", () => $("#creator-dialog").close());
+  $("#creator-done").addEventListener("click", () => $("#creator-dialog").close());
+  $("#section-close").addEventListener("click", () => $("#section-dialog").close());
+  $("#section-done").addEventListener("click", () => $("#section-dialog").close());
+  document.querySelectorAll("[data-section]").forEach(button => button.addEventListener("click", async () => {
+    const section = button.dataset.section, dialog = $("#section-dialog"), content = $("#section-content");
+    $("#section-title").textContent = section === "goals" ? "Projects / Goals" : section === "plugins" ? "Plugins" : "Background Tasks";
+    content.textContent = "Loading…";
+    closeDrawer();
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    try {
+      const data = await api(section === "goals" ? "/v1/goals" : section === "plugins" ? "/v1/plugins" : "/v1/tasks");
+      const items = data.items || [];
+      content.textContent = items.length ? items.map(item => (item.title || item.name || item.plugin_id || item.task_id) + " · " + (item.status || (item.enabled ? "Enabled" : "Disabled"))).join("\\n") : "Nothing here yet.";
+    } catch { content.textContent = "This section could not be loaded."; }
+  }));
   $("#memory-close").addEventListener("click", () => $("#memory-dialog").close());
   $("#memory-done").addEventListener("click", () => $("#memory-dialog").close());
   $("#memory-delete").addEventListener("click", clearPersonalMemory);
@@ -602,12 +731,16 @@
   $("#history-search").addEventListener("input", () => renderHistory(conversations));
   $("#chat-form").addEventListener("submit", event => {
     event.preventDefault();
+    if (isGenerating) return;
     const field = $("#chat-message");
     const message = field.value.trim();
     if (!message) return;
     field.value = "";
     resizeComposer();
     sendMessage(message);
+  });
+  $("#chat-send").addEventListener("click", event => {
+    if (isGenerating) { event.preventDefault(); activeAbortController?.abort(); }
   });
   $("#chat-message").addEventListener("input", resizeComposer);
   $("#chat-message").addEventListener("keydown", event => {
@@ -627,12 +760,12 @@
     const choice = event.target.value;
     if (choice === "cloudflare") {
       activeModelDriver = "cloudflare";
-      toast("Cloudflare Workers AI selected as the fallback engine. Chat history is saved in AETHER encrypted storage.");
+      toast("Cloudflare Workers AI selected. Chat history is saved in encrypted AETHER storage.");
       return;
     }
     activeModelDriver = "puter";
     puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";
-    toast(choice === "sonnet" ? "Claude Sonnet 5.5 selected for faster interactive responses." : "Claude Opus 5.5 selected as the primary interactive engine.");
+    toast(choice === "sonnet" ? "Claude Sonnet 5.5 selected. Puter usage and limits apply." : "Claude Opus 5.5 selected. Puter usage and limits apply.");
   });
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
   $("#attachment-input").addEventListener("change", event => {

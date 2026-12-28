@@ -11,8 +11,9 @@ from typing import Any
 
 
 _QUEUE_PATTERNS = (
-    re.compile(r"\b(?:queue|enqueue|schedule|put|add)\b.{0,80}\b(?:background|task|queue)\b", re.I),
-    re.compile(r"\b(?:run|do|work on)\b.{0,50}\b(?:in the background|as a background task)\b", re.I),
+    re.compile(r"^/task(?:\s|$)", re.I),
+    re.compile(r"\b(?:queue|enqueue|schedule)\b.{0,80}\b(?:background task|task in the background)\b", re.I),
+    re.compile(r"\b(?:run|work|execute|handle)\b.{0,50}\b(?:in the background|as a background task)\b", re.I),
 )
 _MEMORY_PATTERN = re.compile(r"\b(?:remember|save this|keep this in mind)\b", re.I)
 _GOAL_PATTERN = re.compile(
@@ -37,7 +38,8 @@ def parse_user_intent(text: str) -> dict[str, Any]:
             "goal_id": goal.group(1).casefold(), "status": status,
         }
     if any(pattern.search(clean) for pattern in _QUEUE_PATTERNS):
-        title = re.sub(r"\s+", " ", clean)
+        title = re.sub(r"^/task\s*", "", clean, flags=re.I)
+        title = re.sub(r"\s+", " ", title)
         return {
             "kind": "queue_task", "explicit": True,
             "title": title[:120],
