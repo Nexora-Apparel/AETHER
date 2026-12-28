@@ -31,22 +31,23 @@ class KeylessInferenceContractTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotIn(key, example)
 
-    def test_cloudflare_is_the_interactive_default_and_puter_is_optional(self):
+    def test_three_provider_modes_are_available_and_auto_is_default(self):
         html = (ROOT / "cloudflare/public/index.html").read_text()
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("https://js.puter.com/v2/", html)
-        self.assertIn('<option value="cloudflare" selected>AETHER Auto · OpenRouter + Cloudflare fallback</option>', html)
-        self.assertIn('<option value="opus">Claude Opus 5.5 · Puter optional</option>', html)
-        self.assertIn('<option value="sonnet">Claude Sonnet 5.5 · Puter optional</option>', html)
-        self.assertIn('let activeModelDriver = "cloudflare";', script)
+        self.assertIn('<option value="auto" selected>AETHER Auto · Smart Routing ▾</option>', html)
+        self.assertIn('<option value="cloudflare">Cloudflare · Everyday &amp; Fast ▾</option>', html)
+        self.assertIn('<option value="openrouter">OpenRouter · Heavy Coding ▾</option>', html)
+        self.assertIn('let activeModelDriver = "auto";', script)
+        self.assertIn('provider_mode: activeModelDriver', script)
+        self.assertIn('aether-provider-mode', script)
         self.assertIn('let puterModel = "claude-opus-5-5";', script)
-        self.assertIn('puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";', script)
         self.assertIn("Puter uses your account allowance", script)
         self.assertIn('"/v1/assistant/turn"', script)
         self.assertNotIn("Powered by Puter", html)
         self.assertIn("AETHER can make mistakes.", html)
 
-    def test_cloudflare_is_primary_and_puter_quota_errors_switch_back_automatically(self):
+    def test_manual_modes_keep_provider_fallback_and_free_quota_policy(self):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         source = (ROOT / "cloudflare/src/main.py").read_text()
         self.assertIn('const fallback = await api("/v1/chat"', script)
@@ -56,7 +57,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
         self.assertIn('getattr(runtime_env, "AI", None)', source)
         self.assertIn("OpenRouterLiveProvider", source)
-        self.assertIn("if pollinations_key", source)
+        self.assertIn('if provider_mode != "cloudflare" and pollinations_key', source)
 
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()

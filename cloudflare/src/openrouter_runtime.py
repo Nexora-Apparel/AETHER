@@ -19,7 +19,6 @@ except ImportError:
 OPENROUTER_MODELS = (
     "z-ai/glm-5.3:free",
     "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "particle-ai/particle-1:free",
 )
 OPENROUTER_DAILY_CAP = 48
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"

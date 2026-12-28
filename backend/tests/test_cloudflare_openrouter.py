@@ -67,18 +67,17 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         database = FakeD1()
         transport = FakeTransport([
             (503, {"error": "model temporarily unavailable"}),
-            (503, {"error": "provider unavailable"}),
             (200, {"choices": [{"message": {"content": "answer"}}]}),
         ])
         provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
         result = await provider.complete([{"role": "user", "content": "code"}], [])
-        self.assertEqual(result.model, OPENROUTER_MODELS[2])
+        self.assertEqual(result.model, OPENROUTER_MODELS[1])
         self.assertEqual([call[2]["model"] for call in transport.calls], list(OPENROUTER_MODELS))
         self.assertEqual(transport.calls[0][0], OPENROUTER_ENDPOINT)
         self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer secret")
         self.assertEqual(transport.calls[0][1]["HTTP-Referer"], "https://workers.dev")
         self.assertEqual(transport.calls[0][1]["X-Title"], "AETHER")
-        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 3)
+        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 2)
 
     async def test_429_stops_openrouter_attempts_for_immediate_cloudflare_fallback(self):
         database = FakeD1()
