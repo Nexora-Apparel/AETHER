@@ -12,7 +12,7 @@ Status values: `DONE`, `IN PROGRESS`, `BLOCKED`, `PLANNED`. Update this register
 | AET-004 | P1 | IN PROGRESS | Durable goals, decisions, progress, and task reports | GOALS.md and TASKS.md created; session report template added; ongoing status updates required |
 | AET-005 | P1 | IN PROGRESS | Connect background execution to the existing D1 durable queue using bounded Cloudflare scheduled execution; retain GitHub issue intake for explicitly public tasks | D1 lease primitives and owner-scoped encrypted task-input retrieval implemented/tested; scheduler/runner and task-result persistence remain |
 | AET-006 | P1 | PLANNED | Wire plugin manifests and owner approvals into runtime | Schema validation, trusted adapter boundary, permission checks, approval/audit tests |
-| AET-007 | P1 | IN PROGRESS | Integrate verified free-model routes with bounded automatic failover | OpenRouter GLM 5.3 is the worker default; Nemotron 3 Ultra and Particle-1 are fallbacks; public-only policy and live quota checks retained; Groq remains gated pending durable quota reservations; exact local/community proxy repositories audited and none enabled; CI run 52348362003 passed |
+| AET-007 | P1 | IN PROGRESS | Integrate verified free-model routes with bounded automatic failover | OpenRouter GLM 5.3 primary plus Nemotron 3 Ultra/Particle-1 fallbacks; shared account quota bucket now uses persistent SQLite reservations, cooldowns, conservative reconciliation, and safe rate-header storage; Groq remains gated pending adapter/account/privacy verification; CI for this branch pending |
 | AET-008 | P1 | PLANNED | Continuous verification and PR-only self-improvement workflow | Isolated branch, tests, reviewable diff, no direct main writes or autonomous production deploy |
 | AET-009 | P1 | PLANNED | Chat, memory, and task control UX consistency across cloud and local clients | User-visible controls and deletion semantics tested on supported clients |
 
@@ -20,7 +20,8 @@ Status values: `DONE`, `IN PROGRESS`, `BLOCKED`, `PLANNED`. Update this register
 - Manual physical-device testing of the long-press delete gesture is not available to the remote implementation workflow.
 - A GitHub Actions scheduled workflow is not an always-on worker. Execution is periodic, subject to GitHub scheduling, repository permissions, and included usage quotas.
 - Production rollout of PR #1 requires the repository owner to review and merge it; no production deployment is implied by CI success.
-- Any provider requiring a paid plan, card, paid fallback, or unverifiable quota is excluded from the zero-budget default.
+- Any provider requiring a paid plan, card, paid fallback, or unverifiable quota is excluded from the zero-budget default. A provider reset boundary must be authoritative; no daily reset time is guessed.
+- The current quota ledger is single-host SQLite. Do not horizontally scale the local worker until a shared transactional ledger is deployed.
 
 ## Work protocol
 1. Read the current branch and relevant implementation before editing.
