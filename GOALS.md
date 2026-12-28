@@ -35,7 +35,7 @@ A capability is not complete until its implementation, tests, security boundarie
 
 ## Runtime progress synchronization
 
-The strategic goal catalog above is mirrored into owner-scoped Cloudflare D1 progress records by the Worker. D1 stores each goal's current status and optimistic version; `GET /v1/goals` reads the runtime tracker and `POST /v1/goals/{goal_id}/status` updates it only after an owner-confirmed Claude tool proposal. The catalog descriptions remain maintained here in GOALS.md; runtime status is not written back to GitHub automatically.
+The strategic goal catalog above is mirrored into owner-scoped Cloudflare D1 progress records by the Worker. D1 stores each goal's current status and optimistic version; `GET /v1/goals` reads the runtime tracker and `POST /v1/goals/{goal_id}/status` updates it only after an owner-confirmed Claude tool proposal. The strategic catalog is maintained here and mirrored in `cloudflare/src/goal_repository.py`; update both in the same PR when adding or renaming goals. Existing owner-specific D1 progress rows are retained by insert-if-absent seeding. Runtime status is not written back to GitHub automatically.
 
 The Claude PWA receives only bounded goal descriptions/status, task titles/status/classification, registered plugin manifests, recent conversation messages, and the owner's saved memory after the first-use Puter disclosure. It never receives encrypted task instructions, task results, plugin secrets, access tokens, or encryption keys through the context endpoint.
 
