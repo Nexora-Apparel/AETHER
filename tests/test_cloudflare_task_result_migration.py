@@ -41,6 +41,18 @@ class CloudflareTaskResultMigrationTests(unittest.TestCase):
             ("0008_task_results",),
         ).fetchone()
         self.assertIsNotNone(version)
+        budget_columns = {
+            row[1] for row in self.connection.execute(
+                "PRAGMA table_info(scheduled_task_budget)"
+            )
+        }
+        self.assertEqual(budget_columns, {"budget_day", "tasks_started", "updated_at"})
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.connection.execute(
+                """INSERT INTO scheduled_task_budget
+                   (budget_day, tasks_started, updated_at) VALUES (?, ?, ?)""",
+                ("2026-12-28", 6, "2026-12-28T00:00:00Z"),
+            )
 
     def test_task_deletion_cascades_to_encrypted_result(self):
         self.connection.execute(
