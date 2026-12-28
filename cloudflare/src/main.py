@@ -850,6 +850,8 @@ async def persist_assistant_turn(
             "model": payload.model,
             "intent": parse_user_intent(payload.message),
         }
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=503, detail="Claude replied, but this turn could not be saved securely") from None
 
