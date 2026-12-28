@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import unittest
+from unittest.mock import AsyncMock, patch
 from datetime import datetime, timedelta, timezone
 
 from backend.app.tasks.state import TaskStatus
@@ -26,6 +27,10 @@ class SQLiteD1:
             CREATE TABLE task_leases (
               task_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
               token_digest TEXT NOT NULL, expires_at TEXT NOT NULL
+            );
+            CREATE TABLE task_inputs (
+              task_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, nonce BLOB NOT NULL,
+              instruction_ciphertext BLOB NOT NULL, created_at TEXT NOT NULL
             );
         """)
 
@@ -60,6 +65,25 @@ class D1TaskLeaseTests(unittest.IsolatedAsyncioTestCase):
         self.db = SQLiteD1()
         self.repo = D1TaskRepository(self.db)
         self.now = datetime.now(timezone.utc) + timedelta(seconds=2)
+
+    async def test_task_instruction_is_persisted_only_as_ciphertext(self):
+        plaintext = "private instructions that must not be stored as text"
+        with patch(
+            "cloudflare.src.task_repository.encrypt_task_input",
+            new=AsyncMock(return_value=(b"nonce-bytes", b"authenticated-ciphertext")),
+        ):
+            task = await self.repo.create_with_input(
+                "encrypted task", plaintext, owner_id="owner-a",
+                encryption_key="test-key-material",
+            )
+        row = await self.db.fetch_one(
+            "SELECT owner_id, nonce, instruction_ciphertext FROM task_inputs WHERE task_id = ?",
+            (task.task_id,),
+        )
+        self.assertEqual(row["owner_id"], "owner-a")
+        self.assertEqual(row["nonce"], b"nonce-bytes")
+        self.assertEqual(row["instruction_ciphertext"], b"authenticated-ciphertext")
+        self.assertNotIn(plaintext.encode(), row["instruction_ciphertext"])
 
     async def test_claim_is_exclusive_and_persists_only_token_digest(self):
         task = await self.repo.create("exclusive", owner_id="owner-a")
