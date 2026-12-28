@@ -4,7 +4,7 @@
   let ownerEmail = "";
   let conversations = [];
   let selectedTaskId = "";
-  let activeModelDriver = "cloudflare";
+  let activeModelDriver = "auto";
   let puterModel = "claude-opus-5-5";
   let puterConsentGranted = false;
   let clientHistory = [];
@@ -748,7 +748,9 @@
           }
         }
       } else {
-        const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
+        const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({
+          message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver
+        }) });
         selectedTaskId = result.conversation_id || selectedTaskId;
         answer = result.answer;
         await refreshHistory();
@@ -919,14 +921,19 @@
   });
   $("#model-selector").addEventListener("change", event => {
     const choice = event.target.value;
-    if (choice === "cloudflare") {
-      activeModelDriver = "cloudflare";
-      toast("Cloudflare Workers AI selected. Chat history is saved in encrypted AETHER storage.");
+    if (!["auto", "cloudflare", "openrouter"].includes(choice)) {
+      activeModelDriver = "auto";
+      event.target.value = "auto";
       return;
     }
-    activeModelDriver = "puter";
-    puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";
-    toast(choice === "sonnet" ? "Claude Sonnet 5.5 selected. Puter usage and limits apply." : "Claude Opus 5.5 selected. Puter usage and limits apply.");
+    activeModelDriver = choice;
+    try { window.localStorage.setItem("aether-provider-mode", choice); } catch {}
+    const messages = {
+      auto: "Auto routing enabled: everyday chat uses Cloudflare; complex engineering tasks use OpenRouter with Cloudflare failover.",
+      cloudflare: "Cloudflare-only mode enabled. All chat uses Llama 3.3 Workers AI; OpenRouter quota is untouched.",
+      openrouter: "OpenRouter mode enabled. Free models are attempted first; HTTP 429 silently falls back to Cloudflare."
+    };
+    toast(messages[choice]);
   });
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
   $("#attachment-input").addEventListener("change", event => {
