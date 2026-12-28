@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from backend.app.tasks.state import (
+from task_state import (
     TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
 )
 try:
