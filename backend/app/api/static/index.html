@@ -22,37 +22,9 @@
   <main>
     <section id="auth-view" class="auth-wrap">
       <div class="intro">
-        <p class="eyebrow">LOCAL-FIRST PERSONAL AI</p>
-        <h1>Work that persists.<br><span>Control that stays yours.</span></h1>
-        <p class="muted">AETHER runs against your configured local backend. This panel does not upload your account credentials to a third-party frontend.</p>
-      </div>
-      <div class="auth-grid">
-        <form id="login-form" class="panel">
-          <h2>Sign in</h2>
-          <label>Email<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-          <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="1024"></label>
-          <button class="primary" type="submit">Sign in</button>
-          <p id="login-error" class="error" role="alert"></p>
-        </form>
-        <details class="panel recovery-help">
-          <summary>Forgot your password?</summary>
-          <form id="recover-form">
-            <label>Email<input name="email" type="email" autocomplete="username" required maxlength="254"></label>
-            <label>One-time recovery code<input name="recovery_code" type="password" autocomplete="off" required minlength="20" maxlength="128"></label>
-            <label>New password<input name="new_password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
-            <button class="secondary" type="submit">Reset password</button>
-            <p id="recover-error" class="error" role="alert"></p>
-          </form>
-        </details>
-        <form id="bootstrap-form" class="panel subdued">
-          <h2>First account setup</h2>
-          <p class="muted small">Only works before the first account exists. Your bootstrap token stays in this form and is sent only to this local API.</p>
-          <label>Bootstrap token<input name="token" type="password" autocomplete="off" required minlength="32"></label>
-          <label>Email<input name="email" type="email" required maxlength="254"></label>
-          <label>Password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="1024"></label>
-          <button class="secondary" type="submit">Create first account</button>
-          <p id="bootstrap-error" class="error" role="alert"></p>
-        </form>
+        <p class="eyebrow">PRIVATE PERSONAL AI WORKSPACE</p>
+        <h1>Verifying your<br><span>owner session.</span></h1>
+        <p class="muted" role="status">Cloudflare Access is checking your identity. This workspace is restricted to its owner.</p>
       </div>
     </section>
 
@@ -90,7 +62,7 @@
             <button id="chat-send" class="send-button" type="submit" aria-label="Send message">↑</button>
           </div>
         </form>
-        <p class="chat-disclaimer">AETHER's current mock worker is deterministic and does not provide real AI reasoning. Remote free-model routing is optional and restricted to public data.</p>
+        <p class="chat-disclaimer">Tasks are securely queued. The execution engine and real AI inference are not deployed yet.</p>
       </section>
 
       <section id="tasks-tab" class="tab-panel hidden">
