@@ -149,11 +149,30 @@ class SQLiteQuotaLedger:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
-                "SELECT observed_at FROM provider_quota_state WHERE provider = ? AND model = ?",
+                "SELECT provider_remaining, observed_at, reset_at FROM provider_quota_state WHERE provider = ? AND model = ?",
                 (provider, model),
             ).fetchone()
             if existing is not None and observed_epoch <= existing["observed_at"]:
                 raise QuotaUnavailable("quota observation is stale or out of order")
+            effective_remaining = remaining
+            if existing is not None:
+                previous_reset = existing["reset_at"]
+                reset_boundary_passed = (
+                    previous_reset is not None and observed_epoch >= previous_reset
+                )
+                if not reset_boundary_passed:
+                    unsettled_since_snapshot = connection.execute(
+                        """SELECT COUNT(*) FROM provider_quota_reservations
+                           WHERE provider = ? AND model = ? AND created_at >= ?
+                             AND status IN ('reserved', 'consumed')""",
+                        (provider, model, existing["observed_at"]),
+                    ).fetchone()[0]
+                    # A newer timestamp does not prove a newer provider quota
+                    # snapshot. Never let a lagging endpoint erase local spends.
+                    conservative_ceiling = max(
+                        0, existing["provider_remaining"] - unsettled_since_snapshot
+                    )
+                    effective_remaining = min(remaining, conservative_ceiling)
             connection.execute(
                 """INSERT INTO provider_quota_state
                    (provider, model, provider_remaining, observed_at, reset_at, cooldown_until)
@@ -165,7 +184,7 @@ class SQLiteQuotaLedger:
                      cooldown_until = CASE
                        WHEN provider_quota_state.cooldown_until <= excluded.observed_at THEN NULL
                        ELSE provider_quota_state.cooldown_until END""",
-                (provider, model, remaining, observed_epoch, reset_epoch),
+                (provider, model, effective_remaining, observed_epoch, reset_epoch),
             )
             connection.execute(
                 """UPDATE provider_quota_reservations SET status = 'reconciled', updated_at = ?
@@ -203,7 +222,7 @@ class SQLiteQuotaLedger:
                 raise QuotaUnavailable("provider is in cooldown")
             reserved = connection.execute(
                 """SELECT COUNT(*) FROM provider_quota_reservations
-                   WHERE provider = ? AND model = ? AND created_at > ?
+                   WHERE provider = ? AND model = ? AND created_at >= ?
                      AND status IN ('reserved', 'consumed')""",
                 (provider, model, state["observed_at"]),
             ).fetchone()[0]
