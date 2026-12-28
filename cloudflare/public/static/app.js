@@ -81,11 +81,11 @@
     list.replaceChildren();
     try {
       const data = await api("/v1/tasks?limit=50&offset=0");
+      renderConversationList(data.items || []);
       if (!data.items.length) {
         addText(list, "p", "muted", "No tasks yet. Send a message to create the first one.");
         return;
       }
-      renderConversationList(data.items);
       data.items.forEach((task) => {
         const item = document.createElement("article");
         item.className = "list-item";
@@ -123,10 +123,32 @@
       button.textContent = task.title; button.title = task.title;
       button.addEventListener("click", () => {
         document.querySelectorAll(".conversation-entry").forEach((item) => item.classList.remove("selected"));
-        button.classList.add("selected"); openTask(task.task_id);
+        button.classList.add("selected"); openConversation(task.task_id);
       });
       list.append(button);
     });
+  }
+
+
+  async function openConversation(taskId) {
+    const list = $("#chat-messages");
+    list.replaceChildren();
+    addChatMessage("assistant", "Loading conversation…", true);
+    try {
+      const task = await api("/v1/tasks/" + encodeURIComponent(taskId));
+      list.replaceChildren();
+      addChatMessage("user", task.title);
+      addChatMessage("assistant", "Task status: " + task.status.replaceAll("_", " ") + ".\n\nThis record is securely stored in your private workspace. The execution engine and AI inference are not enabled yet.");
+      if (task.events && task.events.length) {
+        const timeline = task.events.map((event) => event.to_status.replaceAll("_", " ") + " · " + new Date(event.occurred_at).toLocaleString()).join("\\n");
+        addChatMessage("assistant", "Activity history\\n" + timeline);
+      }
+      $("#chat-tab").classList.remove("hidden");
+      $("#tasks-tab").classList.add("hidden");
+      $("#open-controls").textContent = "⚙ Control center";
+    } catch (error) {
+      list.replaceChildren(); addChatMessage("assistant", "Could not open conversation: " + error.message);
+    }
   }
 
   async function loadChatHistory() {
@@ -134,6 +156,7 @@
     list.replaceChildren();
     try {
       const data = await api("/v1/tasks?limit=20&offset=0");
+      renderConversationList(data.items || []);
       const tasks = (data.items || []).slice().reverse();
       if (!tasks.length) {
         const empty = document.createElement("div");
@@ -248,6 +271,7 @@
 
   $("#refresh-tasks").addEventListener("click", refreshTasks);
   $("#new-chat").addEventListener("click", () => {
+    document.querySelectorAll(".conversation-entry").forEach((item) => item.classList.remove("selected"));
     $("#chat-messages").replaceChildren();
     const empty = document.createElement("div"); empty.className = "chat-empty";
     addText(empty, "span", "chat-orb", "A"); addText(empty, "h3", "", "What can I help with?");
