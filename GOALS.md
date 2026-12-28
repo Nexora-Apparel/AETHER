@@ -31,3 +31,12 @@ Build AETHER as a reliable, natural-language personal AI agent that can understa
 
 ## Definition of done
 A capability is not complete until its implementation, tests, security boundaries, failure behavior, documentation, and user-facing status are all consistent. CI passing is not proof of production deployment or physical-device behavior.
+
+
+## Runtime progress synchronization
+
+The strategic goal catalog above is mirrored into owner-scoped Cloudflare D1 progress records by the Worker. D1 stores each goal's current status and optimistic version; `GET /v1/goals` reads the runtime tracker and `POST /v1/goals/{goal_id}/status` updates it only after an owner-confirmed Claude tool proposal. The catalog descriptions remain maintained here in GOALS.md; runtime status is not written back to GitHub automatically.
+
+The Claude PWA receives only bounded goal descriptions/status, task titles/status/classification, registered plugin manifests, recent conversation messages, and the owner's saved memory after the first-use Puter disclosure. It never receives encrypted task instructions, task results, plugin secrets, access tokens, or encryption keys through the context endpoint.
+
+Background queue integration creates owner-scoped tasks with AES-GCM encrypted instructions. The current scheduled Cloudflare runner produces encrypted text artifacts only; it does not edit repository files, run shell commands/tests, open pull requests, or deploy. A separate approved coding executor is still required for those capabilities.
