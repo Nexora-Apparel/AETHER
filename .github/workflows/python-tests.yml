@@ -42,6 +42,6 @@ jobs:
       - name: Validate Codespaces setup
         run: python -m py_compile scripts/codespaces_prepare.py && bash -n scripts/codespaces_start.sh && python -c "import json; json.load(open('.devcontainer/devcontainer.json', encoding='utf-8'))"
       - name: Validate control panel JavaScript syntax
-        run: node --check backend/app/api/static/app.js && node --check backend/app/api/static/sw.js
+        run: node --check backend/app/api/static/app.js && node --check backend/app/api/static/sw.js && node --check cloudflare/public/static/app.js
       - name: Run unit test suite
         run: python -m unittest discover -s backend/tests -v
