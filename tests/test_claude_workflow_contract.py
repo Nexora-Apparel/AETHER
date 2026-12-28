@@ -66,6 +66,10 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn("You are AETHER, an autonomous AI system created and owned by Yusuf Humphrey", script)
         self.assertIn("honest, neutral, logical evaluator", script)
         self.assertIn("ACCESS_OWNER_EMAIL", source)
+        self.assertIn('"github_pull_request_review": False', source)
+        self.assertIn('"goals_catalog_file_write": False', source)
+        self.assertIn("GitHub pull-request review is not connected", script)
+        self.assertIn("goal_progress_read_update", source)
 
     def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
