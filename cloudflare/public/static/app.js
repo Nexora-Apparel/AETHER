@@ -576,11 +576,13 @@
               answer += "\n\n[This action summary could not be saved to encrypted AETHER history.]";
             }
           } else {
+            activeModelDriver = "cloudflare";
+            $("#model-selector").value = "cloudflare";
             const fallback = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
             selectedTaskId = fallback.conversation_id || selectedTaskId;
             answer = fallback.answer;
             await refreshHistory();
-            toast("Claude is unavailable for this turn. Cloudflare Workers AI answered using the server-side fallback.");
+            toast("Puter is unavailable or its allowance is exhausted. Switched to Cloudflare Workers AI.");
           }
         }
       } else {
