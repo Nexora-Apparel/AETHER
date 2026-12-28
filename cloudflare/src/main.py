@@ -11,6 +11,7 @@ from crypto import encrypt_task_input
 from d1 import D1Database
 from identity_repository import D1AccessIdentityRepository
 from task_repository import D1TaskRepository
+from chat_repository import D1ChatRepository
 
 app = FastAPI(
     title="AETHER",
@@ -195,6 +196,156 @@ async def get_task(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return _task_payload(task)
+
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=8000)
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+def _plain_ai_value(value):
+    try:
+        from pyodide.ffi import to_py
+        return to_py(value)
+    except (ImportError, TypeError, ValueError):
+        return value
+
+
+@app.post("/v1/chat")
+async def chat(
+    payload: ChatRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Generate a real assistant response and persist both sides encrypted."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    encryption_key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    ai_binding = getattr(env, "AI", None)
+    if not encryption_key or ai_binding is None:
+        raise HTTPException(status_code=503, detail="AETHER is not ready to chat yet")
+
+    repository = D1ChatRepository(D1Database(env.AETHER_DB), encryption_key)
+    conversation_id = payload.conversation_id
+    try:
+        history = []
+        if conversation_id:
+            conversation = await repository.get_for_owner(conversation_id, owner.owner_id)
+            if conversation is None:
+                raise HTTPException(status_code=404, detail="Chat not found")
+            history = await repository.messages_for_owner(
+                conversation_id, owner.owner_id, limit=16
+            )
+        context = [
+            {
+                "role": "system",
+                "content": (
+                    "You are AETHER, a capable, thoughtful, friendly personal assistant. "
+                    "Give direct, useful answers in clear everyday language. Match the user's "
+                    "tone, explain uncertainty honestly, and never claim to have performed an "
+                    "action unless it actually happened. Do not expose private reasoning. "
+                    "Use concise formatting unless the task needs detail."
+                ),
+            }
+        ]
+        context.extend(
+            {"role": item["role"], "content": item["content"]}
+            for item in history if item["role"] in {"user", "assistant"}
+        )
+        context.append({"role": "user", "content": payload.message.strip()})
+        # Bound total context sent to the model, even when a long conversation exists.
+        bounded = [context[0]]
+        for item in context[1:]:
+            bounded.append(item)
+        while len(bounded) > 13 or sum(len(str(item["content"])) for item in bounded) > 24000:
+            if len(bounded) <= 2:
+                break
+            bounded.pop(1)
+
+        raw_result = await ai_binding.run(
+            "@cf/zai-org/glm-4.7-flash",
+            {
+                "messages": bounded,
+                "max_tokens": 768,
+                "temperature": 0.6,
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+        )
+        result = _plain_ai_value(raw_result)
+        if not isinstance(result, dict):
+            raise RuntimeError("The assistant returned an unreadable response")
+        choices = result.get("choices") or []
+        if not choices:
+            raise RuntimeError("The assistant returned no answer")
+        choice = choices[0]
+        if not isinstance(choice, dict):
+            choice = _plain_ai_value(choice)
+        message = choice.get("message") or {}
+        if not isinstance(message, dict):
+            message = _plain_ai_value(message)
+        answer = message.get("content")
+        if not isinstance(answer, str) or not answer.strip():
+            raise RuntimeError("The assistant returned an empty answer")
+        conversation_id, title = await repository.save_turn(
+            owner_id=owner.owner_id,
+            conversation_id=conversation_id,
+            user_text=payload.message.strip(),
+            assistant_text=answer.strip(),
+        )
+        return {
+            "ok": True,
+            "conversation_id": conversation_id,
+            "title": title,
+            "answer": answer.strip(),
+            "model": "AETHER 4o",
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(
+            status_code=503,
+            detail="AETHER couldn’t answer just now. Please try again shortly.",
+        ) from None
+
+
+@app.get("/v1/conversations")
+async def list_conversations(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Chat storage is not configured")
+        items = await D1ChatRepository(D1Database(env.AETHER_DB), key).list_for_owner(
+            owner.owner_id, limit=50
+        )
+        return {"items": items}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Your chats couldn’t be loaded") from None
+
+
+@app.get("/v1/conversations/{conversation_id}")
+async def get_conversation(
+    conversation_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Chat storage is not configured")
+        repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+        conversation = await repository.get_for_owner(conversation_id, owner.owner_id)
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        messages = await repository.messages_for_owner(
+            conversation_id, owner.owner_id, limit=80
+        )
+        return {"conversation": conversation, "messages": messages}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="This chat couldn’t be opened") from None
 
 
 @app.api_route("/{asset_path:path}", methods=["GET", "HEAD", "OPTIONS"])
