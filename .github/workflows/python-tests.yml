@@ -2,9 +2,9 @@ name: Python checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, "agent/**"]
   pull_request:
-    branches: [main]
+    branches: [main, "agent/**"]
   workflow_dispatch:
 
 permissions:
