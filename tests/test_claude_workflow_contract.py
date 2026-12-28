@@ -80,7 +80,9 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
     def test_headless_worker_still_uses_cloudflare_text_artifact_runner(self):
         source = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn("encrypted text artifact", source)
-        self.assertIn("MODEL_ID = \"@cf/zai-org/glm-4.7-flash\"", source)
+        self.assertIn('MODEL_ID_GENERAL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"', source)
+        self.assertIn('MODEL_ID_CODING = "@cf/qwen/qwen2.5-coder-32b-instruct"', source)
+        self.assertIn("Workers AI only", source)
         self.assertIn("You do not have access to external websites", source)
 
 
