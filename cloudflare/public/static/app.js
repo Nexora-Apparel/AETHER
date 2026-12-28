@@ -611,13 +611,11 @@
     const previousDriver = activeModelDriver;
     if (choice === "cloudflare") {
       activeModelDriver = "cloudflare";
-      if (previousDriver === "puter") { selectedTaskId = ""; clientHistory = []; }
       toast("Cloudflare Workers AI selected as the fallback engine. Chat history is saved in AETHER encrypted storage.");
       return;
     }
     activeModelDriver = "puter";
     puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";
-    if (previousDriver !== "puter") { selectedTaskId = ""; clientHistory = []; }
     toast(choice === "sonnet" ? "Claude Sonnet 5.5 selected for faster interactive responses." : "Claude Opus 5.5 selected as the primary interactive engine.");
   });
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
