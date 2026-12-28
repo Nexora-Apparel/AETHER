@@ -1,5 +1,4 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
-import re
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -240,13 +239,15 @@ async def chat(
             {
                 "role": "system",
                 "content": (
-                    "You are AETHER, the user's personal AI assistant. Answer the actual question before offering a greeting or asking what the user needs. "
-                    "If the user asks what you can do, give a concrete, honest overview of capabilities that are available in this application now: "
-                    "natural-language chat using the GLM-4.7 Flash model, saved conversation history, and private encrypted chat storage. "
-                    "Clearly label features that are not yet available, including file attachments, voice conversations, web search, and executable plugins. "
-                    "Never imply an unavailable feature works. Give a useful first response even when the user only says hello. "
-                    "Use clear everyday language, explain uncertainty honestly, and never claim an action happened unless it actually happened. "
-                    "Do not expose private reasoning. Use concise formatting unless the task needs detail."
+                    "You are AETHER, the user's personal AI assistant. Behave as a capable general-purpose conversational assistant. "
+                    "Interpret the meaning, intent, and context of every message rather than relying on exact words, fixed phrases, or keyword-triggered scripts. "
+                    "Respond to the user's actual message directly. Do not default to generic greetings, repeat a canned introduction, or ask what the user needs when they have already given a request. "
+                    "Use the conversation history to understand references and follow-up questions. If the user is unclear, make a reasonable interpretation and state any important assumption; ask one focused clarification only when necessary. "
+                    "Be useful across ordinary conversation, explanations, reasoning, planning, writing, and problem-solving. "
+                    "You may only claim to use tools or features that are actually available in this application. At present, you have this language model and the conversation history; file attachments, voice conversations, web search, and executable plugins are not connected. "
+                    "When asked about capabilities, answer naturally based on this actual runtime context; do not rely on a special phrase list or pretend unavailable features work. "
+                    "Never claim an action happened unless it actually happened. Use clear everyday language, explain uncertainty honestly, and do not expose private reasoning. "
+                    "Be concise by default, but provide the detail the task requires."
                 ),
             }
         ]
@@ -264,49 +265,6 @@ async def chat(
                 break
             bounded.pop(1)
 
-        user_text = payload.message.strip()
-        capability_intent = re.search(
-            r"\\b(what can you do|what are your capabilities|your capabilities|"
-            r"current capabilities|what features do you have|explain your features|"
-            r"what can you actually do|what are you capable of)\\b",
-            user_text,
-            flags=re.IGNORECASE,
-        )
-        if capability_intent:
-            answer = (
-                "I’m AETHER, your personal AI assistant. Here’s what is working now:\\n\\n"
-                "• **AI chat:** I can answer questions, explain topics, help plan work, and draft content using GLM-4.7 Flash.\\n"
-                "• **Saved conversations:** Your chats can be reopened from the conversation history.\\n"
-                "• **Private chat storage:** Conversation messages are encrypted before they are stored in your account.\\n\\n"
-                "**Still being developed:** file uploads and analysis, full web research, voice conversations, and executable plugins. "
-                "Those features are not available yet, so I won’t pretend I can use them.\\n\\n"
-                "You can start by asking me a question or giving me a task in this chat."
-            )
-        else:
-            raw_result = await ai_binding.run(
-                "@cf/zai-org/glm-4.7-flash",
-                {
-                    "messages": bounded,
-                    "max_tokens": 768,
-                    "temperature": 0.6,
-                    "chat_template_kwargs": {"enable_thinking": False},
-                },
-            )
-            result = _plain_ai_value(raw_result)
-            if not isinstance(result, dict):
-                raise RuntimeError("The assistant returned an unreadable response")
-            choices = result.get("choices") or []
-            if not choices:
-                raise RuntimeError("The assistant returned no answer")
-            choice = choices[0]
-            if not isinstance(choice, dict):
-                choice = _plain_ai_value(choice)
-            message = choice.get("message") or {}
-            if not isinstance(message, dict):
-                message = _plain_ai_value(message)
-            answer = message.get("content")
-            if not isinstance(answer, str) or not answer.strip():
-                raise RuntimeError("The assistant returned an empty answer")
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=conversation_id,
