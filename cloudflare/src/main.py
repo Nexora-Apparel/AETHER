@@ -36,7 +36,7 @@ async def health():
     try:
         migration = await D1Database(env.AETHER_DB).fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0007_personal_memory",),
+            ("0009_assistant_workflow",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
@@ -833,9 +833,12 @@ async def persist_assistant_turn(
     if not key:
         raise HTTPException(status_code=503, detail="Encrypted chat storage is not configured")
     try:
-        conversation_id, title = await D1ChatRepository(
-            D1Database(env.AETHER_DB), key
-        ).save_turn(
+        chat_repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+        if payload.conversation_id and await chat_repository.get_for_owner(
+            payload.conversation_id, owner.owner_id
+        ) is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        conversation_id, title = await chat_repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=payload.conversation_id,
             user_text=payload.message.strip(),
@@ -865,7 +868,7 @@ async def append_personal_memory(
     try:
         previous = await repository.get_personal_memory_for_owner(owner.owner_id) or ""
         entry = "- " + payload.content.strip()
-        combined = (previous.rstrip() + "\\n" + entry).strip() if previous else entry
+        combined = (previous.rstrip() + "\n" + entry).strip() if previous else entry
         if len(combined) > 6000:
             raise HTTPException(status_code=413, detail="Saved memory is full; clear or edit it before adding more")
         await repository.save_personal_memory_for_owner(owner.owner_id, combined)
