@@ -270,6 +270,8 @@ async def get_task_result(
         task = await repository.get(task_id, owner_id=owner.owner_id)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
+        if task.status is not TaskStatus.SUCCEEDED:
+            return {"task_id": task_id, "available": False, "result": None}
         result = await repository.get_result(
             task_id, owner_id=owner.owner_id, encryption_key=key
         )
