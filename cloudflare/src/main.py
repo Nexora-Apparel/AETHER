@@ -482,6 +482,38 @@ async def delete_conversation_memory(
         raise HTTPException(status_code=503, detail="Conversation memory could not be deleted") from None
 
 
+@app.get("/v1/memory")
+async def get_personal_memory(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Return the authenticated owner's cross-conversation memory."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Memory storage is not configured")
+        memory = await D1ChatRepository(D1Database(env.AETHER_DB), key).get_personal_memory_for_owner(owner.owner_id)
+        return {"memory": memory, "updated": memory is not None}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Personal memory could not be loaded") from None
+
+
+@app.delete("/v1/memory")
+async def delete_personal_memory(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Delete only the authenticated owner's cross-conversation memory."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Memory storage is not configured")
+        deleted = await D1ChatRepository(D1Database(env.AETHER_DB), key).delete_personal_memory_for_owner(owner.owner_id)
+        return {"ok": True, "deleted": deleted}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Personal memory could not be deleted") from None
+
+
 @app.api_route("/{asset_path:path}", methods=["GET", "HEAD", "OPTIONS"])
 async def serve_frontend(asset_path: str, request: Request):
     """Serve the PWA through the Workers Static Assets binding."""
