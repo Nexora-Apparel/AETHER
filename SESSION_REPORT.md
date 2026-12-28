@@ -81,7 +81,7 @@ Implement the first real provider integration from the original free-LLM resourc
 ## Bounded Cloudflare scheduled task runner — 2026-12-28
 
 - Branch: agent/self-improve-scheduled-task-runner, stacked on the durable quota ledger PR #2. Production main remains unchanged.
-- Added migration 0008 for owner-scoped encrypted task result artifacts. The migration cascades results when a task is deleted and records its schema version.
+- Added migration 0008 for owner-scoped encrypted task result artifacts and a five-attempt-per-UTC-day scheduled inference budget. The migration cascades results when a task is deleted and records its schema version.
 - Extended D1TaskRepository with encrypted task result writes and reads. Result writes are constrained by the task's actual owner in SQL and use owner/task-specific AES-GCM associated data.
 - Added D1TaskRunner: one task maximum per invocation, renewable two-minute lease with 30-second heartbeat, bounded 16 KiB input/result, up to two Workers AI calls, at most one read-only calculator tool call, and a 1,024-token output ceiling.
 - The first runner intentionally creates text artifacts only and supports only the registered read-only calculator. It cannot browse, access private files, execute shell/code, send messages, purchase, or deploy. It explicitly instructs the model not to claim external side effects.
@@ -93,3 +93,5 @@ Implement the first real provider integration from the original free-LLM resourc
 - Read-only Cloudflare D1 inspection confirms production application schema_migrations is currently at 0007_personal_memory; 0008_task_results is not applied. Added a migration step to the existing Cloudflare deployment workflow so pending remote D1 migrations are applied before the Worker deploy. Cloudflare documents that pywrangler supports Wrangler commands and that non-interactive migration apply creates a backup. No migration or deployment was run in this session. The deployment workflow change was included in the CI-tested head.
 - Deployment remains intentionally blocked pending review/merge of the stacked PRs. Local scheduled-event verification and post-deployment Cron invocation history remain outstanding. No live Workers AI task was performed.
 - Next: run the full Python checks, fix failures, then update the production deployment workflow or document the exact owner-operated D1 migration step without triggering a deployment.
+
+- Added atomic daily budget reservations to the D1 task repository. The runner reserves a slot before model execution and releases the lease without changing task status when the daily cap is exhausted. Failed resource attempts still consume a slot conservatively; this cap is a local safety guard, not a guarantee of Workers AI neuron quota.
