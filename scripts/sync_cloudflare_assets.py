@@ -1,4 +1,8 @@
-"""Copy the canonical FastAPI PWA assets into the Cloudflare static bundle."""
+"""Copy shared visual assets into the Cloudflare PWA bundle.
+
+The local backend and Cloudflare Access frontends intentionally have separate
+HTML and JavaScript entrypoints because they use different authentication.
+"""
 from __future__ import annotations
 
 import filecmp
@@ -10,8 +14,6 @@ SOURCE = ROOT / "backend" / "app" / "api" / "static"
 TARGET = ROOT / "cloudflare" / "public"
 
 FILES = {
-    "index.html": "index.html",
-    "app.js": "static/app.js",
     "style.css": "static/style.css",
     "manifest.webmanifest": "static/manifest.webmanifest",
     "icon.svg": "static/icon.svg",
