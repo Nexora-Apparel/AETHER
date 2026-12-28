@@ -10,6 +10,7 @@ class FakeDatabase:
         self.calls = []
         self.rows = []
         self.changes = 1
+        self.status = "active"
 
     async def batch(self, statements):
         self.calls.append(("batch", statements))
@@ -21,11 +22,12 @@ class FakeDatabase:
 
     async def execute(self, sql, params=()):
         self.calls.append(("execute", sql, tuple(params)))
+        self.status = params[0] if params else self.status
         return {"success": True, "meta": {"changes": self.changes}}
 
     async def fetch_one(self, sql, params=()):
         self.calls.append(("fetch_one", sql, tuple(params)))
-        return {"goal_id": params[1], "status": params[0], "version": 2}
+        return {"goal_id": params[1], "status": self.status, "version": 2}
 
 
 class GoalRepositoryTests(unittest.IsolatedAsyncioTestCase):
