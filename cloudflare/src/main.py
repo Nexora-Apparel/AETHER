@@ -7,6 +7,7 @@ from fastapi.responses import Response
 from workers import asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
+from crypto import encrypt_task_input
 from d1 import D1Database
 from identity_repository import D1AccessIdentityRepository
 from task_repository import D1TaskRepository
@@ -57,6 +58,37 @@ async def _verified_owner(assertion: str | None):
         raise HTTPException(status_code=401, detail="Cloudflare Access identity rejected") from None
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER identity service unavailable") from None
+
+
+@app.get("/v1/diagnostics/crypto")
+async def crypto_diagnostic(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Owner-only runtime check; encrypts disposable text without persisting it."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    encryption_key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not encryption_key:
+        raise HTTPException(status_code=503, detail="Encryption secret is not bound")
+    try:
+        nonce, ciphertext = await encrypt_task_input(
+            "AETHER runtime encryption self-test",
+            key_b64=encryption_key,
+            owner_id=owner.owner_id,
+            task_id="runtime-self-test",
+        )
+    except Exception:
+        raise HTTPException(status_code=503, detail="Worker encryption runtime check failed") from None
+    if len(nonce) != 12 or len(ciphertext) <= 16:
+        raise HTTPException(status_code=503, detail="Worker encryption output is invalid")
+    return {
+        "ok": True,
+        "owner_authenticated": True,
+        "secret_bound": True,
+        "algorithm": "AES-256-GCM",
+        "nonce_bytes": len(nonce),
+        "ciphertext_bytes": len(ciphertext),
+        "plaintext_persisted": False,
+    }
 
 
 @app.get("/v1/me")
