@@ -32,6 +32,7 @@ def emit_provider_diagnostic(provider: str, stage: str, code: str) -> None:
         "quota_database_error", "daily_cap_exhausted", "network_error",
         "http_401", "http_402", "http_429", "http_4xx", "http_5xx",
         "invalid_response", "empty_choices", "runtime_error", "not_configured",
+        "timeout", "capacity", "binding_error",
     }
     if provider not in allowed_providers or stage not in allowed_stages or code not in allowed_codes:
         return
