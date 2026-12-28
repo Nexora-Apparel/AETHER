@@ -28,6 +28,9 @@ microservices.
   settings, action approval records, and execution audit events.
 - `tests/test_plugin_registry.py`: verifies permissions, disabled-plugin
   rejection, duplicate registration, and approval requirements.
+- `cloudflare/src/plugin_repository.py`: owner-scoped plugin installation
+  grants, expiring action approvals bound to exact arguments, one-time
+  approval consumption, and bounded execution audit records.
 - `cloudflare/src/builtin_plugins.py`: first active built-in capability,
   a restricted arithmetic calculator that evaluates an AST allowlist and
   never uses `eval` or executes arbitrary code.
