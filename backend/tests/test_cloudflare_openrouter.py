@@ -109,6 +109,75 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.model, OPENROUTER_MODELS[1])
         self.assertEqual(database.used["2026-12-28"], 2)
 
+    async def test_provider_failures_emit_only_allowlisted_diagnostic_codes(self):
+        cases = [
+            ((401, {"error": "private provider body"}), "http_401"),
+            ((402, {"error": "private provider body"}), "http_402"),
+            ((429, {"error": "private provider body"}), "http_429"),
+            ((503, {"error": "private provider body"}), "http_5xx"),
+        ]
+        for outcome, expected_code in cases:
+            with self.subTest(expected_code=expected_code):
+                events = []
+                transport = FakeTransport([outcome])
+                provider = OpenRouterLiveProvider(
+                    "secret", D1OpenRouterQuotaLedger(FakeD1()),
+                    transport=transport,
+                    diagnostic=lambda *event: events.append(event),
+                )
+                await provider.complete([{"role": "user", "content": "private prompt"}], [])
+                self.assertIn(("openrouter", "response", expected_code), events)
+                self.assertNotIn("private provider body", repr(events))
+                self.assertNotIn("private prompt", repr(events))
+
+    async def test_transport_failure_emits_network_code_and_tries_next_model(self):
+        events = []
+        transport = FakeTransport([
+            RuntimeError("do not log this exception"),
+            (200, {"choices": [{"message": {"content": "answer"}}]}),
+        ])
+        provider = OpenRouterLiveProvider(
+            "secret", D1OpenRouterQuotaLedger(FakeD1()),
+            transport=transport,
+            diagnostic=lambda *event: events.append(event),
+        )
+        result = await provider.complete([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(result.model, OPENROUTER_MODELS[1])
+        self.assertIn(("openrouter", "transport", "network_error"), events)
+        self.assertNotIn("do not log this exception", repr(events))
+
+    async def test_quota_database_error_is_reported_without_provider_request(self):
+        class BrokenD1:
+            async def batch(self, statements):
+                raise RuntimeError("sensitive database detail")
+
+        events = []
+        transport = FakeTransport([(200, {"choices": [{"message": {"content": "unused"}}]})])
+        provider = OpenRouterLiveProvider(
+            "secret", D1OpenRouterQuotaLedger(BrokenD1()),
+            transport=transport,
+            diagnostic=lambda *event: events.append(event),
+        )
+        result = await provider.complete([{"role": "user", "content": "hi"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(events, [("openrouter", "quota", "quota_database_error")])
+        self.assertEqual(transport.calls, [])
+
+    async def test_quota_exhaustion_emits_diagnostic_without_transport(self):
+        events = []
+        database = FakeD1()
+        database.used["2026-12-28"] = 48
+        transport = FakeTransport([])
+        provider = OpenRouterLiveProvider(
+            "secret", D1OpenRouterQuotaLedger(database),
+            transport=transport,
+            diagnostic=lambda *event: events.append(event),
+        )
+        result = await provider.complete([{"role": "user", "content": "hi"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(events, [("openrouter", "quota", "daily_cap_exhausted")])
+        self.assertEqual(transport.calls, [])
+
     async def test_pollinations_is_only_invoked_with_explicit_secret(self):
         transport = FakeTransport([(200, {"choices": [{"message": {"content": "fallback"}}]})])
         provider = PollinationsLiveProvider("user-authorized-secret", transport=transport)
