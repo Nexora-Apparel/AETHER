@@ -1,4 +1,4 @@
-"""Copy shared visual assets into the Cloudflare PWA bundle.
+"""Copy shared non-style assets into the Cloudflare PWA bundle.\n\nThe local backend and Cloudflare PWA maintain independent visual styles.
 
 The local backend and Cloudflare Access frontends intentionally have separate
 HTML and JavaScript entrypoints because they use different authentication.
@@ -14,7 +14,6 @@ SOURCE = ROOT / "backend" / "app" / "api" / "static"
 TARGET = ROOT / "cloudflare" / "public"
 
 FILES = {
-    "style.css": "static/style.css",
     "manifest.webmanifest": "static/manifest.webmanifest",
     "icon.svg": "static/icon.svg",
     "sw.js": "sw.js",
