@@ -30,9 +30,13 @@ class FakeD1:
                 }
                 results.append({"meta": {"changes": 1}})
             elif sql.lstrip().startswith("INSERT INTO task_results"):
-                task_id, owner_id, nonce, ciphertext, created_at = params
+                owner_id, nonce, ciphertext, created_at, task_id, task_owner = params
+                task = self.rows.get(task_id)
                 existing = self.results.get(task_id)
-                changed = existing is None or existing["owner_id"] == owner_id
+                changed = bool(
+                    task and task["owner_id"] == task_owner == owner_id
+                    and (existing is None or existing["owner_id"] == owner_id)
+                )
                 if changed:
                     self.results[task_id] = {
                         "task_id": task_id, "owner_id": owner_id, "nonce": nonce,
@@ -157,6 +161,21 @@ class D1TaskRepositoryTests(unittest.IsolatedAsyncioTestCase):
                 task.task_id, owner_id="owner-2", encryption_key="encoded-key"
             ))
             self.assertEqual(decrypt.await_count, 1)
+
+    async def test_result_write_rejects_another_owners_task(self):
+        db = FakeD1()
+        repo = D1TaskRepository(db)
+        task = await repo.create("Owner-bound output", owner_id="owner-1")
+        with patch(
+            "cloudflare.src.task_repository.encrypt_task_input",
+            new=AsyncMock(return_value=(b"nonce", b"ciphertext")),
+        ):
+            with self.assertRaises(Exception):
+                await repo.save_result(
+                    task.task_id, "must not be attached", owner_id="owner-2",
+                    encryption_key="encoded-key",
+                )
+        self.assertNotIn(task.task_id, db.results)
 
     async def test_transition_updates_version_and_appends_event(self):
         db = FakeD1()
