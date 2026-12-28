@@ -232,8 +232,10 @@ async def chat(
             conversation = await repository.get_for_owner(conversation_id, owner.owner_id)
             if conversation is None:
                 raise HTTPException(status_code=404, detail="Chat not found")
+            # Load a wider recent window so follow-up references survive
+            # ordinary conversation turns and reopening a saved chat.
             history = await repository.messages_for_owner(
-                conversation_id, owner.owner_id, limit=16
+                conversation_id, owner.owner_id, limit=32
             )
         context = [
             {
@@ -256,11 +258,11 @@ async def chat(
             for item in history if item["role"] in {"user", "assistant"}
         )
         context.append({"role": "user", "content": payload.message.strip()})
-        # Bound total context sent to the model, even when a long conversation exists.
+        # Bound total context sent to the model while retaining the newest turns.
         bounded = [context[0]]
         for item in context[1:]:
             bounded.append(item)
-        while len(bounded) > 13 or sum(len(str(item["content"])) for item in bounded) > 24000:
+        while len(bounded) > 33 or sum(len(str(item["content"])) for item in bounded) > 32000:
             if len(bounded) <= 2:
                 break
             bounded.pop(1)
