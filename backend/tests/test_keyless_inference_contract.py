@@ -15,11 +15,15 @@ class KeylessInferenceContractTests(unittest.TestCase):
         source = (ROOT / "cloudflare/src/main.py").read_text()
         self.assertIn('getattr(env, "AI", None)', source)
         self.assertIn('getattr(runtime_env, "AI", None)', source)
-        self.assertIn("@cf/zai-org/glm-4.7-flash", source)
+        self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
+        self.assertIn("OPENROUTER_API_KEY", source)
+        self.assertIn("0011_openrouter_live_quota", source)
 
     def test_default_cloudflare_environment_has_no_provider_api_key_requirements(self):
         example = (ROOT / ".env.example").read_text()
-        for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY"):
+        self.assertIn("OPENROUTER_API_KEY=", example)
+        self.assertIn("POLLINATIONS_API_KEY=", example)
+        for key in ("GEMINI_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY"):
             with self.subTest(key=key):
                 self.assertNotIn(key, example)
 
