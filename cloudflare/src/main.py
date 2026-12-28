@@ -710,6 +710,11 @@ class AssistantTurnRequest(BaseModel):
     model: Literal["claude-opus-5-5", "claude-sonnet-5-5"]
 
 
+class ConversationSummaryRequest(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=80)
+    summary: str = Field(min_length=1, max_length=3000)
+
+
 class MemoryAppendRequest(BaseModel):
     content: str = Field(min_length=1, max_length=1200)
 
@@ -855,6 +860,30 @@ async def persist_assistant_turn(
         raise
     except Exception:
         raise HTTPException(status_code=503, detail="Claude replied, but this turn could not be saved securely") from None
+
+
+@app.post("/v1/assistant/summary")
+async def update_conversation_summary(
+    payload: ConversationSummaryRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Persist a Claude-generated, conversation-scoped summary in encrypted D1."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not key:
+        raise HTTPException(status_code=503, detail="Encrypted conversation memory is not configured")
+    repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+    try:
+        if await repository.get_for_owner(payload.conversation_id, owner.owner_id) is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        await repository.save_memory_for_owner(
+            payload.conversation_id, owner.owner_id, payload.summary.strip()
+        )
+        return {"ok": True, "saved": True, "conversation_id": payload.conversation_id}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Conversation summary could not be saved") from None
 
 
 @app.post("/v1/memory")
