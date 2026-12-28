@@ -33,3 +33,12 @@
 - The Cron task worker creates text artifacts only. A real coding executor must be a separate reviewed stage with branch-only writes, sandboxed tests, and draft PR creation.
 - Goal progress is mirrored in D1; the repository's GOALS.md descriptions remain the source catalog and are not dynamically rewritten by the Worker.
 - Live Puter authentication, tool calling on Android, deployed migration, and real D1 round-trip tests require owner device testing after the PR chain is merged and deployed.
+
+
+## Canonical creator identity and access
+
+AETHER's canonical identity is stored in the `assistant_creator_profiles` D1 table and seeded as AETHER, created and owned by Yusuf Humphrey. Creator recognition is not based on a display name, localStorage value, or user claim. Every protected route first validates the Cloudflare Access JWT and requires an exact normalized match with `ACCESS_OWNER_EMAIL`. The verified identity is returned by `/v1/me` and included in Claude context. The application is currently private and owner-only; anonymous visitor access is not implemented.
+
+No additional `CREATOR_SECRET` is required. A second passphrase would duplicate the Cloudflare Access identity boundary and introduce a reusable browser credential. Do not store a creator passphrase or access token in localStorage.
+
+Claude Opus/Sonnet receive the same canonical identity and honest, neutral, logical evaluator rule as the Cloudflare GLM fallback. Claude context continues to include encrypted D1 memory, conversation summaries, goal progress, task metadata, and registered plugin manifests. The Cron runner remains a bounded encrypted-text-artifact worker. GitHub PR review is not available as an active Worker capability until a GitHub integration is connected; no claim of PR access should be made.
