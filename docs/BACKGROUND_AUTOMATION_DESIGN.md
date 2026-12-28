@@ -20,7 +20,7 @@
 5. Decrypt task instructions only after the task is claimed and only using the existing owner/task-bound encryption contract.
 6. Current first iteration deliberately executes no external tools: it produces a text artifact using Workers AI and at most one read-only calculator call. It cannot browse, access private files, run shell/code, send messages, purchase items, or deploy. Future tool execution must use registered Worker-safe adapters and stop at an approval boundary for side effects.
 7. Persist the generated result using AES-GCM with owner/task-bound associated data before marking the task succeeded. A lease expiry or resource failure must never be reported as success.
-8. Enforce one task per scheduled run, a 16 KiB instruction/result ceiling, a 1,024-token output ceiling, renewable two-minute leases, and no retry loop. Workers AI failures defer the task to waiting_for_resource; there is no paid fallback.
+8. Enforce one task per scheduled run, a 16 KiB instruction/result ceiling, a 1,024-token output ceiling, renewable two-minute leases, at most five task attempts per UTC day, and no retry loop. Workers AI failures defer the task to waiting_for_resource; there is no paid fallback or provider quota preflight endpoint.
 9. Record task events and an encrypted result artifact. Scheduled logs contain only a coarse outcome; never log task content, raw lease tokens, or secrets.
 
 ## GitHub issue intake policy
