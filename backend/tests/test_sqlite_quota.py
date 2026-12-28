@@ -98,6 +98,23 @@ class SQLiteQuotaLedgerTests(unittest.TestCase):
             self.ledger.settle(reservation.reservation_id, ReservationStatus.CONSUMED,
                                now=refreshed_at + timedelta(seconds=1))
 
+    def test_newer_but_lagging_provider_snapshot_cannot_restore_local_spend(self):
+        self.observe(remaining=2)
+        first = self.ledger.reserve("groq", "model-a", now=self.now + timedelta(seconds=1))
+        # Simulate a provider endpoint that reports its old value after the
+        # local request was dispatched but before its quota counter is visible.
+        state = self.ledger.observe(
+            "groq", "model-a", 2, observed_at=self.now + timedelta(seconds=2)
+        )
+        self.assertEqual(state.available, 1)
+        second = self.ledger.reserve(
+            "groq", "model-a", now=self.now + timedelta(seconds=3)
+        )
+        self.assertEqual(self.ledger.state(
+            "groq", "model-a", now=self.now + timedelta(seconds=3)
+        ).available, 0)
+        self.assertNotEqual(first.reservation_id, second.reservation_id)
+
     def test_stale_or_out_of_order_observation_cannot_replace_newer_snapshot(self):
         self.observe(remaining=4)
         with self.assertRaises(QuotaUnavailable):
