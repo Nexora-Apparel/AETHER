@@ -171,3 +171,12 @@ class D1ChatRepository:
             (conversation_id, owner_id),
         )
         return int(row["total"]) if row else 0
+
+    async def delete_memory_for_owner(self, conversation_id: str, owner_id: str) -> bool:
+        """Delete only this owner's saved summary; conversation messages remain intact."""
+        result = await self._db.execute(
+            "DELETE FROM conversation_memory WHERE conversation_id = ? AND owner_id = ?",
+            (conversation_id, owner_id),
+        )
+        meta = result.get("meta", {}) if isinstance(result, dict) else {}
+        return bool(meta.get("changes", 0))
