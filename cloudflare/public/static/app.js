@@ -215,7 +215,7 @@
       const identity = await api("/v1/me");
       if (!identity.authenticated || !identity.email) throw new Error("not signed in");
       ownerEmail = identity.email;
-      const name = displayName(ownerEmail);
+      const name = "Humphrey";
       $("#profile-name").textContent = name;
       $("#profile-avatar").textContent = name.charAt(0).toUpperCase();
       $("#auth-view").hidden = true;
