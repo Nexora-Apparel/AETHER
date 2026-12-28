@@ -7,6 +7,7 @@ side effects. Those capabilities remain behind explicit plugin approvals.
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import timedelta
 from enum import StrEnum
 from typing import Any
@@ -14,9 +15,11 @@ from typing import Any
 try:
     from .task_repository import D1TaskRepository, TaskLeaseClaim
     from .task_state import TaskStatus
+    from .builtin_plugins import build_builtin_registry, calculator_context
 except ImportError:
     from task_repository import D1TaskRepository, TaskLeaseClaim
     from task_state import TaskStatus
+    from builtin_plugins import build_builtin_registry, calculator_context
 
 
 MODEL_ID = "@cf/zai-org/glm-4.7-flash"
@@ -113,7 +116,7 @@ class D1TaskRunner:
                 instruction = running.title
 
             result = await self._generate_text_artifact(
-                running.title, instruction, running.data_class
+                running.title, instruction, running.data_class, claim.owner_id
             )
             await self._repository.save_result(
                 running.task_id,
@@ -157,9 +160,9 @@ class D1TaskRunner:
             return TaskRunOutcome.WAITING_FOR_RESOURCE
 
     async def _generate_text_artifact(
-        self, title: str, instruction: str, data_class: str
+        self, title: str, instruction: str, data_class: str, owner_id: str
     ) -> str:
-        """Generate a draft/report only; external actions are never implied."""
+        """Generate a text artifact with at most one safe calculator tool call."""
         prompt = (
             "You are AETHER's bounded background task worker. Produce the requested "
             "analysis, explanation, plan, calculation, or draft as a useful text artifact. "
@@ -167,47 +170,121 @@ class D1TaskRunner:
             "commands, email, messaging, purchases, or deployment controls. Never claim "
             "that you performed an external action. If the instruction requests such an "
             "action, state clearly that you cannot execute it in this worker and provide "
-            "a safe draft or actionable preparation instead. Do not invent completed "
-            "work, test results, files, or external changes. Preserve the user's stated "
-            "constraints. Return only the artifact, without status JSON or markdown fences."
+            "a safe draft or actionable preparation instead. You may use the registered "
+            "basic calculator for arithmetic. Do not invent completed work, test results, "
+            "files, or external changes. Preserve the user's stated constraints. Return "
+            "only the artifact, without status JSON or markdown fences."
         )
-        response = await self._ai.run(
+        messages = [
+            {"role": "system", "content": prompt},
+            {
+                "role": "user",
+                "content": (
+                    f"Task title: {title[:200]}\n"
+                    f"Data classification: {data_class}\n"
+                    f"Instruction:\n{instruction[:16000]}"
+                ),
+            },
+        ]
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "calculator_calculate",
+                "description": "Accurately evaluate basic arithmetic.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "expression": {"type": "string", "minLength": 1, "maxLength": 200},
+                    },
+                    "required": ["expression"],
+                    "additionalProperties": False,
+                },
+            },
+        }]
+        response = self._plain_value(await self._ai.run(
             MODEL_ID,
             {
-                "messages": [
-                    {"role": "system", "content": prompt},
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Task title: {title[:200]}\n"
-                            f"Data classification: {data_class}\n"
-                            f"Instruction:\n{instruction[:16000]}"
-                        ),
-                    },
-                ],
+                "messages": messages,
+                "tools": tools,
+                "tool_choice": "auto",
+                "parallel_tool_calls": False,
                 "max_tokens": MAX_OUTPUT_TOKENS,
                 "temperature": 0.3,
                 "chat_template_kwargs": {"enable_thinking": False},
             },
-        )
-        try:
-            from pyodide.ffi import to_py
-            response = to_py(response)
-        except (ImportError, TypeError, ValueError):
-            pass
+        ))
         if not isinstance(response, dict):
             raise ValueError("task model returned an unreadable response")
         choices = response.get("choices") or []
-        if not choices:
-            raise ValueError("task model returned no completion")
-        choice = choices[0]
-        if not isinstance(choice, dict):
-            raise ValueError("task model returned an invalid completion")
-        message = choice.get("message") or {}
-        content = message.get("content") if isinstance(message, dict) else None
+        if not choices or not isinstance(choices[0], dict):
+            raise ValueError("task model returned no valid completion")
+        message = choices[0].get("message") or {}
+        if not isinstance(message, dict):
+            raise ValueError("task model returned an invalid message")
+
+        tool_calls = message.get("tool_calls") or []
+        if isinstance(tool_calls, list) and tool_calls:
+            call = tool_calls[0]
+            if not isinstance(call, dict):
+                raise ValueError("task model returned an invalid tool call")
+            function = call.get("function") or {}
+            tool_id = call.get("id")
+            tool_name = function.get("name") if isinstance(function, dict) else None
+            tool_result: dict[str, Any] = {"error": "That tool is not available."}
+            if tool_name == "calculator_calculate" and isinstance(tool_id, str):
+                try:
+                    arguments = json.loads(function.get("arguments") or "{}")
+                    if not isinstance(arguments, dict):
+                        raise ValueError("calculator arguments must be an object")
+                    tool_result = await build_builtin_registry().execute(
+                        "calculator",
+                        "calculate",
+                        arguments,
+                        calculator_context(owner_id),
+                    )
+                except Exception:
+                    tool_result = {"error": "The calculation could not be completed."}
+            messages.append({
+                "role": "assistant",
+                "content": message.get("content"),
+                "tool_calls": [call],
+            })
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_id,
+                "content": json.dumps(tool_result, ensure_ascii=False),
+            })
+            response = self._plain_value(await self._ai.run(
+                MODEL_ID,
+                {
+                    "messages": messages,
+                    "tool_choice": "none",
+                    "max_tokens": MAX_OUTPUT_TOKENS,
+                    "temperature": 0.3,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+            ))
+            if not isinstance(response, dict):
+                raise ValueError("task model returned an unreadable tool response")
+            choices = response.get("choices") or []
+            if not choices or not isinstance(choices[0], dict):
+                raise ValueError("task model returned no final answer")
+            message = choices[0].get("message") or {}
+            if not isinstance(message, dict):
+                raise ValueError("task model returned an invalid final message")
+
+        content = message.get("content")
         if not isinstance(content, str) or not content.strip():
             raise ValueError("task model returned an empty artifact")
         return content.strip()[:16000]
+
+    @staticmethod
+    def _plain_value(value: Any) -> Any:
+        try:
+            from pyodide.ffi import to_py
+            return to_py(value)
+        except (ImportError, TypeError, ValueError):
+            return value
 
     async def _watch_lease(self, claim: TaskLeaseClaim) -> bool:
         while True:
