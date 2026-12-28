@@ -5,13 +5,14 @@ import json
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from fastapi.responses import Response
-from workers import asgi, env
+from workers import WorkerEntrypoint, asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
 from crypto import encrypt_task_input
 from d1 import D1Database
 from identity_repository import D1AccessIdentityRepository
 from task_repository import D1TaskRepository
+from task_worker import D1TaskRunner
 from chat_repository import D1ChatRepository
 from builtin_plugins import build_builtin_registry, calculator_context
 from context_window import build_bounded_context
@@ -30,7 +31,7 @@ async def health():
     try:
         migration = await D1Database(env.AETHER_DB).fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0007_personal_memory",),
+            ("0008_task_results",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
@@ -199,6 +200,31 @@ async def get_task(
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found")
     return _task_payload(task)
+
+
+@app.get("/v1/tasks/{task_id}/result")
+async def get_task_result(
+    task_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not key:
+        raise HTTPException(status_code=503, detail="Encrypted task results are not configured")
+    repository = D1TaskRepository(D1Database(env.AETHER_DB))
+    try:
+        task = await repository.get(task_id, owner_id=owner.owner_id)
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        result = await repository.get_result(
+            task_id, owner_id=owner.owner_id, encryption_key=key
+        )
+        return {"task_id": task_id, "available": result is not None, "result": result}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Task result could not be loaded") from None
+
 
 
 
@@ -631,4 +657,26 @@ async def serve_frontend(asset_path: str, request: Request):
     return Response(content=body, status_code=asset_response.status, headers=headers)
 
 
-Default = asgi.entrypoint(app)
+class Default(WorkerEntrypoint):
+    """Preserve FastAPI fetch handling and add the scheduled D1 consumer."""
+
+    async def fetch(self, request):
+        return await asgi.fetch(app, request, self.env)
+
+    async def scheduled(self, controller, runtime_env, ctx):
+        encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
+        ai_binding = getattr(runtime_env, "AI", None)
+        if not encryption_key or ai_binding is None:
+            print("AETHER scheduled worker deferred: required binding unavailable")
+            return
+        try:
+            runner = D1TaskRunner(
+                D1TaskRepository(D1Database(runtime_env.AETHER_DB)),
+                ai_binding,
+                encryption_key,
+            )
+            outcome = await runner.run_once()
+            # Only a coarse outcome is logged; never task text, IDs, or lease tokens.
+            print("AETHER scheduled worker outcome:", outcome.value)
+        except Exception:
+            print("AETHER scheduled worker failed safely")
