@@ -29,3 +29,18 @@ migrations_dir = "./migrations"
 
 [triggers]
 crons = ["*/15 * * * *"]
+
+# Keep production diagnostics enabled without exporting data to third parties.
+[observability]
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
