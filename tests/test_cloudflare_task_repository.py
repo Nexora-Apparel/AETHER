@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from cloudflare.src.task_state import TaskStatus, TaskVersionConflict
 from cloudflare.src.task_repository import D1TaskRepository
@@ -11,6 +12,7 @@ class FakeD1:
         self.rows = {}
         self.events = {}
         self.batches = []
+        self.inputs = {}
 
     async def batch(self, statements):
         statements = list(statements)
@@ -47,7 +49,10 @@ class FakeD1:
 
     async def fetch_one(self, sql, params=()):
         task_id, owner_id = params
-        row = self.rows.get(task_id)
+        if "FROM task_inputs" in sql:
+            row = self.inputs.get(task_id)
+        else:
+            row = self.rows.get(task_id)
         return dict(row) if row and row["owner_id"] == owner_id else None
 
     async def fetch_all(self, sql, params=()):
@@ -77,6 +82,32 @@ class D1TaskRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loaded.task_id, task.task_id)
         self.assertEqual(loaded.events[0].to_status, TaskStatus.QUEUED)
         self.assertIsNone(await repo.get(task.task_id, owner_id="owner-2"))
+
+    async def test_get_input_decrypts_only_owner_scoped_ciphertext(self):
+        db = FakeD1()
+        repo = D1TaskRepository(db)
+        task = await repo.create("Encrypted instruction", owner_id="owner-1")
+        db.inputs[task.task_id] = {
+            "owner_id": "owner-1", "nonce": b"n" * 12,
+            "instruction_ciphertext": b"ciphertext-and-tag",
+        }
+        with patch(
+            "cloudflare.src.task_repository.decrypt_task_input",
+            new_callable=AsyncMock,
+        ) as decrypt:
+            decrypt.return_value = "Do the approved task"
+            result = await repo.get_input(
+                task.task_id, owner_id="owner-1", encryption_key="encoded-key"
+            )
+            self.assertEqual(result, "Do the approved task")
+            decrypt.assert_awaited_once_with(
+                b"n" * 12, b"ciphertext-and-tag", key_b64="encoded-key",
+                owner_id="owner-1", task_id=task.task_id,
+            )
+            self.assertIsNone(await repo.get_input(
+                task.task_id, owner_id="owner-2", encryption_key="encoded-key"
+            ))
+            self.assertEqual(decrypt.await_count, 1)
 
     async def test_transition_updates_version_and_appends_event(self):
         db = FakeD1()

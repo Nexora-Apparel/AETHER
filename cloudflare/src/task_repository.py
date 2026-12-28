@@ -17,13 +17,13 @@ try:
     from .task_state import (
         TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
     )
-    from .crypto import encrypt_task_input
+    from .crypto import decrypt_task_input, encrypt_task_input
     from .d1 import D1Database
 except ImportError:  # Cloudflare Worker loads src modules from the entrypoint directory.
     from task_state import (
         TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
     )
-    from crypto import encrypt_task_input
+    from crypto import decrypt_task_input, encrypt_task_input
     from d1 import D1Database
 
 
@@ -153,6 +153,23 @@ class D1TaskRepository:
              (task.task_id, owner_id, nonce, ciphertext, task.created_at.isoformat())),
         ])
         return task
+
+    async def get_input(
+        self, task_id: str, *, owner_id: str, encryption_key: str
+    ) -> str | None:
+        """Load and decrypt an instruction only for its owning task owner."""
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        row = await self._db.fetch_one(
+            "SELECT nonce, instruction_ciphertext FROM task_inputs WHERE task_id = ? AND owner_id = ?",
+            (task_id, owner_id),
+        )
+        if row is None:
+            return None
+        return await decrypt_task_input(
+            bytes(row["nonce"]), bytes(row["instruction_ciphertext"]),
+            key_b64=encryption_key, owner_id=owner_id, task_id=task_id,
+        )
 
     async def get(self, task_id: str, *, owner_id: str) -> TaskRecord | None:
         row = await self._db.fetch_one(
