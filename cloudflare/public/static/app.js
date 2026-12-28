@@ -136,13 +136,40 @@
         button.type = "button";
         button.className = "conversation-entry" + (task.conversation_id === selectedTaskId ? " selected" : "");
         button.textContent = task.title || "New chat";
-        button.title = task.title || "New chat";
-        button.addEventListener("click", () => openConversation(task.conversation_id));
+        button.title = "Hold for 5 seconds to reveal delete";
+        let holdTimer = 0;
+        let longPressTriggered = false;
+        const cancelHold = () => {
+          if (holdTimer) window.clearTimeout(holdTimer);
+          holdTimer = 0;
+        };
+        button.addEventListener("pointerdown", event => {
+          if (event.pointerType === "mouse" && event.button !== 0) return;
+          longPressTriggered = false;
+          cancelHold();
+          holdTimer = window.setTimeout(() => {
+            holdTimer = 0;
+            longPressTriggered = true;
+            row.classList.add("delete-revealed");
+            remove.focus({ preventScroll: true });
+          }, 5000);
+        });
+        button.addEventListener("pointerup", cancelHold);
+        button.addEventListener("pointercancel", cancelHold);
+        button.addEventListener("pointerleave", cancelHold);
+        button.addEventListener("contextmenu", event => event.preventDefault());
+        button.addEventListener("click", () => {
+          if (longPressTriggered) {
+            longPressTriggered = false;
+            return;
+          }
+          openConversation(task.conversation_id);
+        });
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "conversation-delete";
         remove.textContent = "×";
-        remove.title = "Delete chat";
+        remove.title = "Delete chat";\n        remove.hidden = true;
         remove.setAttribute("aria-label", "Delete chat: " + (task.title || "New chat"));
         remove.addEventListener("click", event => {
           event.preventDefault();
