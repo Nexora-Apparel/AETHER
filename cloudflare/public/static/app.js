@@ -13,6 +13,12 @@
   let isGenerating = false;
   let lastPrompt = "";
   let creatorIdentity = null;
+  let voiceActive = false;
+  let voicePaused = false;
+  let voiceListening = false;
+  let voiceSpeaking = false;
+  let voiceRecognition = null;
+  let voiceRestartTimer = 0;
   const escapeText = (value) => String(value == null ? "" : value);
 
   function toast(message) {
@@ -153,6 +159,156 @@
     if (code) { const pre = document.createElement("pre"); pre.textContent = codeLines.join("\n"); container.append(pre); }
   }
 
+  function stripMarkdownForSpeech(source) {
+    return String(source || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/<https?:\/\/[^>]+>/g, " ")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+      .replace(/^\s*>\s?/gm, "")
+      .replace(/^\s*(?:[-*+] |\d+[.)] )/gm, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[\*_~`]/g, "")
+      .replace(/\|/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function speakText(source, resumeListening = false) {
+    if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
+      if (resumeListening && voiceActive) startVoiceRecognition();
+      else toast("Speech output is unavailable in this browser.");
+      return;
+    }
+    const text = stripMarkdownForSpeech(source);
+    if (!text) {
+      if (resumeListening && voiceActive) startVoiceRecognition();
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = navigator.language || "en-US";
+    utterance.rate = 1;
+    if (resumeListening) voiceSpeaking = true;
+    utterance.onstart = () => {
+      voiceSpeaking = true;
+      if (voiceActive) {
+        $("#voice-overlay").classList.add("speaking");
+        $("#voice-status").textContent = "AETHER is speaking…";
+      }
+    };
+    utterance.onend = utterance.onerror = () => {
+      voiceSpeaking = false;
+      $("#voice-overlay")?.classList.remove("speaking");
+      if (resumeListening && voiceActive && !voicePaused) startVoiceRecognition();
+    };
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function speakVoiceReply(answer) {
+    if (!voiceActive) return;
+    speakText(answer, true);
+  }
+
+  function setVoiceStatus(status) {
+    const node = $("#voice-status");
+    if (node) node.textContent = status;
+  }
+
+  function startVoiceRecognition() {
+    if (!voiceActive || voicePaused || isGenerating || voiceSpeaking || voiceListening) return;
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setVoiceStatus("Speech recognition is not supported by this browser.");
+      return;
+    }
+    const recognition = new Recognition();
+    voiceRecognition = recognition;
+    recognition.lang = navigator.language || "en-US";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    recognition.onstart = () => {
+      voiceListening = true;
+      $("#voice-overlay").classList.add("listening");
+      setVoiceStatus("Listening… speak naturally");
+    };
+    recognition.onresult = event => {
+      let finalText = "";
+      let interimText = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const part = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) finalText += part + " ";
+        else interimText += part;
+      }
+      const displayText = (finalText + interimText).trim();
+      if (displayText) $("#voice-transcript").textContent = displayText;
+      if (finalText.trim() && !isGenerating) {
+        recognition.stop();
+        setVoiceStatus("AETHER is thinking…");
+        sendMessage(finalText.trim());
+      }
+    };
+    recognition.onerror = event => {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        voiceActive = false;
+        setVoiceStatus("Microphone permission was denied. Allow microphone access and restart Voice Mode.");
+      } else if (event.error !== "no-speech" && event.error !== "aborted") {
+        setVoiceStatus("Voice recognition paused. Reconnecting…");
+      }
+    };
+    recognition.onend = () => {
+      voiceListening = false;
+      if (voiceRecognition === recognition) voiceRecognition = null;
+      $("#voice-overlay")?.classList.remove("listening");
+      if (voiceActive && !voicePaused && !isGenerating && !voiceSpeaking) {
+        window.clearTimeout(voiceRestartTimer);
+        voiceRestartTimer = window.setTimeout(startVoiceRecognition, 350);
+      }
+    };
+    try {
+      recognition.start();
+    } catch {
+      voiceRecognition = null;
+      voiceListening = false;
+      setVoiceStatus("Could not start the microphone. Check browser permission.");
+    }
+  }
+
+  function beginVoiceMode() {
+    voiceActive = true;
+    voicePaused = false;
+    $("#voice-overlay").hidden = false;
+    $("#voice-overlay").classList.remove("speaking");
+    $("#voice-transcript").textContent = "Speak naturally. AETHER will listen and reply aloud.";
+    $("#voice-mute").textContent = "Pause listening";
+    $("#voice-close").focus();
+    if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+      setVoiceStatus("This browser does not provide SpeechRecognition.");
+      return;
+    }
+    setVoiceStatus("Starting microphone…");
+    startVoiceRecognition();
+  }
+
+  function endVoiceMode() {
+    voiceActive = false;
+    voicePaused = false;
+    window.clearTimeout(voiceRestartTimer);
+    if (voiceRecognition) {
+      try { voiceRecognition.onend = null; voiceRecognition.stop(); } catch {}
+    }
+    voiceRecognition = null;
+    voiceListening = false;
+    voiceSpeaking = false;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    $("#voice-overlay").hidden = true;
+    $("#voice-overlay").classList.remove("listening", "speaking");
+    $("#voice-button").focus();
+  }
+
   function addResponseActions(article, content) {
     const actions = document.createElement("div"); actions.className = "response-actions";
     const add = (label, symbol, fn) => { const button = document.createElement("button"); button.type = "button"; button.className = "response-action"; button.setAttribute("aria-label", label); button.title = label; button.textContent = symbol; button.addEventListener("click", fn); actions.append(button); return button; };
@@ -160,7 +316,7 @@
     let vote = "";
     const up = add("Helpful", "👍", event => { vote = vote === "up" ? "" : "up"; event.currentTarget.classList.toggle("active", vote === "up"); down.classList.toggle("active", false); });
     const down = add("Not helpful", "👎", event => { vote = vote === "down" ? "" : "down"; event.currentTarget.classList.toggle("active", vote === "down"); up.classList.toggle("active", false); });
-    add("Read aloud", "🔊", () => { if (!("speechSynthesis" in window)) { toast("Read aloud is unavailable."); return; } window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(content)); });
+    add("Read aloud", "🔊", () => speakText(content));
     add("Regenerate", "↻", () => { if (lastPrompt && !isGenerating) sendMessage(lastPrompt); });
     article.append(actions);
   }
@@ -599,6 +755,7 @@
       }
       renderMarkdownInto(pending.body, answer);
       pending.article.classList.remove("message-pending");
+      if (voiceActive) speakVoiceReply(answer);
       addResponseActions(pending.article, answer);
     } catch (error) {
       if (error.name === "AbortError") {
@@ -623,6 +780,10 @@
       send.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
       send.setAttribute("aria-label", "Send message");
       resizeComposer();
+      if (voiceActive && !voiceSpeaking && !voicePaused) {
+        window.clearTimeout(voiceRestartTimer);
+        voiceRestartTimer = window.setTimeout(startVoiceRecognition, 400);
+      }
       $("#chat-message").focus();
     }
   }
@@ -779,26 +940,35 @@
     button.setAttribute("aria-pressed", String(active));
     toast(active ? "Search isn’t available yet." : "Search turned off.");
   });
-  $("#voice-button").addEventListener("click", () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) { toast("Voice input isn’t available on this device."); return; }
-    const recognition = new SpeechRecognition();
-    recognition.lang = navigator.language || "en-US";
-    recognition.interimResults = true;
-    recognition.onresult = event => {
-      let transcript = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) transcript += event.results[i][0].transcript;
-      $("#chat-message").value = transcript;
-      resizeComposer();
-    };
-    recognition.onerror = () => toast("Voice input couldn’t start. Please try again.");
-    recognition.start();
+  $("#voice-button").addEventListener("click", beginVoiceMode);
+  $("#voice-close").addEventListener("click", endVoiceMode);
+  $("#voice-stop").addEventListener("click", endVoiceMode);
+  $("#voice-mute").addEventListener("click", () => {
+    voicePaused = !voicePaused;
+    if (voicePaused) {
+      if (voiceRecognition) { try { voiceRecognition.stop(); } catch {} }
+      voiceRecognition = null;
+      voiceListening = false;
+      $("#voice-mute").textContent = "Resume listening";
+      setVoiceStatus("Listening paused. AETHER can still finish speaking.");
+      $("#voice-overlay").classList.remove("listening");
+    } else {
+      $("#voice-mute").textContent = "Pause listening";
+      setVoiceStatus("Reconnecting microphone…");
+      startVoiceRecognition();
+    }
+  });
+  $("#voice-overlay").addEventListener("click", event => {
+    if (event.target === $("#voice-overlay")) endVoiceMode();
   });
   $("#chat-drawer").addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") closeDrawer();
+    if (event.key === "Escape") {
+      if (voiceActive) endVoiceMode();
+      else closeDrawer();
+    }
   });
   document.addEventListener("touchmove", event => {
     if (!event.target.closest(".chat-messages,.conversation-list,.chat-composer textarea")) event.preventDefault();

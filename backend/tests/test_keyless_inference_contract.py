@@ -11,15 +11,23 @@ class KeylessInferenceContractTests(unittest.TestCase):
         config = tomllib.loads((ROOT / "cloudflare/wrangler.toml").read_text())
         self.assertEqual(config["ai"]["binding"], "AI")
 
-    def test_cloudflare_chat_and_cron_use_native_binding(self):
+    def test_interactive_openrouter_and_cron_cloudflare_paths_are_separate(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
+        cron = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn('getattr(env, "AI", None)', source)
         self.assertIn('getattr(runtime_env, "AI", None)', source)
-        self.assertIn("@cf/zai-org/glm-4.7-flash", source)
+        self.assertIn("OPENROUTER_API_KEY", source)
+        self.assertIn("0011_openrouter_live_quota", source)
+        self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", cron)
+        self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", cron)
+        self.assertNotIn("OPENROUTER_API_KEY", cron)
+        self.assertNotIn("OpenRouterLiveProvider", cron)
 
     def test_default_cloudflare_environment_has_no_provider_api_key_requirements(self):
         example = (ROOT / ".env.example").read_text()
-        for key in ("OPENROUTER_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY"):
+        self.assertIn("OPENROUTER_API_KEY=", example)
+        self.assertIn("POLLINATIONS_API_KEY=", example)
+        for key in ("GEMINI_API_KEY", "GROQ_API_KEY", "NVIDIA_API_KEY"):
             with self.subTest(key=key):
                 self.assertNotIn(key, example)
 
@@ -27,7 +35,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
         html = (ROOT / "cloudflare/public/index.html").read_text()
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("https://js.puter.com/v2/", html)
-        self.assertIn('<option value="cloudflare" selected>Cloudflare AI · Free daily tier</option>', html)
+        self.assertIn('<option value="cloudflare" selected>AETHER Auto · OpenRouter + Cloudflare fallback</option>', html)
         self.assertIn('<option value="opus">Claude Opus 5.5 · Puter optional</option>', html)
         self.assertIn('<option value="sonnet">Claude Sonnet 5.5 · Puter optional</option>', html)
         self.assertIn('let activeModelDriver = "cloudflare";', script)
@@ -47,12 +55,13 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", source)
         self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
         self.assertIn('getattr(runtime_env, "AI", None)', source)
-        self.assertIn("@cf/zai-org/glm-4.7-flash", source)
+        self.assertIn("OpenRouterLiveProvider", source)
+        self.assertIn("if pollinations_key", source)
 
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()
-        self.assertIn("generation requests require a secret key", docs)
-        self.assertIn("fictitious anonymous quota bucket", docs)
+        self.assertIn("requires a secret key for generation", docs)
+        self.assertIn("not a keyless or guaranteed-free service", docs)
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from intent_parser import parse_user_intent
 from context_window import build_bounded_context
+from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider
 
 app = FastAPI(
     title="AETHER",
@@ -44,17 +45,21 @@ async def health():
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0010_creator_identity",),
         )
+        openrouter_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0011_openrouter_live_quota",),
+        )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
-    if workflow_migration is None or creator_migration is None:
+    if workflow_migration is None or creator_migration is None or openrouter_migration is None:
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": creator_migration["version"],
+        "schema": openrouter_migration["version"],
     }
 
 
@@ -342,6 +347,72 @@ def _plain_ai_value(value):
         return value
 
 
+async def _complete_live_chat(
+    messages: list[dict],
+    tools: list[dict],
+    *,
+    database: D1Database,
+    ai_binding,
+    openrouter_key: str | None,
+    pollinations_key: str | None,
+    max_tokens: int = 1024,
+    temperature: float = 0.6,
+):
+    """Interactive provider order: OpenRouter -> Cloudflare -> opt-in Pollinations."""
+    if openrouter_key:
+        try:
+            provider = OpenRouterLiveProvider(
+                openrouter_key, D1OpenRouterQuotaLedger(database)
+            )
+            result = await provider.complete(
+                messages, tools, max_tokens=max_tokens, temperature=temperature
+            )
+            if result is not None:
+                return result.payload, result.model, result.provider
+        except Exception:
+            # Quota/database/transport faults fail closed to the independent CF path.
+            pass
+
+    if ai_binding is not None:
+        try:
+            last_user = next(
+                (item.get("content", "") for item in reversed(messages)
+                 if item.get("role") == "user"),
+                "",
+            )
+            model = _cloudflare_model_for_message(str(last_user))
+            params = {
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            if tools:
+                params.update({
+                    "tools": tools,
+                    "tool_choice": "auto",
+                    "parallel_tool_calls": False,
+                })
+            response = _plain_ai_value(await ai_binding.run(model, params))
+            if isinstance(response, dict) and response.get("choices"):
+                return response, model, "cloudflare"
+        except Exception:
+            pass
+
+    # Pollinations requires a user-created secret key and a positive eligible
+    # account/key budget. It is never called unless that secret is configured.
+    if pollinations_key:
+        try:
+            result = await PollinationsLiveProvider(pollinations_key).complete(
+                messages, tools, max_tokens=max_tokens, temperature=temperature
+            )
+            if result is not None:
+                return result.payload, result.model, result.provider
+        except Exception:
+            pass
+    raise RuntimeError("All configured interactive inference providers are unavailable")
+
+
 @app.post("/v1/chat")
 async def chat(
     payload: ChatRequest,
@@ -351,8 +422,10 @@ async def chat(
     owner = await _verified_owner(cf_access_jwt_assertion)
     encryption_key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
     ai_binding = getattr(env, "AI", None)
-    if not encryption_key or ai_binding is None:
-        raise HTTPException(status_code=503, detail="AETHER is not ready to chat yet")
+    openrouter_key = getattr(env, "OPENROUTER_API_KEY", None)
+    pollinations_key = getattr(env, "POLLINATIONS_API_KEY", None)
+    if not encryption_key:
+        raise HTTPException(status_code=503, detail="AETHER encrypted chat storage is not ready")
 
     repository = D1ChatRepository(D1Database(env.AETHER_DB), encryption_key)
     conversation_id = payload.conversation_id
@@ -448,19 +521,16 @@ async def chat(
             },
         }]
         selected_model = _cloudflare_model_for_message(payload.message)
-        raw_result = await ai_binding.run(
-            selected_model,
-            {
-                "messages": bounded,
-                "tools": model_tools,
-                "tool_choice": "auto",
-                "parallel_tool_calls": False,
-                "max_tokens": 1024,
-                "temperature": 0.6,
-                "chat_template_kwargs": {"enable_thinking": False},
-            },
+        result, selected_model, selected_provider = await _complete_live_chat(
+            bounded,
+            model_tools,
+            database=D1Database(env.AETHER_DB),
+            ai_binding=ai_binding,
+            openrouter_key=openrouter_key,
+            pollinations_key=pollinations_key,
+            max_tokens=1024,
+            temperature=0.6,
         )
-        result = _plain_ai_value(raw_result)
         initial_choices = result.get("choices") if isinstance(result, dict) else None
         if initial_choices:
             initial_choice = _plain_ai_value(initial_choices[0])
@@ -496,17 +566,16 @@ async def chat(
                         "content": json.dumps(tool_result, ensure_ascii=False),
                     })
                 # One bounded tool round per user message prevents runaway calls.
-                raw_result = await ai_binding.run(
-                    selected_model,
-                    {
-                        "messages": tool_messages,
-                        "tool_choice": "none",
-                        "max_tokens": 1024,
-                        "temperature": 0.6,
-                        "chat_template_kwargs": {"enable_thinking": False},
-                    },
+                result, selected_model, selected_provider = await _complete_live_chat(
+                    tool_messages,
+                    [],
+                    database=D1Database(env.AETHER_DB),
+                    ai_binding=ai_binding,
+                    openrouter_key=openrouter_key,
+                    pollinations_key=pollinations_key,
+                    max_tokens=1024,
+                    temperature=0.6,
                 )
-                result = _plain_ai_value(raw_result)
         if not isinstance(result, dict):
             raise RuntimeError("The assistant returned an unreadable response")
         choices = result.get("choices") or []
@@ -563,7 +632,7 @@ async def chat(
                     for item in recent if item["role"] in {"user", "assistant"}
                 )
                 memory_result = _plain_ai_value(await ai_binding.run(
-                    "@cf/zai-org/glm-4.7-flash",
+                    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
                     {"messages": summary_messages, "max_tokens": 900, "temperature": 0.2,
                      "chat_template_kwargs": {"enable_thinking": False}},
                 ))
@@ -593,6 +662,7 @@ async def chat(
             "title": title,
             "answer": answer.strip(),
             "model": selected_model,
+            "provider": selected_provider,
         }
     except HTTPException:
         raise
@@ -1164,12 +1234,8 @@ class Default(WorkerEntrypoint):
         return await asgi.fetch(app, request, self.env)
 
     async def scheduled(self, controller, runtime_env, ctx):
-        encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
-        ai_binding = getattr(runtime_env, "AI", None)
-        if not encryption_key or ai_binding is None:
-            print("AETHER scheduled worker deferred: required binding unavailable")
-            return
         try:
+            # D1-only preflight: idle 15-minute invocations consume zero AI Neurons.
             database = D1Database(runtime_env.AETHER_DB)
             migration = await database.fetch_one(
                 "SELECT version FROM schema_migrations WHERE version = ?",
@@ -1178,11 +1244,18 @@ class Default(WorkerEntrypoint):
             if migration is None:
                 print("AETHER scheduled worker deferred: task result migration is not applied")
                 return
-            runner = D1TaskRunner(
-                D1TaskRepository(database),
-                ai_binding,
-                encryption_key,
-            )
+            repository = D1TaskRepository(database)
+            if not await repository.has_runnable_task():
+                print("AETHER scheduled worker idle: no runnable queued task")
+                return
+
+            # Bindings and inference are touched only after SQL proves work exists.
+            encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
+            ai_binding = getattr(runtime_env, "AI", None)
+            if not encryption_key or ai_binding is None:
+                print("AETHER scheduled worker deferred: required binding unavailable")
+                return
+            runner = D1TaskRunner(repository, ai_binding, encryption_key)
             outcome = await runner.run_once()
             # Only a coarse outcome is logged; never task text, IDs, or lease tokens.
             print("AETHER scheduled worker outcome:", outcome.value)

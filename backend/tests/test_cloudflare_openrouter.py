@@ -1,0 +1,121 @@
+import unittest
+from datetime import datetime, timezone
+
+from cloudflare.src.openrouter_runtime import (
+    D1OpenRouterQuotaLedger,
+    OPENROUTER_DAILY_CAP,
+    OPENROUTER_MODELS,
+    OPENROUTER_ENDPOINT,
+    OpenRouterLiveProvider,
+    PollinationsLiveProvider,
+)
+
+
+class FakeD1:
+    def __init__(self):
+        self.used = {}
+        self.sql = []
+
+    async def batch(self, statements):
+        sql, params = statements[0]
+        self.sql.append((sql, params))
+        day, updated_at, cap = params
+        current = self.used.get(day, 0)
+        if current >= cap:
+            return [{"meta": {"changes": 0}}]
+        self.used[day] = current + 1
+        return [{"meta": {"changes": 1}}]
+
+
+class FakeTransport:
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.calls = []
+
+    async def post_json(self, url, headers, body):
+        self.calls.append((url, headers, body))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
+    async def test_daily_budget_reserves_exactly_48_calls(self):
+        database = FakeD1()
+        ledger = D1OpenRouterQuotaLedger(database)
+        now = datetime(2026, 12, 28, 23, 59, tzinfo=timezone.utc)
+        results = [await ledger.reserve_request(now=now) for _ in range(OPENROUTER_DAILY_CAP + 2)]
+        self.assertEqual(sum(results), 48)
+        self.assertEqual(database.used["2026-12-28"], 48)
+        sql = database.sql[0][0]
+        self.assertIn("ON CONFLICT(budget_day)", sql)
+        self.assertIn("requests_reserved < ?", sql)
+
+    async def test_budget_resets_at_utc_midnight(self):
+        database = FakeD1()
+        ledger = D1OpenRouterQuotaLedger(database)
+        before = datetime(2026, 12, 28, 23, 59, 59, tzinfo=timezone.utc)
+        after = datetime(2026, 12, 29, 0, 0, 1, tzinfo=timezone.utc)
+        for _ in range(48):
+            self.assertTrue(await ledger.reserve_request(now=before))
+        self.assertFalse(await ledger.reserve_request(now=before))
+        self.assertTrue(await ledger.reserve_request(now=after))
+        self.assertEqual(database.used["2026-12-29"], 1)
+
+    async def test_models_are_attempted_in_priority_order_and_use_required_headers(self):
+        database = FakeD1()
+        transport = FakeTransport([
+            (503, {"error": "model temporarily unavailable"}),
+            (503, {"error": "provider unavailable"}),
+            (200, {"choices": [{"message": {"content": "answer"}}]}),
+        ])
+        provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
+        result = await provider.complete([{"role": "user", "content": "code"}], [])
+        self.assertEqual(result.model, OPENROUTER_MODELS[2])
+        self.assertEqual([call[2]["model"] for call in transport.calls], list(OPENROUTER_MODELS))
+        self.assertEqual(transport.calls[0][0], OPENROUTER_ENDPOINT)
+        self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer secret")
+        self.assertEqual(transport.calls[0][1]["HTTP-Referer"], "https://workers.dev")
+        self.assertEqual(transport.calls[0][1]["X-Title"], "AETHER")
+        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 3)
+
+    async def test_429_stops_openrouter_attempts_for_immediate_cloudflare_fallback(self):
+        database = FakeD1()
+        transport = FakeTransport([(429, {"error": "rate limited"}), (200, {"choices": []})])
+        provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
+        result = await provider.complete([{"role": "user", "content": "hi"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(len(transport.calls), 1)
+        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 1)
+
+    async def test_d1_cap_exhaustion_makes_no_provider_request(self):
+        database = FakeD1()
+        database.used["2026-12-28"] = 48
+        transport = FakeTransport([(200, {"choices": [{"message": {"content": "no"}}]})])
+        provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
+        result = await provider.complete([{"role": "user", "content": "hi"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(transport.calls, [])
+
+    async def test_transport_errors_are_counted_and_fail_over_to_next_model(self):
+        database = FakeD1()
+        transport = FakeTransport([
+            RuntimeError("network lost"),
+            (200, {"choices": [{"message": {"content": "fallback"}}]}),
+        ])
+        provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
+        result = await provider.complete([{"role": "user", "content": "build"}], [])
+        self.assertEqual(result.model, OPENROUTER_MODELS[1])
+        self.assertEqual(database.used["2026-12-28"], 2)
+
+    async def test_pollinations_is_only_invoked_with_explicit_secret(self):
+        transport = FakeTransport([(200, {"choices": [{"message": {"content": "fallback"}}]})])
+        provider = PollinationsLiveProvider("user-authorized-secret", transport=transport)
+        result = await provider.complete([{"role": "user", "content": "hi"}], [])
+        self.assertEqual(result.provider, "pollinations")
+        self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer user-authorized-secret")
+
+
+if __name__ == "__main__":
+    unittest.main()

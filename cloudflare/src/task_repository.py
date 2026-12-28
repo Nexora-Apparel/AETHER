@@ -322,6 +322,25 @@ class D1TaskRepository:
             raise TaskVersionConflict("task changed during transition")
         return updated
 
+    async def has_runnable_task(self, *, now: datetime | None = None) -> bool:
+        """Check for an executable queued task using D1 SQL only; no model call."""
+        current = self._now(now).isoformat()
+        row = await self._db.fetch_one(
+            """SELECT 1 AS available
+               FROM tasks t
+               INNER JOIN task_inputs i
+                 ON i.task_id = t.task_id AND i.owner_id = t.owner_id
+               WHERE t.status IN (?, ?, ?)
+                 AND NOT EXISTS (
+                   SELECT 1 FROM task_leases l
+                   WHERE l.task_id = t.task_id AND l.expires_at > ?
+                 )
+               LIMIT 1""",
+            (TaskStatus.QUEUED.value, TaskStatus.PLANNING.value,
+             TaskStatus.RUNNING.value, current),
+        )
+        return row is not None
+
     async def claim_next(
         self, worker_id: str, *, lease_ttl: timedelta = timedelta(minutes=2),
         now: datetime | None = None,

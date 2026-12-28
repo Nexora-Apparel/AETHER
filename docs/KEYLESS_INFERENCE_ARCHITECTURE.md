@@ -1,45 +1,69 @@
-# AETHER keyless inference architecture
+# AETHER live inference and quota architecture
 
-## Runtime contract
+## Live interactive chat
 
-The Cloudflare runtime uses the native Workers AI binding configured in cloudflare/wrangler.toml:
+Authenticated interactive requests use this provider order:
 
-```toml
-[ai]
-binding = "AI"
+1. OpenRouter free variants, only when the Worker secret `OPENROUTER_API_KEY` is present:
+   - `z-ai/glm-5.3:free`
+   - `nvidia/nemotron-3-ultra-550b-a55b:free`
+   - `particle-ai/particle-1:free`
+2. Cloudflare Workers AI, using Qwen2.5 Coder for coding prompts and Llama 3.3 70B for general prompts.
+3. Pollinations only when a separate `POLLINATIONS_API_KEY` secret is explicitly configured. Pollinations generation requires a user secret key and uses that key's balance/budget; it is not a keyless or guaranteed-free service. Without that secret, Cloudflare is the final fallback.
+
+OpenRouter requests use the OpenAI-compatible Chat Completions API and the `HTTP-Referer: https://workers.dev` and `X-Title: AETHER` headers. No API key is sent to the browser or written to D1.
+
+## D1 OpenRouter request budget
+
+The `openrouter_daily_budget` table enforces a global 48-attempt reservation cap per UTC day. Each upstream model attempt reserves one slot atomically before network I/O. Failed attempts remain counted conservatively because OpenRouter states failed attempts count toward its free-model daily allowance. The cap leaves two requests below the provider's currently published 50/day free tier. OpenRouter also applies a 20 requests/minute limit; D1 daily accounting does not replace provider-side throttling.
+
+A 429, 401 or 402 immediately stops OpenRouter attempts for that turn and falls back to Cloudflare. Other model/provider failures can advance to the next pinned free model, each with a separate D1 reservation. D1 quota errors fail closed to Cloudflare.
+
+## Scheduled Cron isolation
+
+The 15-minute scheduled task runner imports no OpenRouter or Pollinations provider. It calls only the native Cloudflare `env.AI` binding:
+- `@cf/qwen/qwen2.5-coder-32b-instruct` for coding-oriented tasks.
+- `@cf/meta/llama-3.3-70b-instruct-fp8-fast` for other tasks.
+
+The periodic memory summarization path also uses Cloudflare Workers AI. Background Cron therefore cannot consume OpenRouter requests.
+
+## Secret setup
+
+Set the key through Cloudflare Worker secrets, not `[vars]`:
+
+```bash
+cd cloudflare
+wrangler secret put OPENROUTER_API_KEY
 ```
 
-The web/PWA interactive default is Claude Opus 5.5 through the official Puter.js v2 browser SDK. Claude Sonnet 5.5 is the faster Claude tier. The model selector starts on Opus and allows an explicit switch to Sonnet or Cloudflare Workers AI. Puter.js runs in the active browser session; it is not available to headless scheduled jobs.
+Optional Pollinations setup is separate and balance-backed:
 
-Cloudflare Workers AI using `@cf/zai-org/glm-4.7-flash` has two roles only:
-- Automatic per-turn fallback when the browser cannot load/use Puter Claude or the Claude request fails.
-- Headless inference for the 15-minute Cloudflare Cron task runner.
+```bash
+wrangler secret put POLLINATIONS_API_KEY
+```
 
-The Cloudflare chat API remains available to the PWA as the fallback path. The Cron runner continues using native `env.AI`. No external model-provider API key is required by these Cloudflare paths. Cloudflare Access identity configuration, D1, and `AETHER_ENCRYPTION_KEY` remain necessary security/runtime configuration.
+Do not configure Pollinations unless its account/key budget has been explicitly reviewed. Keep local `.env.example` placeholders empty.
 
-## Model and zero-cost policy
+## Limits and privacy
 
-Puter follows a user-pays account model. Claude default does not mean unlimited or guaranteed-free inference: each user consumes their own Puter allowance and may be offered paid overage. The PWA must disclose that messages/context are sent to Puter and that Claude browser-session turns are not saved in AETHER encrypted D1 history before the first Claude request. Consent refusal must stop the request without silently sending it to another provider. If an actual Claude request fails after consent, the current turn may fall back to Cloudflare and the UI must identify that fallback.
+OpenRouter documents 50 free-variant requests/day and 20/minute for accounts below its purchased-credit threshold. The app's 48-attempt limit is a conservative application cap, not a guarantee that a model endpoint is available. Free-model capacity, per-model availability and external key usage can still cause 429/5xx responses; AETHER falls back without charging a paid OpenRouter model.
 
-Cloudflare currently publishes a shared 10,000-Neuron/day free allocation; excess usage requires a paid Workers plan. This is a hard ceiling, not unlimited inference. GLM-4.7 Flash can consume the daily allocation quickly. Keep the fallback/headless path bounded and fail closed when Workers AI quota is exhausted. Do not silently switch to paid models or retry after the account-level free quota is spent. Qwen2.5 Coder 32B and Llama 3.3 70B are not automatic defaults because their published pricing is token-based.
+Pollinations requires a secret key for generation; free model availability is still subject to eligible balance and model/key limits. It must never be described as unlimited or anonymous.
 
-The browser Claude path is the interactive engine for ordinary conversation, planning, and coding prompts in the PWA. The Cloudflare Cron runner remains the only headless model execution path in this deployment.
+Cloudflare Workers AI has a finite daily free Neurons allocation. If that quota is exhausted and no Pollinations secret is configured, AETHER returns a controlled service-unavailable response rather than silently using a paid provider.
 
-## Pollinations status
+## Validation
 
-Pollinations is not registered as a keyless provider. Current generation requests require a secret key; a publishable app key is only an OAuth client identifier. Do not add a fictitious anonymous quota bucket, embed a secret in the PWA, or send private AETHER conversations to an unauthenticated public proxy. Reconsider only after a documented user-authorized OAuth flow and separate D1 rate/budget controls exist.
+- [ ] D1 migration `0011_openrouter_live_quota` applied.
+- [ ] OpenRouter key exists only as a Cloudflare Worker secret.
+- [ ] D1 reservation tests prove 48/day atomic cap and UTC reset.
+- [ ] Cron model selection remains Cloudflare-only.
+- [ ] Interactive 429 and quota exhaustion fail over to Cloudflare.
+- [ ] Pollinations is skipped unless its separate secret exists.
 
-## Secrets and boot
 
-The Cloudflare Worker must boot without external model-provider API keys. It still requires Cloudflare Access settings, D1, and the AETHER encryption secret for encrypted chat/task persistence. Those are not model API keys. The local ASGI factory now boots without OPENROUTER_API_KEY. In that mode it is API-only and does not start a local model worker; local queued tasks therefore remain queued. If an OpenRouter key is explicitly configured, the optional local worker still requires its encrypted-checkpoint key. Cloudflare Cron remains the hosted keyless background inference path.
+## Idle Cron and browser-native voice
 
-## Verification checklist
+Before the scheduled runner touches the Workers AI binding, each 15-minute invocation performs a D1-only preflight. The query requires a task input row owned by the same task owner, a runnable lifecycle state, and no unexpired lease. If no such task exists, the invocation exits without calling a model and consumes zero Workers AI Neurons. Expired planning/running leases remain eligible for recovery.
 
-- [ ] wrangler.toml contains the native AI binding.
-- [ ] Cloudflare chat and Cron continue using env.AI.
-- [ ] PWA defaults to Claude Opus 5.5; Sonnet is the fast Claude tier.
-- [ ] Claude calls require user-pays disclosure and remain browser-session-only.
-- [ ] Cloudflare is used only for automatic interactive fallback and headless Cron; quota exhaustion fails closed.
-- [ ] Pollinations is not enabled without a valid user-authorized key.
-- [ ] CI validates Python, PWA JavaScript syntax, assets and configuration.
-- [ ] Live Workers AI and Puter account tests are performed only by the account owner; no credentials are shared in chat.
+The PWA Voice Mode uses the browser's native `SpeechRecognition`/`webkitSpeechRecognition` and `speechSynthesis` APIs. It sends only the recognized text through the normal chat path; microphone audio is not uploaded to AETHER and does not consume OpenRouter requests or Workers AI Neurons. Replies are spoken locally after stripping Markdown formatting. Browser support and speech-service behavior vary; some browsers use an OS/browser speech service and may require an internet connection. This is zero AETHER inference-token cost, not a guarantee of fully offline speech recognition.
