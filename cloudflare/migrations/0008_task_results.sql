@@ -11,3 +11,11 @@ CREATE INDEX IF NOT EXISTS idx_task_results_owner_created
 
 INSERT OR IGNORE INTO schema_migrations (version, applied_at)
 VALUES ('0008_task_results', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+-- Conservative local guard on scheduled Workers AI task volume. This is not
+-- a provider quota measurement; provider-side quota errors still defer work.
+CREATE TABLE IF NOT EXISTS scheduled_task_budget (
+  budget_day TEXT PRIMARY KEY,
+  tasks_started INTEGER NOT NULL CHECK (tasks_started >= 0 AND tasks_started <= 5),
+  updated_at TEXT NOT NULL
+);
