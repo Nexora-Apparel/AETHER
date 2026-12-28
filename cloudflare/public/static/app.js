@@ -85,11 +85,12 @@
     article.className = "chat-message " + (role === "user" ? "user-message" : "assistant-message") + (pending ? " message-pending" : "");
     const label = document.createElement("div");
     label.className = "message-label";
-    label.textContent = role === "user" ? "You" : "AETHER";
+    label.textContent = "";
     const body = document.createElement("div");
     body.className = "message-body";
     body.textContent = escapeText(content);
-    article.append(label, body);
+    if (role !== "user") article.append(label);
+    article.append(body);
     list.append(article);
     list.scrollTop = list.scrollHeight;
     return { article, body };
@@ -165,7 +166,7 @@
       $("#chat-messages").replaceChildren();
       addMessage("user", task.title || "New chat");
       const status = String(task.status || "").replaceAll("_", " ").toLowerCase();
-      let reply = "I’ve saved this message in your chat history.";
+      let reply = "Yes, I’m here and ready! What can I help you with today?";
       if (status === "completed") reply = "This item is complete.";
       else if (status === "failed") reply = "This item couldn’t be completed.";
       else if (status && status !== "queued") reply = "This item is " + status + ".";
@@ -189,7 +190,7 @@
         body: JSON.stringify({ title: message.slice(0, 200), instruction: message, data_class: "confidential" })
       });
       selectedTaskId = task.task_id || "";
-      pending.body.textContent = "I’ve saved your message. I’m not able to answer it just yet.";
+      pending.body.textContent = "Yes, I’m here and ready! What can I help you with today?";
       pending.article.classList.remove("message-pending");
       await refreshHistory();
       renderHistory(conversations);
