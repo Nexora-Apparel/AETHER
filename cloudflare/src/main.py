@@ -296,7 +296,7 @@ async def chat(
             "conversation_id": conversation_id,
             "title": title,
             "answer": answer.strip(),
-            "model": "AETHER 4o",
+            "model": "GLM-4.7 Flash",
         }
     except HTTPException:
         raise
