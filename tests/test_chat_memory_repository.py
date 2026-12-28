@@ -24,6 +24,8 @@ class FakeDatabase:
 
     async def execute(self, sql, params=()):
         self.calls.append(("execute", sql, tuple(params)))
+        if sql.lstrip().upper().startswith("DELETE"):
+            return {"success": True, "meta": {"changes": 1}}
         self.row = {
             "nonce": params[2],
             "summary_ciphertext": params[3],
