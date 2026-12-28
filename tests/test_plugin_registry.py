@@ -31,13 +31,23 @@ class PluginRegistryTests(unittest.IsolatedAsyncioTestCase):
                 PluginAction(
                     name="read_note",
                     description="Read one note.",
-                    input_schema={"type": "object"},
+                    input_schema={
+                        "type": "object",
+                        "properties": {"note_id": {"type": "string", "maxLength": 64}},
+                        "required": ["note_id"],
+                        "additionalProperties": False,
+                    },
                     permissions=("notes.read",),
                 ),
                 PluginAction(
                     name="delete_note",
                     description="Delete one note.",
-                    input_schema={"type": "object"},
+                    input_schema={
+                        "type": "object",
+                        "properties": {"note_id": {"type": "string", "maxLength": 64}},
+                        "required": ["note_id"],
+                        "additionalProperties": False,
+                    },
                     permissions=("notes.write",),
                     requires_approval=True,
                 ),
@@ -76,6 +86,24 @@ class PluginRegistryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(PluginApprovalRequired):
             await self.registry.execute(
                 "notes", "delete_note", {"note_id": "n-1"}, context
+            )
+        self.assertEqual(self.calls, [])
+
+    async def test_unknown_arguments_are_rejected_before_handler_runs(self):
+        from cloudflare.src.plugin_registry import PluginInputError
+        self.registry.register(
+            self.manifest,
+            {"read_note": self.handler, "delete_note": self.handler},
+        )
+        context = PluginExecutionContext(
+            owner_id="owner-1",
+            plugin_id="notes",
+            enabled=True,
+            granted_permissions=frozenset({"notes.read"}),
+        )
+        with self.assertRaises(PluginInputError):
+            await self.registry.execute(
+                "notes", "read_note", {"note_id": "n-1", "secret": "exfiltrate"}, context
             )
         self.assertEqual(self.calls, [])
 
