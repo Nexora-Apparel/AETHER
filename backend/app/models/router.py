@@ -19,7 +19,9 @@ from .contracts import (
     validate_request_shape,
 )
 from .registry import DataClass, ModelRecord, ModelRegistry, RoutingPolicy
-from backend.app.persistence.sqlite_quota import ReservationStatus, SQLiteQuotaLedger
+from backend.app.persistence.sqlite_quota import (
+    QuotaUnavailable, ReservationStatus, SQLiteQuotaLedger,
+)
 
 
 class ModelRouter:
@@ -187,13 +189,22 @@ class ModelRouter:
                         if self._quota_ledger is not None:
                             quota_key = record.quota_bucket or record.model_id
                             observed_at = datetime.now(timezone.utc)
-                            self._quota_ledger.observe(
-                                record.provider, quota_key, live_remaining,
-                                observed_at=observed_at,
-                            )
-                            reservation = self._quota_ledger.reserve(
-                                record.provider, quota_key, now=observed_at
-                            )
+                            try:
+                                self._quota_ledger.observe(
+                                    record.provider, quota_key, live_remaining,
+                                    observed_at=observed_at,
+                                )
+                                reservation = self._quota_ledger.reserve(
+                                    record.provider, quota_key, now=observed_at
+                                )
+                            except QuotaUnavailable:
+                                if fallback_allowed:
+                                    continue
+                                raise ModelProviderError(
+                                    ProviderErrorKind.UNAVAILABLE,
+                                    "durable free quota is unknown, stale, exhausted, or cooling down",
+                                    retryable=False,
+                                ) from None
                         else:
                             reserved = self._registry.reserve_request(
                                 record.provider, record.model_id
