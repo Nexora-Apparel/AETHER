@@ -168,3 +168,13 @@ Implement the first real provider integration from the original free-LLM resourc
 - Final integration CI verification after conversation-summary and task-lifecycle additions: GitHub Actions run #823 (push, `52364981626`) and run #824 (pull request, `52364989470`) both completed successfully on implementation head `326d073376e9a67e76e1ad27855d9515d15d53e1`.
 - Both final runs passed all 294 unit tests, Cloudflare/Python compilation, PWA asset validation, D1 adapter tests, package checks, launcher/Codespaces validation, and JavaScript syntax validation.
 - The only earlier failures were stale test expectations inherited from PR #8's former browser-only Claude persistence contract; those tests now assert the encrypted D1 persistence and context/summary APIs.
+
+## Final creator identity and reasoning update (2026-12-28)
+
+- Added canonical AETHER / Yusuf Humphrey creator identity to the Cloudflare fallback prompt and Claude Opus/Sonnet system context.
+- Added owner-scoped assistant_creator_profiles D1 table in migration 0010_creator_identity and D1CreatorProfileRepository. /v1/me and /v1/assistant/context return creator identity only after the existing Cloudflare Access JWT and ACCESS_OWNER_EMAIL checks pass.
+- The private Worker remains owner-only. A user-typed name or browser storage value is not authentication. No redundant CREATOR_SECRET is introduced; Cloudflare Access is the authentication boundary.
+- Added the requested honest, neutral, logical evaluator rule to both model prompts.
+- Claude context explicitly exposes D1 memory, D1 goal progress, registered plugins and bounded Cron tasks. It also states that the GOALS.md catalog itself is read-only from this Worker and GitHub PR review is not connected; the Worker must not claim those unavailable capabilities.
+- Health readiness now requires both 0009_assistant_workflow and 0010_creator_identity.
+- Added creator identity and capability-boundary contract tests. Initial CI found an outdated test assertion requiring the prior schema check to remain; health readiness was corrected to check both migrations. A subsequent run passed D1 adapter tests and frontend validation but was cancelled during the full test step by a newer branch update. Final full-suite verification is pending.
