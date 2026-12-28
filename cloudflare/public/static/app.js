@@ -545,8 +545,13 @@
         try {
           if (!window.puter || !window.puter.ai || typeof window.puter.ai.chat !== "function") throw new Error("Puter.js did not load");
           const messages = buildClaudeMessages(context, message);
-          answer = await requestClaude(messages, context, state);
-          if (activeAbortController?.signal.aborted) throw new DOMException("Stopped", "AbortError");
+          const signal = activeAbortController.signal;
+          const stopped = new Promise((_, reject) => {
+            if (signal.aborted) reject(new DOMException("Stopped", "AbortError"));
+            else signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), { once: true });
+          });
+          answer = await Promise.race([requestClaude(messages, context, state), stopped]);
+          if (signal.aborted) throw new DOMException("Stopped", "AbortError");
           if (!answer) throw new Error("Claude returned an empty response");
           try {
             const saved = await api("/v1/assistant/turn", {
