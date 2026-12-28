@@ -68,9 +68,14 @@ class D1PluginRepository:
         self, owner_id: str, plugin_id: str, *, enabled: bool,
         granted_permissions: tuple[str, ...] | list[str],
     ) -> None:
-        permissions = sorted(set(granted_permissions))
-        if not owner_id or not plugin_id or any(not isinstance(item, str) or not item for item in permissions):
+        if (
+            not isinstance(owner_id, str) or not owner_id
+            or not isinstance(plugin_id, str) or not plugin_id
+            or not isinstance(granted_permissions, (list, tuple))
+            or any(not isinstance(item, str) or not item for item in granted_permissions)
+        ):
             raise ValueError("invalid plugin installation")
+        permissions = sorted(set(granted_permissions))
         now = self._now()
         await self._db.execute(
             """INSERT INTO plugin_installations
@@ -144,6 +149,8 @@ class D1PluginRepository:
     ) -> str:
         if status not in {"queued", "running", "succeeded", "failed", "denied"}:
             raise ValueError("invalid plugin execution status")
+        if not isinstance(summary, str):
+            raise ValueError("plugin execution summary must be text")
         event_id = str(uuid4())
         now = self._now()
         completed_at = now if status in {"succeeded", "failed", "denied"} else None
