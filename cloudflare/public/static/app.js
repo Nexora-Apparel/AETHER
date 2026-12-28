@@ -132,10 +132,10 @@
       groupItems.forEach(task => {
         const button = document.createElement("button");
         button.type = "button";
-        button.className = "conversation-entry" + (task.task_id === selectedTaskId ? " selected" : "");
+        button.className = "conversation-entry" + (task.conversation_id === selectedTaskId ? " selected" : "");
         button.textContent = task.title || "New chat";
         button.title = task.title || "New chat";
-        button.addEventListener("click", () => openConversation(task.task_id));
+        button.addEventListener("click", () => openConversation(task.conversation_id));
         list.append(button);
       });
     });
@@ -143,7 +143,7 @@
 
   async function refreshHistory() {
     try {
-      const data = await api("/v1/tasks?limit=50&offset=0");
+      const data = await api("/v1/conversations");
       conversations = Array.isArray(data.items) ? data.items : [];
       renderHistory(conversations);
     } catch {
