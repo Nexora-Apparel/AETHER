@@ -43,6 +43,20 @@ class D1Database:
             statement = binder(*values)
         return statement
 
+    async def batch(
+        self, statements: Iterable[tuple[str, Iterable[Any]]]
+    ) -> list[Any]:
+        """Execute a sequence of prepared statements atomically with D1 batch()."""
+        prepared = [self._statement(sql, params) for sql, params in statements]
+        if not prepared:
+            raise ValueError("D1 batch must contain at least one statement")
+        runner = getattr(self._binding, "batch", None)
+        if not callable(runner):
+            raise TypeError("D1 binding does not support atomic batch()")
+        result = await runner(prepared)
+        native = _native(result)
+        return list(native or [])
+
     async def execute(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any]:
         """Execute INSERT/UPDATE/DELETE/DDL and return D1 metadata."""
         result = await self._statement(sql, params).run()
