@@ -24,6 +24,8 @@ except ImportError:
 
 MODEL_ID_GENERAL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 MODEL_ID_CODING = "@cf/qwen/qwen2.5-coder-32b-instruct"
+# Backward-compatible name for existing tests/integrations; general tasks use Llama.
+MODEL_ID = MODEL_ID_GENERAL
 LEASE_TTL = timedelta(minutes=2)
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 MAX_OUTPUT_TOKENS = 1024
@@ -227,8 +229,9 @@ class D1TaskRunner:
                 },
             },
         }]
+        model_id = _task_model_for_instruction(instruction)
         response = self._plain_value(await self._ai.run(
-            _task_model_for_instruction(instruction),
+            model_id,
             {
                 "messages": messages,
                 "tools": tools,
@@ -283,7 +286,7 @@ class D1TaskRunner:
                 "content": json.dumps(tool_result, ensure_ascii=False),
             })
             response = self._plain_value(await self._ai.run(
-                MODEL_ID,
+                model_id,
                 {
                     "messages": messages,
                     "tool_choice": "none",
