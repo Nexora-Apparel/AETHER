@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "cloudflare/**"
+      - "cloudflare/src/access.py"
       - "backend/app/tasks/state.py"
       - "scripts/sync_cloudflare_assets.py"
       - ".github/workflows/cloudflare-deploy.yml"
