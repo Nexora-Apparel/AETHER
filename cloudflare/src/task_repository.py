@@ -186,13 +186,15 @@ class D1TaskRepository:
         results = await self._db.batch([
             ("""INSERT INTO task_results
                 (task_id, owner_id, nonce, result_ciphertext, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                SELECT task_id, ?, ?, ?, ? FROM tasks
+                WHERE task_id = ? AND owner_id = ?
                 ON CONFLICT(task_id) DO UPDATE SET
                   nonce = excluded.nonce,
                   result_ciphertext = excluded.result_ciphertext,
                   created_at = excluded.created_at
                 WHERE task_results.owner_id = excluded.owner_id""",
-             (task_id, owner_id, nonce, ciphertext, datetime.now(timezone.utc).isoformat())),
+             (owner_id, nonce, ciphertext, datetime.now(timezone.utc).isoformat(),
+              task_id, owner_id)),
         ])
         if not results or self._changes(results[0]) != 1:
             raise TaskLeaseError("task result could not be stored for its owner")
