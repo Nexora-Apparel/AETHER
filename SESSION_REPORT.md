@@ -83,8 +83,8 @@ Implement the first real provider integration from the original free-LLM resourc
 - Branch: agent/self-improve-scheduled-task-runner, stacked on the durable quota ledger PR #2. Production main remains unchanged.
 - Added migration 0008 for owner-scoped encrypted task result artifacts. The migration cascades results when a task is deleted and records its schema version.
 - Extended D1TaskRepository with encrypted task result writes and reads. Result writes are constrained by the task's actual owner in SQL and use owner/task-specific AES-GCM associated data.
-- Added D1TaskRunner: one task maximum per invocation, renewable two-minute lease with 30-second heartbeat, bounded 16 KiB input/result, one Workers AI call, and a 1,024-token output ceiling.
-- The first runner intentionally creates text artifacts only. It cannot browse, access private files, execute shell/code, send messages, purchase, or deploy. It explicitly instructs the model not to claim external side effects.
+- Added D1TaskRunner: one task maximum per invocation, renewable two-minute lease with 30-second heartbeat, bounded 16 KiB input/result, up to two Workers AI calls, at most one read-only calculator tool call, and a 1,024-token output ceiling.
+- The first runner intentionally creates text artifacts only and supports only the registered read-only calculator. It cannot browse, access private files, execute shell/code, send messages, purchase, or deploy. It explicitly instructs the model not to claim external side effects.
 - Worker AI/resource failures move a running task to waiting_for_resource; owner-scoped resume and cancel endpoints use optimistic task versions.
 - Added GET /v1/tasks/{task_id}/result for owner-authenticated decryption of the stored artifact.
 - Preserved the existing FastAPI route path by replacing the simple ASGI entrypoint export with a WorkerEntrypoint class that delegates fetch to asgi.fetch and also implements scheduled().
