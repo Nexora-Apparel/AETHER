@@ -6,12 +6,14 @@ import operator
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
-from plugin_registry import (
-    PluginAction,
-    PluginExecutionContext,
-    PluginManifest,
-    PluginRegistry,
-)
+try:
+    from .plugin_registry import (
+        PluginAction, PluginExecutionContext, PluginManifest, PluginRegistry,
+    )
+except ImportError:
+    from plugin_registry import (
+        PluginAction, PluginExecutionContext, PluginManifest, PluginRegistry,
+    )
 
 
 class CalculationError(ValueError):
