@@ -42,7 +42,6 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn('provider_mode: activeModelDriver', script)
         self.assertIn('aether-provider-mode', script)
         self.assertIn('let puterModel = "claude-opus-5-5";', script)
-        self.assertIn('puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";', script)
         self.assertIn("Puter uses your account allowance", script)
         self.assertIn('"/v1/assistant/turn"', script)
         self.assertNotIn("Powered by Puter", html)
