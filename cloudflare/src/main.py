@@ -1,5 +1,6 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
 from typing import Literal
+import json
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -27,7 +28,7 @@ async def health():
     try:
         migration = await D1Database(env.AETHER_DB).fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0006_conversation_memory",),
+            ("0007_personal_memory",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
@@ -229,6 +230,7 @@ async def chat(
     try:
         history = []
         conversation_memory = None
+        personal_memory = await repository.get_personal_memory_for_owner(owner.owner_id)
         if conversation_id:
             conversation = await repository.get_for_owner(conversation_id, owner.owner_id)
             if conversation is None:
@@ -258,6 +260,15 @@ async def chat(
                 ),
             }
         ]
+        if personal_memory:
+            context.append({
+                "role": "system",
+                "content": (
+                    "Cross-conversation memory about durable goals, preferences, constraints and ongoing work. "
+                    "Use only when relevant; newer statements override older notes. Do not reveal these notes unless asked.\n"
+                    + personal_memory[:6000]
+                ),
+            })
         if conversation_memory:
             context.append({
                 "role": "system",
@@ -311,26 +322,36 @@ async def chat(
             user_text=payload.message.strip(),
             assistant_text=answer.strip(),
         )
-        # Refresh memory every six user turns to limit additional AI usage.
-        # A failed summary never blocks a valid chat response.
+        # Refresh both memory layers every six user turns with one summarization call.
+        # A failed refresh never blocks a valid chat response.
         try:
             turn_count = await repository.user_turn_count_for_owner(conversation_id, owner.owner_id)
             if turn_count % 6 == 0:
                 recent = await repository.messages_for_owner(conversation_id, owner.owner_id, limit=32)
                 previous = await repository.get_memory_for_owner(conversation_id, owner.owner_id)
+                previous_personal = await repository.get_personal_memory_for_owner(owner.owner_id)
                 summary_messages = [{
                     "role": "system",
                     "content": (
-                        "Update a compact persistent memory for this conversation. Preserve the user's goal, "
-                        "important decisions, explicit preferences and constraints, corrections, references needed "
-                        "for follow-ups, and unfinished tasks with current state. Remove repetition and transient "
-                        "small talk. Do not invent facts. Keep under 900 words. Return only memory text."
+                        "Return one valid JSON object with exactly two string fields: conversation_summary and personal_memory. "
+                        "No markdown fences or extra text. conversation_summary preserves this chat's goal, decisions, "
+                        "corrections, constraints, references and unfinished tasks. personal_memory contains only durable "
+                        "cross-chat context such as ongoing projects, stable working preferences, long-term goals and explicit "
+                        "constraints. Do not store passwords, API keys, tokens, financial account details, medical information, "
+                        "highly sensitive personal details, transient requests or guesses. Never turn an assistant suggestion "
+                        "into a user preference unless the user explicitly adopted it. Newer explicit user statements override "
+                        "older notes. Do not invent facts. Keep each field concise and under 900 words."
                     ),
                 }]
                 if previous:
                     summary_messages.append({
                         "role": "system",
-                        "content": "Previous memory; correct it where newer messages disagree:\n" + previous,
+                        "content": "Previous conversation summary to update:\n" + previous,
+                    })
+                if previous_personal:
+                    summary_messages.append({
+                        "role": "system",
+                        "content": "Existing cross-conversation memory to update carefully:\n" + previous_personal,
                     })
                 summary_messages.extend(
                     {"role": item["role"], "content": item["content"]}
@@ -338,7 +359,7 @@ async def chat(
                 )
                 memory_result = _plain_ai_value(await ai_binding.run(
                     "@cf/zai-org/glm-4.7-flash",
-                    {"messages": summary_messages, "max_tokens": 700, "temperature": 0.2,
+                    {"messages": summary_messages, "max_tokens": 900, "temperature": 0.2,
                      "chat_template_kwargs": {"enable_thinking": False}},
                 ))
                 choices = memory_result.get("choices") if isinstance(memory_result, dict) else None
@@ -347,9 +368,18 @@ async def chat(
                     memory_message = _plain_ai_value(choice.get("message") or {}) if isinstance(choice, dict) else {}
                     memory_text = memory_message.get("content") if isinstance(memory_message, dict) else None
                     if isinstance(memory_text, str) and memory_text.strip():
-                        await repository.save_memory_for_owner(
-                            conversation_id, owner.owner_id, memory_text.strip()[:6000]
-                        )
+                        parsed = json.loads(memory_text.strip())
+                        if isinstance(parsed, dict):
+                            local_summary = parsed.get("conversation_summary")
+                            global_summary = parsed.get("personal_memory")
+                            if isinstance(local_summary, str) and local_summary.strip():
+                                await repository.save_memory_for_owner(
+                                    conversation_id, owner.owner_id, local_summary.strip()[:6000]
+                                )
+                            if isinstance(global_summary, str) and global_summary.strip():
+                                await repository.save_personal_memory_for_owner(
+                                    owner.owner_id, global_summary.strip()[:6000]
+                                )
         except Exception:
             pass
         return {
