@@ -32,12 +32,31 @@
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (options.body) headers.set("Content-Type", "application/json");
-    const response = await fetch(path, {
-      ...options, signal: options.signal || activeAbortController?.signal, headers, credentials: "same-origin", cache: "no-store"
-    });
+    let response;
+    try {
+      response = await fetch(path, {
+        ...options, signal: options.signal || activeAbortController?.signal, headers,
+        credentials: "same-origin", cache: "no-store"
+      });
+    } catch (cause) {
+      if (cause && cause.name === "AbortError") throw cause;
+      const error = new Error("Could not reach AETHER. Check the connection and retry.");
+      error.code = "NETWORK_UNREACHABLE";
+      error.cause = cause;
+      throw error;
+    }
+
     const raw = await response.text();
-    let data = {};
-    try { data = raw ? JSON.parse(raw) : {}; } catch { data = {}; }
+    let data;
+    try {
+      data = raw ? JSON.parse(raw) : {};
+    } catch {
+      const error = new Error("AETHER returned an unreadable response. Refresh the app and retry.");
+      error.code = "INVALID_SERVER_RESPONSE";
+      error.status = response.status;
+      error.requestId = response.headers.get("cf-ray") || "";
+      throw error;
+    }
     if (!response.ok) {
       const serverDetail = [401, 403, 422, 503].includes(response.status)
         && typeof data.detail === "string" ? data.detail.trim() : "";
@@ -50,6 +69,13 @@
       };
       const error = new Error(serverDetail || statusMessage[response.status] || "AETHER request failed (HTTP " + response.status + ").");
       error.status = response.status;
+      error.failureStage = response.headers.get("x-aether-failure-stage") || "";
+      error.requestId = response.headers.get("cf-ray") || "";
+      throw error;
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      const error = new Error("AETHER returned an invalid response. Refresh the app and retry.");
+      error.code = "INVALID_SERVER_RESPONSE";
       throw error;
     }
     return data;
@@ -786,9 +812,15 @@
         ? "AETHER has reached a usage limit. Please retry later."
         : activeModelDriver === "puter"
           ? "Puter or AETHER context is unavailable. Check your Puter sign-in and connection, then retry."
-          : error.status && error.message
-            ? error.message
-            : "AETHER couldn’t answer just now. Please try again shortly.";
+          : error.code === "NETWORK_UNREACHABLE"
+            ? "Could not connect to AETHER. Check your internet connection and retry."
+            : error.code === "INVALID_SERVER_RESPONSE"
+              ? error.message
+              : error.status && error.message
+                ? error.message
+                : "AETHER couldn’t answer just now. Please try again shortly.";
+      if (error.requestId) pending.body.dataset.requestId = error.requestId;
+      if (error.failureStage) pending.body.dataset.failureStage = error.failureStage;
       pending.article.classList.remove("message-pending");
     } finally {
       isGenerating = false;
