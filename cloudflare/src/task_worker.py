@@ -208,7 +208,7 @@ class D1TaskRunner:
                 "tools": tools,
                 "tool_choice": "auto",
                 "parallel_tool_calls": False,
-                "max_tokens": MAX_OUTPUT_TOKENS,
+                "max_tokens": 256,
                 "temperature": 0.3,
                 "chat_template_kwargs": {"enable_thinking": False},
             },
@@ -229,6 +229,8 @@ class D1TaskRunner:
                 raise ValueError("task model returned an invalid tool call")
             function = call.get("function") or {}
             tool_id = call.get("id")
+            if not isinstance(tool_id, str) or not tool_id:
+                raise ValueError("task model returned a tool call without an identifier")
             tool_name = function.get("name") if isinstance(function, dict) else None
             tool_result: dict[str, Any] = {"error": "That tool is not available."}
             if tool_name == "calculator_calculate" and isinstance(tool_id, str):
