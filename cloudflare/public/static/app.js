@@ -77,6 +77,7 @@
 
   function clearToNewChat() {
     selectedTaskId = "";
+    lastPrompt = "";
     clientHistory = [];
     $("#chat-messages").replaceChildren(emptyState());
     $("#suggestion-chips").hidden = false;
@@ -130,8 +131,9 @@
           const wrap = document.createElement("div"); wrap.className = "code-block";
           const head = document.createElement("div"); head.className = "code-block-header";
           const lang = document.createElement("span"); lang.textContent = code; const copy = document.createElement("button"); copy.type = "button"; copy.textContent = "Copy code";
-          copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(codeLines.join("\n")); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy code", 1400); } catch { toast("Clipboard access unavailable."); } });
-          head.append(lang, copy); const pre = document.createElement("pre"); const codeNode = document.createElement("code"); codeNode.textContent = codeLines.join("\n"); pre.append(codeNode); wrap.append(head, pre); container.append(wrap); code = null; codeLines = [];
+          const codeText = codeLines.join("\n");
+          copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(codeText); copy.textContent = "Copied"; setTimeout(() => copy.textContent = "Copy code", 1400); } catch { toast("Clipboard access unavailable."); } });
+          head.append(lang, copy); const pre = document.createElement("pre"); const codeNode = document.createElement("code"); codeNode.textContent = codeText; pre.append(codeNode); wrap.append(head, pre); container.append(wrap); code = null; codeLines = [];
         } else { code = line.trim().slice(3).trim() || "code"; codeLines = []; }
         continue;
       }
@@ -294,6 +296,7 @@
       const data = await api("/v1/conversations/" + encodeURIComponent(conversationId));
       $("#chat-messages").replaceChildren();
       clientHistory = (data.messages || []).filter(item => item.role === "user" || item.role === "assistant").map(item => ({ role: item.role, content: item.content }));
+      lastPrompt = [...clientHistory].reverse().find(item => item.role === "user")?.content || "";
       (data.messages || []).forEach(item => addMessage(item.role, item.content));
       renderHistory(conversations);
     } catch {
