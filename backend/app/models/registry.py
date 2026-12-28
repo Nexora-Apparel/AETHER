@@ -45,12 +45,16 @@ class ModelRecord:
     # True only when inference runs on the user's own device/host.
     local_execution: bool = False
     quota_refresh_required: bool = False
+    # Shared provider quota pool identifier; None means model-specific quota.
+    quota_bucket: str | None = None
     region: str | None = None
     notes: str | None = None
 
     def __post_init__(self) -> None:
         if not self.provider.strip() or not self.model_id.strip():
             raise ValueError("provider and model_id must be non-empty")
+        if self.quota_bucket is not None and not self.quota_bucket.strip():
+            raise ValueError("quota_bucket must be non-empty when provided")
         if self.remaining_free_requests is not None and self.remaining_free_requests < 0:
             raise ValueError("remaining_free_requests cannot be negative")
         if self.context_window_tokens is not None and self.context_window_tokens <= 0:
