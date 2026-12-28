@@ -10,7 +10,7 @@ class IntentParserTests(unittest.TestCase):
         result = parse_user_intent("Please queue this coding plan as a background task")
         self.assertEqual(result["kind"], "queue_task")
         self.assertTrue(result["explicit"])
-        self.assertIn("coding plan", result["instruction"])
+        self.assertIn("coding plan", result["title"])
 
     def test_goal_status_request_normalizes_completed_alias(self):
         result = parse_user_intent("Mark goal durable_memory done")
