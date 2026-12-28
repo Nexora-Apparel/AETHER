@@ -409,6 +409,49 @@ async def get_conversation(
         raise HTTPException(status_code=503, detail="This chat couldn’t be opened") from None
 
 
+
+@app.get("/v1/conversations/{conversation_id}/memory")
+async def get_conversation_memory(
+    conversation_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Chat storage is not configured")
+        repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+        if await repository.get_for_owner(conversation_id, owner.owner_id) is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        memory = await repository.get_memory_for_owner(conversation_id, owner.owner_id)
+        return {"conversation_id": conversation_id, "memory": memory}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Conversation memory could not be loaded") from None
+
+
+@app.delete("/v1/conversations/{conversation_id}/memory")
+async def delete_conversation_memory(
+    conversation_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Chat storage is not configured")
+        repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+        if await repository.get_for_owner(conversation_id, owner.owner_id) is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        deleted = await repository.delete_memory_for_owner(conversation_id, owner.owner_id)
+        return {"ok": True, "deleted": deleted, "conversation_id": conversation_id}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Conversation memory could not be deleted") from None
+
+
 @app.api_route("/{asset_path:path}", methods=["GET", "HEAD", "OPTIONS"])
 async def serve_frontend(asset_path: str, request: Request):
     """Serve the PWA through the Workers Static Assets binding."""
