@@ -35,21 +35,26 @@ app = FastAPI(
 @app.get("/healthz")
 async def health():
     try:
-        migration = await D1Database(env.AETHER_DB).fetch_one(
+        database = D1Database(env.AETHER_DB)
+        workflow_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0009_assistant_workflow",),
+        )
+        creator_migration = await database.fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0010_creator_identity",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
-    if migration is None:
+    if workflow_migration is None or creator_migration is None:
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": migration["version"],
+        "schema": creator_migration["version"],
     }
 
 
