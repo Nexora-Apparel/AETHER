@@ -13,6 +13,7 @@ class FakeD1:
         self.events = {}
         self.batches = []
         self.inputs = {}
+        self.results = {}
 
     async def batch(self, statements):
         statements = list(statements)
@@ -28,6 +29,16 @@ class FakeD1:
                     "created_at": created_at, "updated_at": updated_at,
                 }
                 results.append({"meta": {"changes": 1}})
+            elif sql.lstrip().startswith("INSERT INTO task_results"):
+                task_id, owner_id, nonce, ciphertext, created_at = params
+                existing = self.results.get(task_id)
+                changed = existing is None or existing["owner_id"] == owner_id
+                if changed:
+                    self.results[task_id] = {
+                        "task_id": task_id, "owner_id": owner_id, "nonce": nonce,
+                        "result_ciphertext": ciphertext, "created_at": created_at,
+                    }
+                results.append({"meta": {"changes": int(changed)}})
             elif sql.lstrip().startswith("INSERT INTO task_events"):
                 event_id, task_id, from_status, to_status, occurred_at, reason = params[:6]
                 self.events.setdefault(task_id, []).append({
@@ -51,6 +62,8 @@ class FakeD1:
         task_id, owner_id = params
         if "FROM task_inputs" in sql:
             row = self.inputs.get(task_id)
+        elif "FROM task_results" in sql:
+            row = self.results.get(task_id)
         else:
             row = self.rows.get(task_id)
         return dict(row) if row and row["owner_id"] == owner_id else None
@@ -105,6 +118,42 @@ class D1TaskRepositoryTests(unittest.IsolatedAsyncioTestCase):
                 owner_id="owner-1", task_id=task.task_id,
             )
             self.assertIsNone(await repo.get_input(
+                task.task_id, owner_id="owner-2", encryption_key="encoded-key"
+            ))
+            self.assertEqual(decrypt.await_count, 1)
+
+    async def test_task_result_is_encrypted_and_owner_scoped(self):
+        db = FakeD1()
+        repo = D1TaskRepository(db)
+        task = await repo.create("Private output", owner_id="owner-1")
+        with patch(
+            "cloudflare.src.task_repository.encrypt_task_input",
+            new=AsyncMock(return_value=(b"result-nonce", b"encrypted-result")),
+        ) as encrypt:
+            await repo.save_result(
+                task.task_id, "Sensitive generated report", owner_id="owner-1",
+                encryption_key="encoded-key",
+            )
+        encrypt.assert_awaited_once_with(
+            "Sensitive generated report", key_b64="encoded-key",
+            owner_id="owner-1", task_id=f"result:{task.task_id}",
+        )
+        stored = db.results[task.task_id]
+        self.assertEqual(stored["result_ciphertext"], b"encrypted-result")
+        self.assertNotIn("Sensitive generated report", repr(stored))
+        with patch(
+            "cloudflare.src.task_repository.decrypt_task_input",
+            new=AsyncMock(return_value="Sensitive generated report"),
+        ) as decrypt:
+            result = await repo.get_result(
+                task.task_id, owner_id="owner-1", encryption_key="encoded-key"
+            )
+            self.assertEqual(result, "Sensitive generated report")
+            decrypt.assert_awaited_once_with(
+                b"result-nonce", b"encrypted-result", key_b64="encoded-key",
+                owner_id="owner-1", task_id=f"result:{task.task_id}",
+            )
+            self.assertIsNone(await repo.get_result(
                 task.task_id, owner_id="owner-2", encryption_key="encoded-key"
             ))
             self.assertEqual(decrypt.await_count, 1)
