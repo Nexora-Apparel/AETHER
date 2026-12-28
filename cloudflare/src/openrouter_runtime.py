@@ -82,12 +82,14 @@ class FetchTransport:
     async def post_json(
         self, url: str, headers: dict[str, str], body: dict[str, Any]
     ) -> tuple[int, dict[str, Any]]:
-        from js import fetch  # Available in the Cloudflare Python Workers runtime.
-        response = await fetch(url, {
+        from js import Object, fetch  # Available in the Cloudflare Python Workers runtime.
+        from pyodide.ffi import to_js
+        options = to_js({
             "method": "POST",
             "headers": headers,
             "body": json.dumps(body, ensure_ascii=False),
-        })
+        }, dict_converter=Object.fromEntries)
+        response = await fetch(url, options)
         raw = await response.text()
         try:
             payload = json.loads(raw)
