@@ -35,7 +35,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
         html = (ROOT / "cloudflare/public/index.html").read_text()
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("https://js.puter.com/v2/", html)
-        self.assertIn('<option value="cloudflare" selected>Cloudflare AI · Free daily tier</option>', html)
+        self.assertIn('<option value="cloudflare" selected>AETHER Auto · OpenRouter + Cloudflare fallback</option>', html)
         self.assertIn('<option value="opus">Claude Opus 5.5 · Puter optional</option>', html)
         self.assertIn('<option value="sonnet">Claude Sonnet 5.5 · Puter optional</option>', html)
         self.assertIn('let activeModelDriver = "cloudflare";', script)
