@@ -15,7 +15,7 @@
 - **GOALS.md:** the strategic goal catalog is mirrored into owner-scoped `project_goals` rows by migration `0009_assistant_workflow`. The D1 status is versioned and can be changed only after confirmation. Runtime status does not silently rewrite the GitHub file.
 - **Intent parser:** `intent_parser.py` emits conservative hints for explicit queue, memory, and goal-status language. It never performs an action; Claude function calls and owner-confirmed API requests remain authoritative.
 - **Plugins:** `GET /v1/plugins` exposes only registered manifests and installation state. The owner can enable/disable a registered plugin through a confirmed tool. The action endpoint checks the registry, argument schema, installation, permissions, and approval repository. Only the built-in calculator is currently registered; this does not connect arbitrary third-party plugins.
-- **Background tasks:** `aether_queue_task` asks for confirmation, then calls the existing encrypted task-creation route. Cron still uses Workers AI and its existing bounded daily budget. The current headless runner produces encrypted text artifacts only; it cannot edit GitHub code, execute tests or deploy.
+- **Background tasks:** `aether_queue_task` asks for confirmation of the exact instruction, then calls the existing encrypted task-creation route. Claude can refresh task status, ask before cancellation/resume, and retrieve a completed result only after separate confirmation that the artifact may be sent to Puter. Cron still uses Workers AI and its existing bounded daily budget. The current headless runner produces encrypted text artifacts only; it cannot edit GitHub code, execute tests or deploy.
 
 ## Security and failure behavior
 
