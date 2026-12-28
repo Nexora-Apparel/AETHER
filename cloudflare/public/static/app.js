@@ -150,6 +150,7 @@
           holdTimer = window.setTimeout(() => {
             holdTimer = 0;
             longPressTriggered = true;
+            remove.hidden = false;
             row.classList.add("delete-revealed");
             remove.focus({ preventScroll: true });
           }, 5000);
