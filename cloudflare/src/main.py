@@ -23,7 +23,7 @@ from goal_repository import D1GoalRepository
 from intent_parser import parse_user_intent
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
-from provider_routing import cloudflare_model_for_mode, should_use_openrouter
+from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 
 app = FastAPI(
     title="AETHER",
@@ -342,11 +342,36 @@ def _cloudflare_model_for_message(message: str) -> str:
 
 
 def _plain_ai_value(value):
+    """Normalize Workers AI JS proxy results into ordinary Python containers."""
     try:
         from pyodide.ffi import to_py
-        return to_py(value)
+        try:
+            value = to_py(value, dict_converter=dict)
+        except TypeError:
+            value = to_py(value)
     except (ImportError, TypeError, ValueError):
-        return value
+        pass
+    if isinstance(value, dict):
+        return {str(key): _plain_ai_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_ai_value(item) for item in value]
+    return value
+
+
+def _cloudflare_ai_error_code(error: Exception) -> str:
+    """Classify an inference failure without logging prompts, tokens, or raw errors."""
+    message = str(error).casefold()
+    if "429" in message or "rate limit" in message or "too many requests" in message:
+        return "http_429"
+    if any(token in message for token in ("timeout", "timed out", "deadline exceeded")):
+        return "timeout"
+    if any(token in message for token in ("overloaded", "capacity", "temporarily unavailable")):
+        return "capacity"
+    if any(token in message for token in ("500", "502", "503", "504", "internal server")):
+        return "http_5xx"
+    if "binding" in message or "not configured" in message:
+        return "binding_error"
+    return "runtime_error"
 
 
 async def _complete_live_chat(
@@ -385,14 +410,16 @@ async def _complete_live_chat(
         emit_provider_diagnostic("openrouter", "configuration", "not_configured")
 
     # Cloudflare mode deliberately never touches OpenRouter or its D1 quota ledger.
+    # Try the intent-selected model first, then the other free model if inference is
+    # transiently unavailable or returns an unusable payload. This keeps the same
+    # provider and does not consume OpenRouter quota.
     if ai_binding is not None:
-        try:
-            last_user = next(
-                (item.get("content", "") for item in reversed(messages)
-                 if item.get("role") == "user"),
-                "",
-            )
-            model = cloudflare_model_for_mode(provider_mode, str(last_user))
+        last_user = next(
+            (item.get("content", "") for item in reversed(messages)
+             if item.get("role") == "user"),
+            "",
+        )
+        for model in cloudflare_models_for_mode(provider_mode, str(last_user)):
             params = {
                 "messages": messages,
                 "max_tokens": max_tokens,
@@ -405,12 +432,15 @@ async def _complete_live_chat(
                     "tool_choice": "auto",
                     "parallel_tool_calls": False,
                 })
-            response = _plain_ai_value(await ai_binding.run(model, params))
-            if isinstance(response, dict) and response.get("choices"):
-                return response, model, "cloudflare"
-            emit_provider_diagnostic("cloudflare", "response", "empty_choices")
-        except Exception:
-            emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
+            try:
+                response = _plain_ai_value(await ai_binding.run(model, params))
+                if isinstance(response, dict) and response.get("choices"):
+                    return response, model, "cloudflare"
+                emit_provider_diagnostic("cloudflare", "response", "empty_choices")
+            except Exception as error:
+                emit_provider_diagnostic(
+                    "cloudflare", "inference", _cloudflare_ai_error_code(error)
+                )
     else:
         emit_provider_diagnostic("cloudflare", "configuration", "not_configured")
 

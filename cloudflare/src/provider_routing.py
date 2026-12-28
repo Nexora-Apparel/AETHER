@@ -43,14 +43,24 @@ def should_use_openrouter(mode: ProviderMode, message: str) -> bool:
     )
 
 
-def cloudflare_model_for_mode(mode: ProviderMode, message: str) -> str:
+def cloudflare_models_for_mode(mode: ProviderMode, message: str) -> tuple[str, ...]:
+    """Return a same-provider fallback order, with the selected model first."""
+    coder = "@cf/qwen/qwen2.5-coder-32b-instruct"
     if mode == "cloudflare":
-        return CLOUDFLARE_CHAT_MODEL
-    if re.search(
+        primary = CLOUDFLARE_CHAT_MODEL
+    elif re.search(
         r"\b(code|coding|program|debug|python|javascript|typescript|sql|html|css|"
         r"api|repository|function|script|compile|stack trace)\b",
         message or "",
         re.IGNORECASE,
     ):
-        return "@cf/qwen/qwen2.5-coder-32b-instruct"
-    return CLOUDFLARE_CHAT_MODEL
+        primary = coder
+    else:
+        primary = CLOUDFLARE_CHAT_MODEL
+    secondary = coder if primary == CLOUDFLARE_CHAT_MODEL else CLOUDFLARE_CHAT_MODEL
+    return (primary, secondary)
+
+
+def cloudflare_model_for_mode(mode: ProviderMode, message: str) -> str:
+    """Backward-compatible primary-model selector."""
+    return cloudflare_models_for_mode(mode, message)[0]

@@ -3,6 +3,7 @@ import unittest
 from cloudflare.src.provider_routing import (
     CLOUDFLARE_CHAT_MODEL,
     cloudflare_model_for_mode,
+    cloudflare_models_for_mode,
     normalize_provider_mode,
     should_use_openrouter,
 )
@@ -44,6 +45,17 @@ class ProviderRoutingTests(unittest.TestCase):
         self.assertEqual(
             cloudflare_model_for_mode("auto", "debug this Python code"),
             "@cf/qwen/qwen2.5-coder-32b-instruct",
+        )
+
+
+    def test_cloudflare_inference_has_same_provider_fallback(self):
+        self.assertEqual(
+            cloudflare_models_for_mode("cloudflare", "hello"),
+            (CLOUDFLARE_CHAT_MODEL, "@cf/qwen/qwen2.5-coder-32b-instruct"),
+        )
+        self.assertEqual(
+            cloudflare_models_for_mode("auto", "debug this Python code"),
+            ("@cf/qwen/qwen2.5-coder-32b-instruct", CLOUDFLARE_CHAT_MODEL),
         )
 
     def test_unknown_mode_safely_defaults_to_auto(self):
