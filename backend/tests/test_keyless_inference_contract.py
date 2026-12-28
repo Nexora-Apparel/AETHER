@@ -23,15 +23,26 @@ class KeylessInferenceContractTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotIn(key, example)
 
-    def test_puter_driver_is_opt_in_and_discloses_user_pays_and_non_persistence(self):
+    def test_claude_opus_is_the_interactive_default_and_sonnet_is_fast_tier(self):
         html = (ROOT / "cloudflare/public/index.html").read_text()
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("https://js.puter.com/v2/", html)
-        self.assertIn("claude-sonnet-5-5", script)
-        self.assertIn("claude-opus-5-5", script)
-        self.assertIn("Puter.js sends this chat to Puter", script)
-        self.assertIn("not saved in AETHER encrypted D1 history", script)
+        self.assertIn('<option value="opus" selected>Claude Opus 5.5</option>', html)
+        self.assertIn('<option value="sonnet">Claude Sonnet 5.5 · Fast</option>', html)
+        self.assertIn('let activeModelDriver = "puter";', script)
+        self.assertIn('let puterModel = "claude-opus-5-5";', script)
+        self.assertIn('puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";', script)
+        self.assertIn("Puter account allowance is used", script)
+        self.assertIn("not saved in AETHER encrypted chat history", script)
         self.assertIn("Powered by Puter", html)
+
+    def test_cloudflare_is_automatic_interactive_fallback_and_headless_cron_engine(self):
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn('const fallback = await api("/v1/chat"', script)
+        self.assertIn("Claude is unavailable for this turn. Cloudflare Workers AI answered", script)
+        self.assertIn('getattr(runtime_env, "AI", None)', source)
+        self.assertIn("@cf/zai-org/glm-4.7-flash", source)
 
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()
