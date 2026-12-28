@@ -11,7 +11,7 @@
 
 ## Connected surfaces
 
-- **Persistent D1 memory:** Claude context loads the owner's personal memory and chat-scoped summary; Claude turns are saved to the existing encrypted chat history. The `aether_save_memory` tool appends a durable note only after owner confirmation. Memory deletion controls remain unchanged.
+- **Persistent D1 memory:** Claude context loads the owner's personal memory and chat-scoped summary; Claude turns are saved to the existing encrypted chat history. The `aether_update_conversation_summary` tool stores a concise conversation-only summary for long discussions. The `aether_save_memory` tool appends a cross-chat durable note only after owner confirmation. Memory deletion controls remain unchanged.
 - **GOALS.md:** the strategic goal catalog is mirrored into owner-scoped `project_goals` rows by migration `0009_assistant_workflow`. The D1 status is versioned and can be changed only after confirmation. Runtime status does not silently rewrite the GitHub file.
 - **Intent parser:** `intent_parser.py` emits conservative hints for explicit queue, memory, and goal-status language. It never performs an action; Claude function calls and owner-confirmed API requests remain authoritative.
 - **Plugins:** `GET /v1/plugins` exposes only registered manifests and installation state. The owner can enable/disable a registered plugin through a confirmed tool. The action endpoint checks the registry, argument schema, installation, permissions, and approval repository. Only the built-in calculator is currently registered; this does not connect arbitrary third-party plugins.
