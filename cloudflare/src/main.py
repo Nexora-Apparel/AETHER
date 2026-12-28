@@ -45,19 +45,29 @@ async def health():
 async def _verified_owner(assertion: str | None):
     if not assertion:
         raise HTTPException(status_code=401, detail="Cloudflare Access authentication required")
+
+    # Keep verification and persistence failures distinct. The previous broad
+    # exception handler hid which dependency was unavailable, making production
+    # identity failures impossible to diagnose from a safe client response.
     try:
         identity = await verify_access_jwt(
             assertion, team_domain=env.ACCESS_TEAM_DOMAIN, audience=env.ACCESS_AUD
         )
         if identity.email != env.ACCESS_OWNER_EMAIL.strip().casefold():
             raise AccessIdentityError("Identity is not the configured AETHER owner")
+    except AccessIdentityError:
+        raise HTTPException(status_code=401, detail="Cloudflare Access identity rejected") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="AETHER Access verification unavailable") from None
+
+    try:
         return await D1AccessIdentityRepository(
             D1Database(env.AETHER_DB)
         ).register_or_touch(identity)
     except AccessIdentityError:
-        raise HTTPException(status_code=401, detail="Cloudflare Access identity rejected") from None
+        raise HTTPException(status_code=403, detail="AETHER owner identity conflicts with its registry") from None
     except Exception:
-        raise HTTPException(status_code=503, detail="AETHER identity service unavailable") from None
+        raise HTTPException(status_code=503, detail="AETHER identity registry unavailable") from None
 
 
 @app.get("/v1/diagnostics/crypto")
