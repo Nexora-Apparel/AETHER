@@ -2,309 +2,307 @@
   "use strict";
   const $ = (selector) => document.querySelector(selector);
   let ownerEmail = "";
+  let conversations = [];
+  let selectedTaskId = "";
+  let toastTimer = 0;
+  const escapeText = (value) => String(value == null ? "" : value);
 
   function toast(message) {
     const node = $("#toast");
     node.textContent = message;
-    node.classList.remove("hidden");
-    window.clearTimeout(toast.timer);
-    toast.timer = window.setTimeout(() => node.classList.add("hidden"), 3200);
+    node.hidden = false;
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => { node.hidden = true; }, 3000);
   }
 
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
-    if (options.body && !(options.body instanceof FormData)) {
-      headers.set("Content-Type", "application/json");
-    }
+    if (options.body) headers.set("Content-Type", "application/json");
     const response = await fetch(path, {
-      ...options, headers, credentials: "same-origin", cache: "no-store",
+      ...options, headers, credentials: "same-origin", cache: "no-store"
     });
-    const text = await response.text();
+    const raw = await response.text();
     let data = {};
-    try { data = text ? JSON.parse(text) : {}; }
-    catch { data = { detail: "Invalid server response" }; }
+    try { data = raw ? JSON.parse(raw) : {}; } catch { data = {}; }
     if (!response.ok) {
-      const error = new Error(typeof data.detail === "string" ? data.detail : "Request failed (" + response.status + ")");
+      const error = new Error("Something went wrong. Please try again.");
       error.status = response.status;
       throw error;
     }
     return data;
   }
 
-  function showWorkspace(email) {
-    ownerEmail = email || "";
-    $("#user-email").textContent = ownerEmail;
-    $("#sidebar-owner").textContent = ownerEmail;
-    $("#auth-view").classList.add("hidden");
-    $("#app-view").classList.remove("hidden");
-    $("#connection").textContent = "PRIVATE · CLOUDFLARE ACCESS";
-    $("#logout").classList.add("hidden");
-    $("#new-recovery").classList.add("hidden");
-    document.querySelector('[data-tab="memory"]').classList.add("hidden");
-    $("#memory-tab").classList.add("hidden");
-    refreshTasks();
-    loadChatHistory();
+  function displayName(email) {
+    const local = (email || "").split("@")[0] || "Your account";
+    const words = local.replace(/[._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
+    if (!words.length) return "Your account";
+    return words.map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
   }
 
-  function showAccessError(message) {
-    $("#auth-view").classList.remove("hidden");
-    $("#app-view").classList.add("hidden");
-    $("#auth-view").innerHTML = '<div class="intro"><p class="eyebrow">PRIVATE AETHER WORKSPACE</p><h1>Access verification required.</h1><p class="muted" role="alert"></p><button id="retry-access" class="primary" type="button">Retry connection</button></div>';
-    $("#auth-view .muted").textContent = message;
-    $("#retry-access").addEventListener("click", () => window.location.reload());
-    $("#connection").textContent = "ACCESS CHECK";
+  function openDrawer() {
+    $("#chat-drawer").classList.add("open");
+    $("#chat-drawer").setAttribute("aria-hidden", "false");
+    $("#drawer-scrim").hidden = false;
+    requestAnimationFrame(() => $("#drawer-scrim").classList.add("visible"));
+    document.body.classList.add("drawer-open");
   }
 
-  function addText(parent, tag, className, value) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    node.textContent = value == null ? "" : String(value);
-    parent.append(node);
-    return node;
+  function closeDrawer() {
+    $("#chat-drawer").classList.remove("open");
+    $("#chat-drawer").setAttribute("aria-hidden", "true");
+    $("#drawer-scrim").classList.remove("visible");
+    window.setTimeout(() => { $("#drawer-scrim").hidden = true; }, 230);
+    document.body.classList.remove("drawer-open");
   }
 
-  function addChatMessage(role, value, pending = false) {
+  function emptyState() {
+    const empty = document.createElement("div");
+    empty.className = "empty-state";
+    const logo = document.createElement("span");
+    logo.className = "empty-logo";
+    logo.textContent = "A";
+    const heading = document.createElement("h1");
+    heading.textContent = "What can I help with?";
+    empty.append(logo, heading);
+    return empty;
+  }
+
+  function clearToNewChat() {
+    selectedTaskId = "";
+    $("#chat-messages").replaceChildren(emptyState());
+    $("#suggestion-chips").hidden = false;
+    $("#chat-message").value = "";
+    resizeComposer();
+    closeDrawer();
+    $("#chat-message").focus();
+  }
+
+  function addMessage(role, content, pending = false) {
     const list = $("#chat-messages");
-    const empty = list.querySelector(".chat-empty");
+    const empty = list.querySelector(".empty-state");
     if (empty) empty.remove();
-    const item = document.createElement("article");
-    item.className = "chat-message " + (role === "user" ? "user-message" : "assistant-message") + (pending ? " message-pending" : "");
-    addText(item, "div", "message-label", role === "user" ? "YOU" : "AETHER");
-    const body = addText(item, "div", "message-body", value);
-    list.append(item);
+    const article = document.createElement("article");
+    article.className = "chat-message " + (role === "user" ? "user-message" : "assistant-message") + (pending ? " message-pending" : "");
+    const label = document.createElement("div");
+    label.className = "message-label";
+    label.textContent = role === "user" ? "You" : "AETHER";
+    const body = document.createElement("div");
+    body.className = "message-body";
+    body.textContent = escapeText(content);
+    article.append(label, body);
+    list.append(article);
     list.scrollTop = list.scrollHeight;
-    return { item, body };
+    return { article, body };
   }
 
-  async function refreshTasks() {
-    const list = $("#task-list");
+  function groupKey(task) {
+    const raw = task.created_at || task.updated_at || task.createdAt || "";
+    const date = raw ? new Date(raw) : null;
+    if (!date || Number.isNaN(date.getTime())) return "Earlier";
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const itemDay = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const days = Math.floor((today - itemDay) / 86400000);
+    if (days <= 0) return "Today";
+    if (days <= 7) return "Previous 7 Days";
+    return "Earlier";
+  }
+
+  function renderHistory(items) {
+    const list = $("#conversation-list");
     list.replaceChildren();
+    const query = $("#history-search").value.trim().toLowerCase();
+    const filtered = items.filter(item => !query || (item.title || "").toLowerCase().includes(query));
+    if (!filtered.length) {
+      const empty = document.createElement("p");
+      empty.className = "history-empty";
+      empty.textContent = query ? "No matching chats." : "Your chats will appear here.";
+      list.append(empty);
+      return;
+    }
+    const groups = ["Today", "Previous 7 Days", "Earlier"];
+    groups.forEach(group => {
+      const groupItems = filtered.filter(item => groupKey(item) === group);
+      if (!groupItems.length) return;
+      const heading = document.createElement("div");
+      heading.className = "history-group";
+      heading.textContent = group;
+      list.append(heading);
+      groupItems.forEach(task => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "conversation-entry" + (task.task_id === selectedTaskId ? " selected" : "");
+        button.textContent = task.title || "New chat";
+        button.title = task.title || "New chat";
+        button.addEventListener("click", () => openConversation(task.task_id));
+        list.append(button);
+      });
+    });
+  }
+
+  async function refreshHistory() {
     try {
       const data = await api("/v1/tasks?limit=50&offset=0");
-      renderConversationList(data.items || []);
-      if (!data.items.length) {
-        addText(list, "p", "muted", "No tasks yet. Send a message to create the first one.");
-        return;
-      }
-      data.items.forEach((task) => {
-        const item = document.createElement("article");
-        item.className = "list-item";
-        const main = document.createElement("div");
-        main.className = "list-main";
-        addText(main, "div", "list-title", task.title);
-        addText(main, "div", "list-meta", task.status + " · " + task.data_class + " · v" + task.version);
-        addText(item, "span", "status", task.status.replaceAll("_", " "));
-        const actions = document.createElement("div");
-        actions.className = "item-actions";
-        const open = document.createElement("button");
-        open.type = "button";
-        open.className = "secondary";
-        open.textContent = "Open";
-        open.addEventListener("click", () => openTask(task.task_id));
-        actions.append(open);
-        item.append(main, actions);
-        list.append(item);
-      });
-      if (data.has_more) addText(list, "p", "muted small", "Showing the latest 50 tasks.");
-    } catch (error) {
-      addText(list, "p", "error", error.message);
+      conversations = Array.isArray(data.items) ? data.items : [];
+      renderHistory(conversations);
+    } catch {
+      $("#conversation-list").replaceChildren();
+      const empty = document.createElement("p");
+      empty.className = "history-empty";
+      empty.textContent = "Your chats couldn't be loaded. Try again shortly.";
+      $("#conversation-list").append(empty);
     }
   }
-
-
-  function renderConversationList(tasks) {
-    const list = $("#conversation-list");
-    if (!list) return;
-    list.replaceChildren();
-    if (!tasks.length) { addText(list, "p", "sidebar-empty", "Your conversations will appear here."); return; }
-    tasks.slice(0,30).forEach((task) => {
-      const button = document.createElement("button");
-      button.type = "button"; button.className = "conversation-entry";
-      button.textContent = task.title; button.title = task.title;
-      button.addEventListener("click", () => {
-        document.querySelectorAll(".conversation-entry").forEach((item) => item.classList.remove("selected"));
-        button.classList.add("selected"); openConversation(task.task_id);
-      });
-      list.append(button);
-    });
-  }
-
 
   async function openConversation(taskId) {
-    const list = $("#chat-messages");
-    list.replaceChildren();
-    addChatMessage("assistant", "Loading conversation…", true);
+    selectedTaskId = taskId;
+    closeDrawer();
+    $("#suggestion-chips").hidden = true;
+    $("#chat-messages").replaceChildren();
+    const pending = addMessage("assistant", "Opening your chat…", true);
     try {
       const task = await api("/v1/tasks/" + encodeURIComponent(taskId));
-      list.replaceChildren();
-      addChatMessage("user", task.title);
-      addChatMessage("assistant", "Task status: " + task.status.replaceAll("_", " ") + ".\n\nThis record is securely stored in your private workspace. The execution engine and AI inference are not enabled yet.");
-      if (task.events && task.events.length) {
-        const timeline = task.events.map((event) => event.to_status.replaceAll("_", " ") + " · " + new Date(event.occurred_at).toLocaleString()).join("\\n");
-        addChatMessage("assistant", "Activity history\\n" + timeline);
-      }
-      $("#chat-tab").classList.remove("hidden");
-      $("#tasks-tab").classList.add("hidden");
-      $("#open-controls").textContent = "⚙ Control center";
-    } catch (error) {
-      list.replaceChildren(); addChatMessage("assistant", "Could not open conversation: " + error.message);
+      $("#chat-messages").replaceChildren();
+      addMessage("user", task.title || "New chat");
+      const status = String(task.status || "").replaceAll("_", " ").toLowerCase();
+      let reply = "I’ve saved this message in your chat history.";
+      if (status === "completed") reply = "This item is complete.";
+      else if (status === "failed") reply = "This item couldn’t be completed.";
+      else if (status && status !== "queued") reply = "This item is " + status + ".";
+      addMessage("assistant", reply);
+      renderHistory(conversations);
+    } catch {
+      pending.body.textContent = "I couldn’t open this chat. Please try again.";
+      pending.article.classList.remove("message-pending");
     }
   }
 
-  async function loadChatHistory() {
-    const list = $("#chat-messages");
-    list.replaceChildren();
+  async function sendMessage(message) {
+    const send = $("#chat-send");
+    send.disabled = true;
+    addMessage("user", message);
+    const pending = addMessage("assistant", "Saving your message…", true);
+    $("#suggestion-chips").hidden = true;
     try {
-      const data = await api("/v1/tasks?limit=20&offset=0");
-      renderConversationList(data.items || []);
-      const tasks = (data.items || []).slice().reverse();
-      if (!tasks.length) {
-        const empty = document.createElement("div");
-        empty.className = "chat-empty";
-        addText(empty, "span", "chat-orb", "A");
-        addText(empty, "h3", "", "Your private workspace is ready.");
-        addText(empty, "p", "", "Send an instruction to save it as an encrypted task. Execution is not enabled yet.");
-        list.append(empty);
-        return;
-      }
-      tasks.forEach((task) => {
-        addChatMessage("user", task.title);
-        addChatMessage("assistant", "Task status: " + task.status.replaceAll("_", " ") + ". Task history is stored in your private D1 database.");
+      const task = await api("/v1/tasks", {
+        method: "POST",
+        body: JSON.stringify({ title: message.slice(0, 200), instruction: message, data_class: "confidential" })
       });
-    } catch (error) {
-      addChatMessage("assistant", "Chat history could not be loaded: " + error.message);
-    }
-  }
-
-  async function submitTask(title, instruction, dataClass, responseNode) {
-    const task = await api("/v1/tasks", {
-      method: "POST",
-      body: JSON.stringify({
-        title: title.slice(0, 200),
-        instruction: instruction || null,
-        data_class: dataClass || "confidential",
-      }),
-    });
-    if (responseNode) {
-      responseNode.textContent = instruction
-        ? "Instruction encrypted and saved. Execution is not enabled yet; this task is safely queued."
-        : "Task saved. Execution is not enabled yet.";
-      responseNode.parentElement.classList.remove("message-pending");
-    }
-    await refreshTasks();
-    return task;
-  }
-
-  $("#chat-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const message = String(form.get("message") || "").trim();
-    if (!message) return;
-    const button = $("#chat-send");
-    button.disabled = true;
-    addChatMessage("user", message);
-    const pending = addChatMessage("assistant", "Saving encrypted task…", true);
-    $("#chat-message").value = "";
-    try {
-      await submitTask(message, message, String(form.get("data_class")), pending.body);
-    } catch (error) {
-      pending.body.textContent = error.message;
-      pending.item.classList.remove("message-pending");
+      selectedTaskId = task.task_id || "";
+      pending.body.textContent = "I’ve saved your message. I’m not able to answer it just yet.";
+      pending.article.classList.remove("message-pending");
+      await refreshHistory();
+      renderHistory(conversations);
+    } catch {
+      pending.body.textContent = "I couldn’t save that message. Please try again.";
+      pending.article.classList.remove("message-pending");
     } finally {
-      button.disabled = false;
+      send.disabled = false;
       $("#chat-message").focus();
     }
-  });
-
-  $("#chat-message").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      $("#chat-form").requestSubmit();
-    }
-  });
-
-  $("#task-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const button = event.currentTarget.querySelector('button[type="submit"]');
-    button.disabled = true;
-    try {
-      await submitTask(
-        String(form.get("title")).trim(),
-        String(form.get("instruction") || "").trim(),
-        String(form.get("data_class")),
-      );
-      event.currentTarget.reset();
-      toast("Task saved.");
-    } catch (error) {
-      toast(error.message);
-    } finally {
-      button.disabled = false;
-    }
-  });
-
-  async function openTask(taskId) {
-    const panel = $("#task-detail");
-    panel.classList.remove("hidden");
-    panel.replaceChildren();
-    addText(panel, "p", "eyebrow", "TASK DETAIL");
-    try {
-      const task = await api("/v1/tasks/" + encodeURIComponent(taskId));
-      const heading = document.createElement("div");
-      heading.className = "section-head";
-      const details = document.createElement("div");
-      addText(details, "p", "eyebrow", task.status.toUpperCase());
-      addText(details, "h2", "", task.title);
-      addText(details, "p", "list-meta", task.task_id + " · " + task.data_class + " · version " + task.version);
-      heading.append(details);
-      panel.append(heading);
-      addText(panel, "h3", "", "Task history");
-      addText(panel, "pre", "", (task.events || []).map((item) =>
-        item.to_status + " · " + new Date(item.occurred_at).toLocaleString() +
-        (item.reason ? " · " + item.reason : "")
-      ).join("\n") || "No events");
-      addText(panel, "p", "muted small", "The task is persisted. The execution engine and model runtime are not deployed yet.");
-    } catch (error) {
-      addText(panel, "p", "error", error.message);
-    }
   }
 
-  $("#refresh-tasks").addEventListener("click", refreshTasks);
-  $("#new-chat").addEventListener("click", () => {
-    document.querySelectorAll(".conversation-entry").forEach((item) => item.classList.remove("selected"));
-    $("#chat-messages").replaceChildren();
-    const empty = document.createElement("div"); empty.className = "chat-empty";
-    addText(empty, "span", "chat-orb", "A"); addText(empty, "h3", "", "What can I help with?");
-    addText(empty, "p", "", "Messages are saved as private encrypted tasks. Execution is not enabled yet.");
-    $("#chat-messages").append(empty); $("#chat-message").focus();
-  });
-  $("#open-controls").addEventListener("click", () => {
-    const showingTasks = !$("#tasks-tab").classList.contains("hidden");
-    $("#tasks-tab").classList.toggle("hidden", !showingTasks);
-    $("#chat-tab").classList.toggle("hidden", showingTasks);
-    $("#open-controls").textContent = showingTasks ? "⚙ Control center" : "← Back to chat";
-    if (showingTasks) $("#chat-message").focus(); else refreshTasks();
-  });
-  document.querySelectorAll("[data-tab]").forEach((button) => {
-    button.addEventListener("click", () => {
-      document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item === button));
-      $("#chat-tab").classList.toggle("hidden", button.dataset.tab !== "chat");
-      $("#tasks-tab").classList.toggle("hidden", button.dataset.tab !== "tasks");
-      if (button.dataset.tab === "tasks") refreshTasks();
-    });
-  });
+  function resizeComposer() {
+    const field = $("#chat-message");
+    field.style.height = "auto";
+    field.style.height = Math.min(field.scrollHeight, 180) + "px";
+    $("#chat-send").hidden = !field.value.trim();
+    $("#voice-button").hidden = !!field.value.trim();
+  }
 
   async function start() {
     try {
       const identity = await api("/v1/me");
-      if (!identity.authenticated || !identity.email) throw new Error("Access identity was not verified.");
-      showWorkspace(identity.email);
-    } catch (error) {
-      showAccessError(error.status === 401
-        ? "Cloudflare Access did not provide a valid owner session. Reload this page to retry sign-in."
-        : error.message);
+      if (!identity.authenticated || !identity.email) throw new Error("not signed in");
+      ownerEmail = identity.email;
+      const name = displayName(ownerEmail);
+      $("#profile-name").textContent = name;
+      $("#profile-avatar").textContent = name.charAt(0).toUpperCase();
+      $("#auth-view").hidden = true;
+      $("#app-view").hidden = false;
+      await refreshHistory();
+    } catch {
+      $("#auth-view").replaceChildren();
+      const mark = document.createElement("span");
+      mark.className = "brand-mark auth-mark";
+      mark.textContent = "A";
+      const message = document.createElement("p");
+      message.textContent = "We couldn’t open your account. Please refresh and try again.";
+      const retry = document.createElement("button");
+      retry.className = "model-selector";
+      retry.type = "button";
+      retry.textContent = "Try again";
+      retry.addEventListener("click", () => window.location.reload());
+      $("#auth-view").append(mark, message, retry);
     }
   }
 
+  $("#open-drawer").addEventListener("click", openDrawer);
+  $("#close-drawer").addEventListener("click", closeDrawer);
+  $("#drawer-scrim").addEventListener("click", closeDrawer);
+  $("#header-new-chat").addEventListener("click", clearToNewChat);
+  $("#drawer-new-chat").addEventListener("click", clearToNewChat);
+  $("#history-search").addEventListener("input", () => renderHistory(conversations));
+  $("#chat-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const field = $("#chat-message");
+    const message = field.value.trim();
+    if (!message) return;
+    field.value = "";
+    resizeComposer();
+    sendMessage(message);
+  });
+  $("#chat-message").addEventListener("input", resizeComposer);
+  $("#chat-message").addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      $("#chat-form").requestSubmit();
+    }
+  });
+  document.querySelectorAll("[data-prompt]").forEach(button => {
+    button.addEventListener("click", () => {
+      $("#chat-message").value = button.dataset.prompt || "";
+      resizeComposer();
+      $("#chat-message").focus();
+    });
+  });
+  $("#model-selector").addEventListener("click", () => toast("AETHER 4o is selected."));
+  $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
+  $("#attachment-input").addEventListener("change", event => {
+    const files = Array.from(event.target.files || []);
+    if (files.length) toast("File attachments aren’t available yet.");
+    event.target.value = "";
+  });
+  $("#search-toggle").addEventListener("click", () => {
+    const button = $("#search-toggle");
+    const active = button.getAttribute("aria-pressed") !== "true";
+    button.setAttribute("aria-pressed", String(active));
+    toast(active ? "Search isn’t available yet." : "Search turned off.");
+  });
+  $("#voice-button").addEventListener("click", () => {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) { toast("Voice input isn’t available on this device."); return; }
+    const recognition = new SpeechRecognition();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = true;
+    recognition.onresult = event => {
+      let transcript = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) transcript += event.results[i][0].transcript;
+      $("#chat-message").value = transcript;
+      resizeComposer();
+    };
+    recognition.onerror = () => toast("Voice input couldn’t start. Please try again.");
+    recognition.start();
+  });
+  $("#chat-drawer").addEventListener("keydown", event => {
+    if (event.key === "Escape") closeDrawer();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeDrawer();
+  });
+  document.addEventListener("touchmove", event => {
+    if (!event.target.closest(".chat-messages,.conversation-list,.chat-composer textarea")) event.preventDefault();
+  }, { passive: false });
+  resizeComposer();
   start();
 })();
