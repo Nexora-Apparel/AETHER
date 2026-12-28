@@ -208,7 +208,7 @@ class D1TaskRunner:
                 "tools": tools,
                 "tool_choice": "auto",
                 "parallel_tool_calls": False,
-                "max_tokens": 256,
+                "max_tokens": MAX_OUTPUT_TOKENS,
                 "temperature": 0.3,
                 "chat_template_kwargs": {"enable_thinking": False},
             },
