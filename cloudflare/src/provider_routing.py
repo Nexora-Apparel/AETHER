@@ -10,9 +10,17 @@ CLOUDFLARE_CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 _ENGINEERING_INTENT = re.compile(
     r"\b(code|coding|program|debug|debugging|stack trace|traceback|compile|"
     r"refactor|implement|architecture|architect|repository|repo|pull request|"
-    r"deployment|deploy|api|database schema|migration|unit test|test suite|"
-    r"function|script|typescript|javascript|python|sql|html|css|kotlin|"
-    r"build an app|build a website|write code|fix this bug)\b",
+    r"deployment|deploy|database schema|migration|unit test|test suite|"
+    r"function|script|build an app|build a website|write code|fix this bug)\b",
+    re.IGNORECASE,
+)
+_TECHNICAL_STACK = re.compile(
+    r"\b(typescript|javascript|python|sql|html|css|kotlin|api)\b",
+    re.IGNORECASE,
+)
+_ENGINEERING_ACTION = re.compile(
+    r"\b(write|build|create|implement|fix|review|refactor|test|deploy|debug|"
+    r"generate|migrate|optimize|integrate)\b",
     re.IGNORECASE,
 )
 
@@ -28,7 +36,11 @@ def should_use_openrouter(mode: ProviderMode, message: str) -> bool:
         return False
     if mode == "openrouter":
         return True
-    return bool(_ENGINEERING_INTENT.search(message or ""))
+    text = message or ""
+    return bool(
+        _ENGINEERING_INTENT.search(text)
+        or (_TECHNICAL_STACK.search(text) and _ENGINEERING_ACTION.search(text))
+    )
 
 
 def cloudflare_model_for_mode(mode: ProviderMode, message: str) -> str:
