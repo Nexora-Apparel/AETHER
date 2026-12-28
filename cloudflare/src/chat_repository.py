@@ -120,6 +120,28 @@ class D1ChatRepository:
             })
         return result
 
+    async def delete_for_owner(self, conversation_id: str, owner_id: str) -> bool:
+        """Permanently delete one owner's chat and all chat-scoped content atomically."""
+        results = await self._db.batch([
+            (
+                "DELETE FROM conversation_messages WHERE conversation_id = ? AND owner_id = ?",
+                (conversation_id, owner_id),
+            ),
+            (
+                "DELETE FROM conversation_memory WHERE conversation_id = ? AND owner_id = ?",
+                (conversation_id, owner_id),
+            ),
+            (
+                "DELETE FROM conversations WHERE conversation_id = ? AND owner_id = ?",
+                (conversation_id, owner_id),
+            ),
+        ])
+        final = results[-1] if results else None
+        if isinstance(final, dict):
+            meta = final.get("meta", {})
+            return bool(meta.get("changes", 0)) if isinstance(meta, dict) else False
+        return False
+
     async def get_memory_for_owner(
         self, conversation_id: str, owner_id: str
     ) -> str | None:
