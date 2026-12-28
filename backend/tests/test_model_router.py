@@ -1,5 +1,7 @@
 import asyncio
+import tempfile
 import unittest
+from pathlib import Path
 
 from backend.app.models.contracts import (
     ModelCapabilities,
@@ -20,6 +22,7 @@ from backend.app.models.registry import (
     RoutingPolicy,
 )
 from backend.app.models.router import ModelRouter
+from backend.app.persistence.sqlite_quota import SQLiteQuotaLedger
 
 
 def verified_free_record(*, model_id="free-model", remaining=2, capabilities=None, **overrides):
@@ -272,6 +275,51 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
             registry.get("mock", "free-model").remaining_free_requests,
             0,
         )
+
+    async def test_live_quota_router_uses_persistent_shared_bucket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = SQLiteQuotaLedger(Path(directory) / "quota.sqlite3")
+            record = verified_free_record(
+                remaining=None,
+                quota_refresh_required=True,
+                quota_bucket="account-daily-free",
+            )
+            remote_remaining = [2]
+
+            class Provider:
+                provider_name = "mock"
+
+                def __init__(self):
+                    self.requests = []
+
+                async def health_check(self):
+                    return True
+
+                async def generate(self, model_request):
+                    self.requests.append(model_request)
+                    remote_remaining[0] -= 1
+                    return await MockModelProvider("persisted response").generate(model_request)
+
+            provider = Provider()
+
+            async def quota_source():
+                return remote_remaining[0]
+
+            router = ModelRouter(
+                ModelRegistry([record]),
+                {("mock", "free-model"): provider},
+                quota_sources={"mock": quota_source},
+                quota_ledger=ledger,
+            )
+            first = await router.generate(request())
+            second = await router.generate(request())
+            self.assertEqual(first.message.content[0].text, "persisted response")
+            self.assertEqual(second.message.content[0].text, "persisted response")
+            with self.assertRaises(ModelProviderError):
+                await router.generate(request())
+            self.assertEqual(len(provider.requests), 2)
+            state = ledger.state("mock", "account-daily-free")
+            self.assertEqual(state.available, 0)
 
     async def test_live_quota_model_fails_closed_without_quota_source(self):
         registry = ModelRegistry([

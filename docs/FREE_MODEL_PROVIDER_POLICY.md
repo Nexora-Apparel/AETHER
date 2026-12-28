@@ -15,6 +15,17 @@
 - The provider router uses an explicit `allow_free_fallback=True` request flag, a bounded number of fallback models, live free-quota refresh, and retryable-error-only failover. It never adds paid model IDs.
 - Remote OpenRouter routes accept public data only. Confidential conversations, personal data, credentials, and private repository content must not be sent through this route.
 
+## Durable quota ledger — implemented in the local worker
+
+- `backend/app/persistence/sqlite_quota.py` provides a provider-neutral SQLite ledger for quota snapshots, request reservations, settlement, reset boundaries, cooldowns, and allowlisted response rate-limit headers.
+- The worker reserves capacity transactionally before dispatch. Concurrent workers sharing the same local database cannot reserve beyond the observed remaining allowance.
+- Reservations survive process restarts. Successful or ambiguous dispatch outcomes consume capacity; only a known pre-dispatch failure may release a reservation. Unknown outcomes remain reserved.
+- New provider observations reconcile earlier reservations, but a newer timestamp alone cannot restore locally spent quota: lagging snapshots are clamped conservatively against outstanding reservations.
+- Quota observations expire after a bounded freshness window. Unknown, stale, exhausted, or reset-expired quota fails closed. A reset is never guessed; the adapter must provide an authoritative reset boundary before the ledger will accept rollover.
+- OpenRouter's three free model variants share the same account-level quota bucket. The local OpenRouter worker now uses this ledger in the same SQLite database as its task state.
+- This adapter is single-host SQLite. Multi-host deployments require a shared transactional quota store before horizontal scaling.
+- The ledger is implemented and wired; its new tests passed in GitHub Actions run 728. It does not yet make Groq eligible: Groq still needs a provider adapter that parses its model-specific headers, performs the initial authorized probe, and verifies account Free Plan/privacy gates.
+
 ## Groq — approved for gated Free Plan integration; not yet registered
 
 - Groq's official rate-limit documentation publishes model-specific RPM, RPD, TPM, and TPD limits. The exact limits vary by model and account and must not be copied into a global constant.

@@ -61,3 +61,18 @@ Implement the first real provider integration from the original free-LLM resourc
 - Groq's published model-specific rate-limit headers are useful for post-response reconciliation but do not provide a reliable preflight quota guarantee. Durable local reservation/cooldown state is still required before safe integration.
 - No proxy was installed or executed. No provider credentials were created or transmitted. No live inference or production deployment occurred.
 - Next: implement durable provider quota reservations and reconciliation; keep all unofficial hosted gateways disabled and local proxy adoption optional.
+
+
+## Durable quota ledger implementation — 2026-12-28
+
+- Branch: `agent/self-improve-durable-quota-ledger`, based on PR #1 head; production `main` remains untouched.
+- Added `backend/app/persistence/sqlite_quota.py` with atomic quota snapshots, durable reservations, settlement states, provider cooldowns, reset-boundary enforcement, freshness limits, and allowlisted provider rate-limit header persistence.
+- Added `backend/tests/test_sqlite_quota.py` covering unknown/stale quota, concurrent reservations, restart persistence, release/consume semantics, ambiguous dispatch, stale provider snapshots, reset boundaries, cooldowns, safe header filtering, and private database permissions.
+- Added shared quota-bucket metadata to model records. OpenRouter's three free variants now share the account-level `free_model_daily_requests` pool rather than each receiving a fictitious independent allowance.
+- Wired the OpenRouter worker to the persistent ledger in its existing SQLite database. Router dispatch reserves before inference and conservatively consumes the reservation after success or ambiguous provider errors.
+- A newer but lagging provider snapshot cannot restore locally spent requests; older reservations are reconciled against a conservative remaining count.
+- Reset rollover is not guessed. If a provider does not expose an authoritative reset boundary, the ledger cannot safely infer that a daily quota has replenished. OpenRouter's current quota endpoint integration supplies remaining count but not a reset timestamp; this limitation remains explicit.
+- This ledger is single-host SQLite. Multi-host worker deployment requires a shared transactional implementation.
+- No live provider request, API key, billing change, merge, or deployment was performed.
+- Verification: [GitHub Actions run 728 — success](https://github.com/Nexora-Apparel/AETHER/actions/runs/52351544401). 287 backend unit tests passed; all 56 Cloudflare D1 adapter tests passed; Python compilation, PWA asset check, package build, launcher/Codespaces syntax, and JavaScript checks passed. The temporary main-targeted verification PR #3 was closed unmerged; implementation remains in stacked PR #2.
+- Next: run CI, fix any failures, then implement Groq's opt-in Free Plan adapter only after the durable ledger passes and the account/privacy gates are independently confirmed.

@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 from collections.abc import Awaitable, Callable
 from typing import Mapping
+from datetime import datetime, timezone
 
 from .contracts import (
     ImagePart,
@@ -18,6 +19,9 @@ from .contracts import (
     validate_request_shape,
 )
 from .registry import DataClass, ModelRecord, ModelRegistry, RoutingPolicy
+from backend.app.persistence.sqlite_quota import (
+    QuotaUnavailable, ReservationStatus, SQLiteQuotaLedger,
+)
 
 
 class ModelRouter:
@@ -39,10 +43,12 @@ class ModelRouter:
         policy: RoutingPolicy | None = None,
         quota_sources: Mapping[str, Callable[[], Awaitable[int]]] | None = None,
         max_fallbacks: int = 3,
+        quota_ledger: SQLiteQuotaLedger | None = None,
     ) -> None:
         if isinstance(max_fallbacks, bool) or not isinstance(max_fallbacks, int) or max_fallbacks < 0:
             raise ValueError("max_fallbacks must be a non-negative integer")
         self._max_fallbacks = max_fallbacks
+        self._quota_ledger = quota_ledger
         self._registry = registry
         self._providers = {
             (provider.casefold(), model_id.casefold()): adapter
@@ -179,12 +185,50 @@ class ModelRouter:
                         self._registry.refresh_free_quota(
                             record.provider, record.model_id, live_remaining
                         )
-                        reserved = self._registry.reserve_request(
-                            record.provider, record.model_id
-                        )
-                        if reserved is None:
-                            continue
-                        return await self._dispatch(record, adapter, request)
+                        reservation = None
+                        if self._quota_ledger is not None:
+                            quota_key = record.quota_bucket or record.model_id
+                            observed_at = datetime.now(timezone.utc)
+                            try:
+                                self._quota_ledger.observe(
+                                    record.provider, quota_key, live_remaining,
+                                    observed_at=observed_at,
+                                )
+                                reservation = self._quota_ledger.reserve(
+                                    record.provider, quota_key, now=observed_at
+                                )
+                            except QuotaUnavailable:
+                                if fallback_allowed:
+                                    continue
+                                raise ModelProviderError(
+                                    ProviderErrorKind.UNAVAILABLE,
+                                    "durable free quota is unknown, stale, exhausted, or cooling down",
+                                    retryable=False,
+                                ) from None
+                        else:
+                            reserved = self._registry.reserve_request(
+                                record.provider, record.model_id
+                            )
+                            if reserved is None:
+                                continue
+                        try:
+                            response = await self._dispatch(record, adapter, request)
+                        except BaseException:
+                            # Once dispatch begins, an interrupted/ambiguous outcome
+                            # consumes the reservation conservatively. Cancellation
+                            # leaves the reservation active if settlement cannot run.
+                            if reservation is not None:
+                                self._quota_ledger.settle(
+                                    reservation.reservation_id,
+                                    ReservationStatus.CONSUMED,
+                                )
+                            raise
+                        if reservation is not None:
+                            self._quota_ledger.settle(
+                                reservation.reservation_id,
+                                ReservationStatus.CONSUMED,
+                            )
+                        return response
                 reserved = self._registry.reserve_request(
                     record.provider, record.model_id
                 )
