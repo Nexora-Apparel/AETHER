@@ -9,6 +9,9 @@ ACCESS_TEAM_DOMAIN = "https://long-dust-07c9.cloudflareaccess.com"
 ACCESS_AUD = "7c9eef1422d8f68e47e98e6241a40793db774819573b673d7bf1ec90132a4b5a"
 ACCESS_OWNER_EMAIL = "humphrery87@gmail.com"
 
+[[ai]]
+binding = "AI"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
