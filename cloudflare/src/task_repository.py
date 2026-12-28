@@ -16,8 +16,12 @@ from uuid import uuid4
 from backend.app.tasks.state import (
     TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
 )
-from .crypto import encrypt_task_input
-from .d1 import D1Database
+try:
+    from .crypto import encrypt_task_input
+    from .d1 import D1Database
+except ImportError:  # Cloudflare Worker loads src modules from the entrypoint directory.
+    from crypto import encrypt_task_input
+    from d1 import D1Database
 
 
 class TaskLeaseError(RuntimeError):
