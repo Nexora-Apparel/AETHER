@@ -29,6 +29,25 @@ class SQLiteQuotaLedgerTests(unittest.TestCase):
             reset_at=kwargs.get("reset_at"),
         )
 
+    def test_only_allowlisted_provider_rate_headers_are_persisted(self):
+        state = self.ledger.observe(
+            "groq", "model-a", 5, observed_at=self.now,
+            observed_headers={
+                "x-ratelimit-remaining-requests": "5",
+                "x-ratelimit-reset-requests": "2s",
+                "Authorization": "Bearer do-not-store",
+                "Set-Cookie": "session=secret",
+            },
+        )
+        self.assertEqual(
+            dict(state.observed_headers),
+            {
+                "x-ratelimit-remaining-requests": "5",
+                "x-ratelimit-reset-requests": "2s",
+            },
+        )
+        self.assertNotIn("Authorization", dict(state.observed_headers))
+
     def test_unknown_quota_fails_closed(self):
         with self.assertRaises(QuotaUnavailable):
             self.ledger.reserve("groq", "model-a", now=self.now)
