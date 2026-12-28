@@ -130,13 +130,27 @@
       heading.textContent = group;
       list.append(heading);
       groupItems.forEach(task => {
+        const row = document.createElement("div");
+        row.className = "conversation-row";
         const button = document.createElement("button");
         button.type = "button";
         button.className = "conversation-entry" + (task.conversation_id === selectedTaskId ? " selected" : "");
         button.textContent = task.title || "New chat";
         button.title = task.title || "New chat";
         button.addEventListener("click", () => openConversation(task.conversation_id));
-        list.append(button);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "conversation-delete";
+        remove.textContent = "×";
+        remove.title = "Delete chat";
+        remove.setAttribute("aria-label", "Delete chat: " + (task.title || "New chat"));
+        remove.addEventListener("click", event => {
+          event.preventDefault();
+          event.stopPropagation();
+          deleteConversation(task.conversation_id, task.title || "New chat");
+        });
+        row.append(button, remove);
+        list.append(row);
       });
     });
   }
@@ -152,6 +166,25 @@
       empty.className = "history-empty";
       empty.textContent = "Your chats couldn't be loaded. Try again shortly.";
       $("#conversation-list").append(empty);
+    }
+  }
+
+  async function deleteConversation(conversationId, title) {
+    const confirmed = window.confirm(
+      "Delete ‘" + title + "’? Its messages and chat-specific summary will be permanently deleted. Your saved cross-chat memory will remain."
+    );
+    if (!confirmed) return;
+    try {
+      await api("/v1/conversations/" + encodeURIComponent(conversationId), { method: "DELETE" });
+      if (selectedTaskId === conversationId) {
+        selectedTaskId = "";
+        $("#chat-messages").replaceChildren(emptyState());
+        $("#suggestion-chips").hidden = false;
+      }
+      await refreshHistory();
+      toast("Chat deleted.");
+    } catch {
+      toast("This chat couldn’t be deleted. Please try again.");
     }
   }
 
