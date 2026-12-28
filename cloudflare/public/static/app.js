@@ -4,6 +4,9 @@
   let ownerEmail = "";
   let conversations = [];
   let selectedTaskId = "";
+  let activeModelDriver = "cloudflare";
+  let puterModel = "anthropic/claude-sonnet-5-6";
+  let clientHistory = [];
   let toastTimer = 0;
   const escapeText = (value) => String(value == null ? "" : value);
 
@@ -69,6 +72,7 @@
 
   function clearToNewChat() {
     selectedTaskId = "";
+    clientHistory = [];
     $("#chat-messages").replaceChildren(emptyState());
     $("#suggestion-chips").hidden = false;
     $("#chat-message").value = "";
@@ -226,12 +230,20 @@
     try {
       const data = await api("/v1/conversations/" + encodeURIComponent(conversationId));
       $("#chat-messages").replaceChildren();
+      clientHistory = (data.messages || []).filter(item => item.role === "user" || item.role === "assistant").map(item => ({ role: item.role, content: item.content }));
       (data.messages || []).forEach(item => addMessage(item.role, item.content));
       renderHistory(conversations);
     } catch {
       pending.body.textContent = "I couldn’t open this chat. Please try again.";
       pending.article.classList.remove("message-pending");
     }
+  }
+
+  function extractPuterText(response) {
+    const content = response && response.message ? response.message.content : null;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) return content.map(part => part && typeof part.text === "string" ? part.text : "").filter(Boolean).join("\n");
+    return "";
   }
 
   async function sendMessage(message) {
@@ -241,19 +253,27 @@
     const pending = addMessage("assistant", "Thinking…", true);
     $("#suggestion-chips").hidden = true;
     try {
-      const result = await api("/v1/chat", {
-        method: "POST",
-        body: JSON.stringify({ message, conversation_id: selectedTaskId || null })
-      });
-      selectedTaskId = result.conversation_id || selectedTaskId;
-      pending.body.textContent = result.answer;
+      let answer = "";
+      if (activeModelDriver === "puter") {
+        if (!window.puter || !window.puter.ai || typeof window.puter.ai.chat !== "function") throw new Error("Puter.js did not load");
+        clientHistory.push({ role: "user", content: message });
+        const response = await window.puter.ai.chat([{ role: "system", content: "You are AETHER, a helpful personal assistant. Use the supplied conversation for continuity. Do not claim actions you did not perform." }, ...clientHistory.slice(-32)], { model: puterModel });
+        answer = extractPuterText(response).trim();
+        if (!answer) throw new Error("Puter returned an empty response");
+        clientHistory.push({ role: "assistant", content: answer });
+      } else {
+        const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
+        selectedTaskId = result.conversation_id || selectedTaskId;
+        answer = result.answer;
+        clientHistory.push({ role: "user", content: message }, { role: "assistant", content: answer });
+        await refreshHistory();
+        renderHistory(conversations);
+      }
+      pending.body.textContent = answer;
       pending.article.classList.remove("message-pending");
-      await refreshHistory();
-      renderHistory(conversations);
     } catch (error) {
-      pending.body.textContent = error.status === 429
-        ? "We’ve reached today’s message limit. Please try again tomorrow."
-        : "AETHER couldn’t answer just now. Please try again shortly.";
+      if (activeModelDriver === "puter" && clientHistory.length && clientHistory[clientHistory.length - 1].role === "user") clientHistory.pop();
+      pending.body.textContent = error.status === 429 ? "We’ve reached today’s message limit. Please try again tomorrow." : activeModelDriver === "puter" ? "Puter could not answer. Check your Puter sign-in, account allowance and connection, then retry." : "AETHER couldn’t answer just now. Please try again shortly.";
       pending.article.classList.remove("message-pending");
     } finally {
       send.disabled = false;
@@ -362,7 +382,24 @@
       $("#chat-message").focus();
     });
   });
-  $("#model-selector").addEventListener("click", () => toast("AETHER is using its GLM-4.7 Flash model."));
+  $("#model-selector").addEventListener("click", () => {
+    const defaultChoice = activeModelDriver === "cloudflare" ? "0" : (puterModel.includes("opus") ? "2" : "1");
+    const choice = window.prompt("Choose AETHER model driver:\n0 — Cloudflare Workers AI (default)\n1 — Claude Sonnet via Puter.js\n2 — Claude Opus via Puter.js", defaultChoice);
+    if (choice === null) return;
+    if (choice.trim() === "0") {
+      if (activeModelDriver === "puter") { selectedTaskId = ""; clientHistory = []; }
+      activeModelDriver = "cloudflare";
+      $("#model-selector").textContent = "AETHER · Cloudflare ⌄";
+      toast("Cloudflare Workers AI selected. New messages use encrypted server-side chat history.");
+      return;
+    }
+    if (choice.trim() !== "1" && choice.trim() !== "2") { toast("Choose 0, 1 or 2."); return; }
+    if (!window.confirm("Puter.js sends this chat to Puter and uses your own Puter account allowance. Paid overage may be offered if you exceed the free allowance. These browser-only turns are not saved in AETHER encrypted D1 history. Continue?")) return;
+    activeModelDriver = "puter";
+    puterModel = choice.trim() === "2" ? "anthropic/claude-opus-5-6" : "anthropic/claude-sonnet-5-6";
+    $("#model-selector").textContent = choice.trim() === "2" ? "AETHER · Claude Opus ⌄" : "AETHER · Claude Sonnet ⌄";
+    toast("Puter selected. Sign in when prompted; this chat stays in this browser session only.");
+  });
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
   $("#attachment-input").addEventListener("change", event => {
     const files = Array.from(event.target.files || []);
