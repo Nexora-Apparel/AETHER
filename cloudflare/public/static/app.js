@@ -191,6 +191,7 @@
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = navigator.language || "en-US";
     utterance.rate = 1;
+    if (resumeListening) voiceSpeaking = true;
     utterance.onstart = () => {
       voiceSpeaking = true;
       if (voiceActive) {
@@ -283,6 +284,7 @@
     $("#voice-overlay").classList.remove("speaking");
     $("#voice-transcript").textContent = "Speak naturally. AETHER will listen and reply aloud.";
     $("#voice-mute").textContent = "Pause listening";
+    $("#voice-close").focus();
     if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
       setVoiceStatus("This browser does not provide SpeechRecognition.");
       return;
@@ -304,6 +306,7 @@
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     $("#voice-overlay").hidden = true;
     $("#voice-overlay").classList.remove("listening", "speaking");
+    $("#voice-button").focus();
   }
 
   function addResponseActions(article, content) {
@@ -962,7 +965,10 @@
     if (event.key === "Escape") closeDrawer();
   });
   document.addEventListener("keydown", event => {
-    if (event.key === "Escape") closeDrawer();
+    if (event.key === "Escape") {
+      if (voiceActive) endVoiceMode();
+      else closeDrawer();
+    }
   });
   document.addEventListener("touchmove", event => {
     if (!event.target.closest(".chat-messages,.conversation-list,.chat-composer textarea")) event.preventDefault();
