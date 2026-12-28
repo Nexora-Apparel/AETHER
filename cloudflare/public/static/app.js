@@ -170,7 +170,8 @@
         remove.type = "button";
         remove.className = "conversation-delete";
         remove.textContent = "×";
-        remove.title = "Delete chat";\n        remove.hidden = true;
+        remove.title = "Delete chat";
+        remove.hidden = true;
         remove.setAttribute("aria-label", "Delete chat: " + (task.title || "New chat"));
         remove.addEventListener("click", event => {
           event.preventDefault();
