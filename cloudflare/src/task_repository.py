@@ -171,6 +171,27 @@ class D1TaskRepository:
             key_b64=encryption_key, owner_id=owner_id, task_id=task_id,
         )
 
+    async def reserve_scheduled_slot(
+        self, *, max_per_day: int = 5, now: datetime | None = None
+    ) -> bool:
+        """Atomically reserve one conservative scheduled task slot for a UTC day."""
+        if isinstance(max_per_day, bool) or not isinstance(max_per_day, int) or not 1 <= max_per_day <= 5:
+            raise ValueError("max_per_day must be between 1 and 5")
+        current = now or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        budget_day = current.astimezone(timezone.utc).date().isoformat()
+        results = await self._db.batch([
+            ("""INSERT INTO scheduled_task_budget (budget_day, tasks_started, updated_at)
+                VALUES (?, 1, ?)
+                ON CONFLICT(budget_day) DO UPDATE SET
+                  tasks_started = scheduled_task_budget.tasks_started + 1,
+                  updated_at = excluded.updated_at
+                WHERE scheduled_task_budget.tasks_started < ?""",
+             (budget_day, current.astimezone(timezone.utc).isoformat(), max_per_day)),
+        ])
+        return bool(results and self._changes(results[0]) == 1)
+
     async def save_result(
         self, task_id: str, result: str, *, owner_id: str, encryption_key: str
     ) -> None:
