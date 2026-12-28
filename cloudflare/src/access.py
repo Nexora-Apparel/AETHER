@@ -96,12 +96,17 @@ async def _load_jwks(issuer: str) -> dict[str, Any]:
         return cached[1]
 
     from js import fetch
-    from pyodide.ffi import to_py
 
     response = await fetch(issuer.rstrip("/") + "/cdn-cgi/access/certs")
     if not response.ok:
         raise AccessIdentityError("Could not retrieve Access signing keys")
-    document = to_py(await response.json())
+    # Parse response text with Python's JSON decoder to avoid JS proxy
+    # conversion failures when handling Response.json() in the Worker runtime.
+    raw_document = await response.text()
+    try:
+        document = json.loads(str(raw_document))
+    except (TypeError, ValueError):
+        raise AccessIdentityError("Access signing-key response is not valid JSON") from None
     if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
         raise AccessIdentityError("Access signing-key response is invalid")
     _JWKS_CACHE[issuer] = (time.time() + 600, document)
