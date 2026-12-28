@@ -95,3 +95,5 @@ Implement the first real provider integration from the original free-LLM resourc
 - Next: run the full Python checks, fix failures, then update the production deployment workflow or document the exact owner-operated D1 migration step without triggering a deployment.
 
 - Added atomic daily budget reservations to the D1 task repository. The runner reserves a slot before model execution and releases the lease without changing task status when the daily cap is exhausted. Failed resource attempts still consume a slot conservatively; this cap is a local safety guard, not a guarantee of Workers AI neuron quota.
+
+- Tightened GET /v1/tasks/{task_id}/result so stored output is withheld until the task status is succeeded; this prevents a lease-lost or partial result from appearing as completed work.
