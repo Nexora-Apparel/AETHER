@@ -32,7 +32,7 @@ async def health():
     try:
         migration = await D1Database(env.AETHER_DB).fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0008_task_results",),
+            ("0007_personal_memory",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
@@ -724,8 +724,16 @@ class Default(WorkerEntrypoint):
             print("AETHER scheduled worker deferred: required binding unavailable")
             return
         try:
+            database = D1Database(runtime_env.AETHER_DB)
+            migration = await database.fetch_one(
+                "SELECT version FROM schema_migrations WHERE version = ?",
+                ("0008_task_results",),
+            )
+            if migration is None:
+                print("AETHER scheduled worker deferred: task result migration is not applied")
+                return
             runner = D1TaskRunner(
-                D1TaskRepository(D1Database(runtime_env.AETHER_DB)),
+                D1TaskRepository(database),
                 ai_binding,
                 encryption_key,
             )
