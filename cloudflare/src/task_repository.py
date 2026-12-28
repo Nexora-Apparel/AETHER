@@ -1,21 +1,39 @@
-"""Async D1 task repository for the Cloudflare Worker runtime.
+"""Async D1 task repository for Cloudflare Workers.
 
-D1 batch() is used for atomic multi-statement writes. SQLite repositories remain
-the local development implementation; this adapter never opens local files.
+All multi-row lifecycle writes use D1 batch transactions. Lease secrets are
+returned once to the claimant; only SHA-256 digests are persisted.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import hashlib
+import hmac
+import secrets
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
 from backend.app.tasks.state import (
-    TaskEvent,
-    TaskRecord,
-    TaskStatus,
-    TaskVersionConflict,
+    TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
 )
 from .d1 import D1Database
+
+
+class TaskLeaseError(RuntimeError):
+    """A worker does not hold a live lease for the requested task."""
+
+
+class TaskCapacityExceeded(RuntimeError):
+    """Reserved for parity with the local repository's queue limits."""
+
+
+@dataclass(frozen=True, slots=True)
+class TaskLeaseClaim:
+    task: TaskRecord
+    owner_id: str
+    worker_id: str
+    token: str
+    expires_at: datetime
 
 
 class D1TaskRepository:
@@ -23,11 +41,34 @@ class D1TaskRepository:
         self._db = database
 
     @staticmethod
+    def _now(value: datetime | None) -> datetime:
+        current = value or datetime.now(timezone.utc)
+        if current.tzinfo is None or current.utcoffset() is None:
+            raise ValueError("now must be timezone-aware")
+        return current.astimezone(timezone.utc)
+
+    @staticmethod
+    def _digest(token: str) -> str:
+        if not isinstance(token, str) or not token:
+            raise ValueError("lease token must not be empty")
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _changes(result: Any) -> int:
+        if isinstance(result, dict):
+            meta = result.get("meta") or {}
+            return int(meta.get("changes", 0))
+        meta = getattr(result, "meta", None)
+        if meta is not None:
+            meta = meta.to_py() if callable(getattr(meta, "to_py", None)) else meta
+            return int(meta.get("changes", 0))
+        return 0
+
+    @staticmethod
     def _record(row: dict[str, Any], event_rows: list[dict[str, Any]]) -> TaskRecord:
         events = tuple(
             TaskEvent(
-                event_id=str(item["event_id"]),
-                task_id=str(item["task_id"]),
+                event_id=str(item["event_id"]), task_id=str(item["task_id"]),
                 from_status=TaskStatus(item["from_status"]) if item["from_status"] else None,
                 to_status=TaskStatus(item["to_status"]),
                 occurred_at=datetime.fromisoformat(str(item["occurred_at"])),
@@ -36,73 +77,52 @@ class D1TaskRepository:
             for item in event_rows
         )
         return TaskRecord(
-            task_id=str(row["task_id"]),
-            title=str(row["title"]),
-            data_class=str(row["data_class"]),
-            status=TaskStatus(row["status"]),
+            task_id=str(row["task_id"]), title=str(row["title"]),
+            data_class=str(row["data_class"]), status=TaskStatus(row["status"]),
             version=int(row["version"]),
             created_at=datetime.fromisoformat(str(row["created_at"])),
-            updated_at=datetime.fromisoformat(str(row["updated_at"])),
-            events=events,
+            updated_at=datetime.fromisoformat(str(row["updated_at"])), events=events,
         )
 
     @staticmethod
     def _event_params(event: TaskEvent) -> tuple[Any, ...]:
         return (
-            event.event_id,
-            event.task_id,
+            event.event_id, event.task_id,
             event.from_status.value if event.from_status else None,
-            event.to_status.value,
-            event.occurred_at.isoformat(),
-            event.reason,
+            event.to_status.value, event.occurred_at.isoformat(), event.reason,
         )
 
     async def _events(self, task_id: str) -> list[dict[str, Any]]:
         return await self._db.fetch_all(
             """SELECT event_id, task_id, from_status, to_status, occurred_at, reason
-               FROM task_events WHERE task_id = ?
-               ORDER BY occurred_at, event_id""",
+               FROM task_events WHERE task_id = ? ORDER BY occurred_at, event_id""",
             (task_id,),
         )
 
     async def create(
-        self,
-        title: str,
-        *,
-        owner_id: str,
-        data_class: str = "confidential",
+        self, title: str, *, owner_id: str, data_class: str = "confidential",
         initial_status: TaskStatus = TaskStatus.QUEUED,
     ) -> TaskRecord:
         if not isinstance(owner_id, str) or not owner_id.strip():
             raise ValueError("owner_id must not be empty")
         task = TaskRecord.create(title, data_class=data_class, initial_status=initial_status)
         await self._db.batch([
-            (
-                """INSERT INTO tasks
-                   (task_id, owner_id, title, data_class, status, version, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    task.task_id, owner_id, task.title, task.data_class, task.status.value,
-                    task.version, task.created_at.isoformat(), task.updated_at.isoformat(),
-                ),
-            ),
-            (
-                """INSERT INTO task_events
-                   (event_id, task_id, from_status, to_status, occurred_at, reason)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                self._event_params(task.events[0]),
-            ),
+            ("""INSERT INTO tasks
+                (task_id, owner_id, title, data_class, status, version, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+             (task.task_id, owner_id, task.title, task.data_class, task.status.value,
+              task.version, task.created_at.isoformat(), task.updated_at.isoformat())),
+            ("""INSERT INTO task_events
+                (event_id, task_id, from_status, to_status, occurred_at, reason)
+                VALUES (?, ?, ?, ?, ?, ?)""", self._event_params(task.events[0])),
         ])
         return task
 
     async def get(self, task_id: str, *, owner_id: str) -> TaskRecord | None:
         row = await self._db.fetch_one(
-            "SELECT * FROM tasks WHERE task_id = ? AND owner_id = ?",
-            (task_id, owner_id),
+            "SELECT * FROM tasks WHERE task_id = ? AND owner_id = ?", (task_id, owner_id)
         )
-        if row is None:
-            return None
-        return self._record(row, await self._events(task_id))
+        return None if row is None else self._record(row, await self._events(task_id))
 
     async def list_for_owner(
         self, *, owner_id: str, limit: int = 50, offset: int = 0
@@ -116,61 +136,193 @@ class D1TaskRepository:
                ORDER BY updated_at DESC, task_id DESC LIMIT ? OFFSET ?""",
             (owner_id, limit, offset),
         )
-        records = []
-        for row in rows:
-            records.append(self._record(row, await self._events(str(row["task_id"]))))
-        return tuple(records)
+        return tuple(
+            self._record(row, await self._events(str(row["task_id"]))) for row in rows
+        )
 
     async def transition(
-        self,
-        task_id: str,
-        target: TaskStatus,
-        *,
-        owner_id: str,
-        expected_version: int,
-        reason: str | None = None,
+        self, task_id: str, target: TaskStatus, *, owner_id: str,
+        expected_version: int, reason: str | None = None,
     ) -> TaskRecord | None:
         current = await self.get(task_id, owner_id=owner_id)
         if current is None:
             return None
-        updated = current.transition(
-            target, expected_version=expected_version, reason=reason
-        )
-        results = await self._db.batch([
-            (
-                """UPDATE tasks SET status = ?, version = ?, updated_at = ?
-                   WHERE task_id = ? AND owner_id = ? AND version = ?""",
-                (
-                    updated.status.value, updated.version, updated.updated_at.isoformat(),
-                    task_id, owner_id, expected_version,
-                ),
-            ),
-            (
-                """INSERT INTO task_events
-                   (event_id, task_id, from_status, to_status, occurred_at, reason)
-                   SELECT ?, ?, ?, ?, ?, ? FROM tasks
-                   WHERE task_id = ? AND owner_id = ? AND version = ?""",
-                self._event_params(updated.events[-1])
-                + (task_id, owner_id, updated.version),
-            ),
-        ])
-        changes = 0
-        if results:
-            first = results[0]
-            if isinstance(first, dict):
-                meta = first.get("meta") or {}
-                changes = int(meta.get("changes", 0))
-            else:
-                meta = getattr(first, "meta", None)
-                if meta is not None:
-                    meta = meta.to_py() if callable(getattr(meta, "to_py", None)) else meta
-                    changes = int(meta.get("changes", 0))
-        if changes != 1:
-            raise TaskVersionConflict("task changed during transition")
-        if target in {
-            TaskStatus.SUCCEEDED, TaskStatus.FAILED, TaskStatus.CANCELLED,
-            TaskStatus.WAITING_FOR_APPROVAL, TaskStatus.WAITING_FOR_RESOURCE,
-            TaskStatus.PAUSED,
+        updated = current.transition(target, expected_version=expected_version, reason=reason)
+        statements = [
+            ("""UPDATE tasks SET status = ?, version = ?, updated_at = ?
+                WHERE task_id = ? AND owner_id = ? AND version = ?""",
+             (updated.status.value, updated.version, updated.updated_at.isoformat(),
+              task_id, owner_id, expected_version)),
+            ("""INSERT INTO task_events
+                (event_id, task_id, from_status, to_status, occurred_at, reason)
+                SELECT ?, ?, ?, ?, ?, ? FROM tasks
+                WHERE task_id = ? AND owner_id = ? AND version = ?""",
+             self._event_params(updated.events[-1]) + (task_id, owner_id, updated.version)),
+        ]
+        if target in TERMINAL_STATUSES or target in {
+            TaskStatus.WAITING_FOR_APPROVAL, TaskStatus.WAITING_FOR_RESOURCE, TaskStatus.PAUSED,
         }:
-            await self._db.execute("DELETE FROM task_leases WHERE task_id = ?", (task_id,))
+            statements.append(("DELETE FROM task_leases WHERE task_id = ?", (task_id,)))
+        results = await self._db.batch(statements)
+        if not results or self._changes(results[0]) != 1:
+            raise TaskVersionConflict("task changed during transition")
+        return updated
+
+    async def claim_next(
+        self, worker_id: str, *, lease_ttl: timedelta = timedelta(minutes=2),
+        now: datetime | None = None,
+    ) -> TaskLeaseClaim | None:
+        if not isinstance(worker_id, str) or not worker_id.strip():
+            raise ValueError("worker_id must not be empty")
+        if lease_ttl.total_seconds() <= 0:
+            raise ValueError("lease_ttl must be positive")
+        current = self._now(now)
+        expiry = current + lease_ttl
+        stamp = current.isoformat()
+        token = secrets.token_urlsafe(32)
+        digest = self._digest(token)
+        # The lease upsert is the arbitration point. D1 batch serializes this
+        # statement with the following status/event updates, preventing two
+        # workers from acquiring the same unexpired lease.
+        statements: list[tuple[str, tuple[Any, ...]]] = [
+            ("""INSERT INTO task_leases (task_id, worker_id, token_digest, expires_at)
+                SELECT task_id, ?, ?, ? FROM tasks
+                WHERE task_id = (
+                  SELECT t.task_id FROM tasks t
+                  LEFT JOIN task_leases l ON l.task_id = t.task_id
+                  WHERE t.status IN (?, ?, ?)
+                    AND (l.task_id IS NULL OR l.expires_at <= ?)
+                  ORDER BY t.created_at, t.task_id LIMIT 1
+                )
+                ON CONFLICT(task_id) DO UPDATE SET
+                  worker_id = excluded.worker_id,
+                  token_digest = excluded.token_digest,
+                  expires_at = excluded.expires_at
+                WHERE task_leases.expires_at <= ?""",
+             (worker_id, digest, expiry.isoformat(), TaskStatus.QUEUED.value,
+              TaskStatus.PLANNING.value, TaskStatus.RUNNING.value, stamp, stamp)),
+        ]
+        task_subquery = "SELECT task_id FROM task_leases WHERE worker_id = ? AND token_digest = ?"
+        # queued -> planning
+        statements.extend([
+            (f"""UPDATE tasks SET status = ?, version = version + 1, updated_at = ?
+                 WHERE task_id = ({task_subquery}) AND status = ?""",
+             (TaskStatus.PLANNING.value, stamp, worker_id, digest, TaskStatus.QUEUED.value)),
+            (f"""INSERT INTO task_events
+                 (event_id, task_id, from_status, to_status, occurred_at, reason)
+                 SELECT ?, task_id, ?, ?, ?, ? FROM tasks
+                 WHERE task_id = ({task_subquery}) AND status = ?
+                   AND updated_at = ?""",
+             (str(uuid4()), TaskStatus.QUEUED.value, TaskStatus.PLANNING.value, stamp,
+              "claimed by worker", worker_id, digest, TaskStatus.PLANNING.value, stamp)),
+            # expired running task -> paused -> planning, preserving recovery history
+            (f"""UPDATE tasks SET status = ?, version = version + 1, updated_at = ?
+                 WHERE task_id = ({task_subquery}) AND status = ?""",
+             (TaskStatus.PAUSED.value, stamp, worker_id, digest, TaskStatus.RUNNING.value)),
+            (f"""INSERT INTO task_events
+                 (event_id, task_id, from_status, to_status, occurred_at, reason)
+                 SELECT ?, task_id, ?, ?, ?, ? FROM tasks
+                 WHERE task_id = ({task_subquery}) AND status = ? AND updated_at = ?""",
+             (str(uuid4()), TaskStatus.RUNNING.value, TaskStatus.PAUSED.value, stamp,
+              "worker lease expired; execution requires recovery", worker_id, digest,
+              TaskStatus.PAUSED.value, stamp)),
+            (f"""UPDATE tasks SET status = ?, version = version + 1, updated_at = ?
+                 WHERE task_id = ({task_subquery}) AND status = ?""",
+             (TaskStatus.PLANNING.value, stamp, worker_id, digest, TaskStatus.PAUSED.value)),
+            (f"""INSERT INTO task_events
+                 (event_id, task_id, from_status, to_status, occurred_at, reason)
+                 SELECT ?, task_id, ?, ?, ?, ? FROM tasks
+                 WHERE task_id = ({task_subquery}) AND status = ? AND updated_at = ?""",
+             (str(uuid4()), TaskStatus.PAUSED.value, TaskStatus.PLANNING.value, stamp,
+              "reclaimed by worker after lease expiry", worker_id, digest,
+              TaskStatus.PLANNING.value, stamp)),
+        ])
+        await self._db.batch(statements)
+        lease = await self._db.fetch_one(
+            "SELECT task_id, expires_at FROM task_leases WHERE worker_id = ? AND token_digest = ?",
+            (worker_id, digest),
+        )
+        if lease is None:
+            return None
+        row = await self._db.fetch_one(
+            "SELECT * FROM tasks WHERE task_id = ?", (lease["task_id"],)
+        )
+        if row is None:
+            await self.release_claim(str(lease["task_id"]), worker_id, token)
+            return None
+        task = self._record(row, await self._events(str(lease["task_id"])))
+        return TaskLeaseClaim(
+            task=task, owner_id=str(row["owner_id"]), worker_id=worker_id,
+            token=token, expires_at=datetime.fromisoformat(str(lease["expires_at"])),
+        )
+
+    async def heartbeat(
+        self, task_id: str, worker_id: str, token: str, *,
+        lease_ttl: timedelta = timedelta(minutes=2), now: datetime | None = None,
+    ) -> datetime | None:
+        if lease_ttl.total_seconds() <= 0:
+            raise ValueError("lease_ttl must be positive")
+        current = self._now(now)
+        expiry = current + lease_ttl
+        result = await self._db.execute(
+            """UPDATE task_leases SET expires_at = ?
+               WHERE task_id = ? AND worker_id = ? AND token_digest = ? AND expires_at > ?""",
+            (expiry.isoformat(), task_id, worker_id, self._digest(token), current.isoformat()),
+        )
+        return expiry if self._changes(result) == 1 else None
+
+    async def release_claim(self, task_id: str, worker_id: str, token: str) -> bool:
+        result = await self._db.execute(
+            "DELETE FROM task_leases WHERE task_id = ? AND worker_id = ? AND token_digest = ?",
+            (task_id, worker_id, self._digest(token)),
+        )
+        return self._changes(result) == 1
+
+    async def transition_claimed(
+        self, task_id: str, target: TaskStatus, *, owner_id: str, worker_id: str,
+        token: str, expected_version: int, reason: str | None = None,
+        now: datetime | None = None,
+    ) -> TaskRecord | None:
+        current_time = self._now(now)
+        digest = self._digest(token)
+        lease = await self._db.fetch_one(
+            """SELECT token_digest, expires_at FROM task_leases
+               WHERE task_id = ? AND worker_id = ?""", (task_id, worker_id),
+        )
+        if (lease is None or current_time >= datetime.fromisoformat(str(lease["expires_at"]))
+                or not hmac.compare_digest(str(lease["token_digest"]), digest)):
+            raise TaskLeaseError("worker does not hold a valid task lease")
+        current = await self.get(task_id, owner_id=owner_id)
+        if current is None:
+            return None
+        updated = current.transition(target, expected_version=expected_version, reason=reason)
+        # Lease predicates are repeated in the write itself to close the
+        # validation/write race. The event is inserted only if that update won.
+        guard = """EXISTS (SELECT 1 FROM task_leases
+                   WHERE task_id = ? AND worker_id = ? AND token_digest = ? AND expires_at > ?)"""
+        statements: list[tuple[str, tuple[Any, ...]]] = [
+            (f"""UPDATE tasks SET status = ?, version = ?, updated_at = ?
+                 WHERE task_id = ? AND owner_id = ? AND version = ? AND {guard}""",
+             (updated.status.value, updated.version, updated.updated_at.isoformat(),
+              task_id, owner_id, expected_version, task_id, worker_id, digest,
+              current_time.isoformat())),
+            (f"""INSERT INTO task_events
+                 (event_id, task_id, from_status, to_status, occurred_at, reason)
+                 SELECT ?, ?, ?, ?, ?, ? FROM tasks
+                 WHERE task_id = ? AND owner_id = ? AND version = ?
+                   AND {guard}""",
+             self._event_params(updated.events[-1])
+             + (task_id, owner_id, updated.version, task_id, worker_id, digest,
+                current_time.isoformat())),
+        ]
+        if target in TERMINAL_STATUSES or target in {
+            TaskStatus.WAITING_FOR_APPROVAL, TaskStatus.WAITING_FOR_RESOURCE, TaskStatus.PAUSED,
+        }:
+            statements.append((
+                f"DELETE FROM task_leases WHERE task_id = ? AND worker_id = ? AND token_digest = ?",
+                (task_id, worker_id, digest),
+            ))
+        results = await self._db.batch(statements)
+        if not results or self._changes(results[0]) != 1:
+            raise TaskVersionConflict("task changed or lease expired during transition")
         return updated
