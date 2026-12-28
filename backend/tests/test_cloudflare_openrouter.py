@@ -78,7 +78,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer secret")
         self.assertEqual(transport.calls[0][1]["HTTP-Referer"], "https://workers.dev")
         self.assertEqual(transport.calls[0][1]["X-Title"], "AETHER")
-        self.assertEqual(database.used["2026-12-28"], 3)
+        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 3)
 
     async def test_429_stops_openrouter_attempts_for_immediate_cloudflare_fallback(self):
         database = FakeD1()
@@ -87,7 +87,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         result = await provider.complete([{"role": "user", "content": "hi"}], [])
         self.assertIsNone(result)
         self.assertEqual(len(transport.calls), 1)
-        self.assertEqual(database.used["2026-12-28"], 1)
+        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 1)
 
     async def test_d1_cap_exhaustion_makes_no_provider_request(self):
         database = FakeD1()
