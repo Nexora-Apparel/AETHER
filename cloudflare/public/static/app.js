@@ -255,8 +255,11 @@
     $("#chat-messages").append(empty); $("#chat-message").focus();
   });
   $("#open-controls").addEventListener("click", () => {
-    document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item.dataset.tab === "tasks"));
-    $("#chat-tab").classList.add("hidden"); $("#tasks-tab").classList.remove("hidden"); refreshTasks();
+    const showingTasks = !$("#tasks-tab").classList.contains("hidden");
+    $("#tasks-tab").classList.toggle("hidden", !showingTasks);
+    $("#chat-tab").classList.toggle("hidden", showingTasks);
+    $("#open-controls").textContent = showingTasks ? "⚙ Control center" : "← Back to chat";
+    if (showingTasks) $("#chat-message").focus(); else refreshTasks();
   });
   document.querySelectorAll("[data-tab]").forEach((button) => {
     button.addEventListener("click", () => {
