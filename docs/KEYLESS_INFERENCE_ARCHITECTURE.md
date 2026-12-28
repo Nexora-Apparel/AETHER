@@ -9,17 +9,21 @@ The Cloudflare runtime uses the native Workers AI binding configured in cloudfla
 binding = "AI"
 ```
 
-Interactive server-side chat and scheduled background tasks call env.AI. The current server-side default remains @cf/zai-org/glm-4.7-flash. No OpenRouter, Gemini, Groq, NVIDIA or Pollinations generation API key is required by this Cloudflare runtime. The encryption key used to protect D1 conversation/task data and Cloudflare Access identity configuration are security secrets, not model-provider API keys, and remain required.
+The web/PWA interactive default is Claude Opus 5.5 through the official Puter.js v2 browser SDK. Claude Sonnet 5.5 is the faster Claude tier. The model selector starts on Opus and allows an explicit switch to Sonnet or Cloudflare Workers AI. Puter.js runs in the active browser session; it is not available to headless scheduled jobs.
+
+Cloudflare Workers AI using `@cf/zai-org/glm-4.7-flash` has two roles only:
+- Automatic per-turn fallback when the browser cannot load/use Puter Claude or the Claude request fails.
+- Headless inference for the 15-minute Cloudflare Cron task runner.
+
+The Cloudflare chat API remains available to the PWA as the fallback path. The Cron runner continues using native `env.AI`. No external model-provider API key is required by these Cloudflare paths. Cloudflare Access identity configuration, D1, and `AETHER_ENCRYPTION_KEY` remain necessary security/runtime configuration.
 
 ## Model and zero-cost policy
 
-Do not select @cf/qwen/qwen2.5-coder-32b-instruct or @cf/meta/llama-3.3-70b-instruct-fp8-fast as automatic defaults. Cloudflare currently publishes token-based pricing for both; a native binding removes credential management, not usage charges. The daily 10,000-Neuron free allocation is shared usage, not an unlimited per-model allowance. Keep the existing GLM-4.7 Flash path and fail closed when Workers AI reports quota exhaustion. Never retry another model after the daily account quota is spent.
+Puter follows a user-pays account model. Claude default does not mean unlimited or guaranteed-free inference: each user consumes their own Puter allowance and may be offered paid overage. The PWA must disclose that messages/context are sent to Puter and that Claude browser-session turns are not saved in AETHER encrypted D1 history before the first Claude request. Consent refusal must stop the request without silently sending it to another provider. If an actual Claude request fails after consent, the current turn may fall back to Cloudflare and the UI must identify that fallback.
 
-## Optional Puter.js browser driver
+Cloudflare currently publishes a shared 10,000-Neuron/day free allocation; excess usage requires a paid Workers plan. This is a hard ceiling, not unlimited inference. GLM-4.7 Flash can consume the daily allocation quickly. Keep the fallback/headless path bounded and fail closed when Workers AI quota is exhausted. Do not silently switch to paid models or retry after the account-level free quota is spent. Qwen2.5 Coder 32B and Llama 3.3 70B are not automatic defaults because their published pricing is token-based.
 
-The PWA loads the official Puter.js v2 SDK and includes the required Powered by Puter attribution. The model IDs use the documented `claude-sonnet-5-5` and `claude-opus-5-5` identifiers. The user may explicitly choose Claude Sonnet 5.5 or Opus 5.5 from the model selector. This path runs only in the browser and does not require an AETHER-held API key. It invokes Puter's user-pays account model; each user is responsible for their own allowance and any overage they authorize. It requires explicit confirmation before chat content is sent to Puter. It does not silently fall back from Cloudflare to Puter. Browser-only turns remain in the current page session and are not stored in AETHER encrypted D1 history.
-
-Switching back to Cloudflare starts a fresh server-persisted conversation to avoid mixing unsaved browser-only turns with D1 history.
+The browser Claude path is the interactive engine for ordinary conversation, planning, and coding prompts in the PWA. The Cloudflare Cron runner remains the only headless model execution path in this deployment.
 
 ## Pollinations status
 
