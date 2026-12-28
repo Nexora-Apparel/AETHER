@@ -155,22 +155,16 @@
     }
   }
 
-  async function openConversation(taskId) {
-    selectedTaskId = taskId;
+  async function openConversation(conversationId) {
+    selectedTaskId = conversationId;
     closeDrawer();
     $("#suggestion-chips").hidden = true;
     $("#chat-messages").replaceChildren();
     const pending = addMessage("assistant", "Opening your chat…", true);
     try {
-      const task = await api("/v1/tasks/" + encodeURIComponent(taskId));
+      const data = await api("/v1/conversations/" + encodeURIComponent(conversationId));
       $("#chat-messages").replaceChildren();
-      addMessage("user", task.title || "New chat");
-      const status = String(task.status || "").replaceAll("_", " ").toLowerCase();
-      let reply = "Yes, I’m here and ready! What can I help you with today?";
-      if (status === "completed") reply = "This item is complete.";
-      else if (status === "failed") reply = "This item couldn’t be completed.";
-      else if (status && status !== "queued") reply = "This item is " + status + ".";
-      addMessage("assistant", reply);
+      (data.messages || []).forEach(item => addMessage(item.role, item.content));
       renderHistory(conversations);
     } catch {
       pending.body.textContent = "I couldn’t open this chat. Please try again.";
@@ -182,20 +176,22 @@
     const send = $("#chat-send");
     send.disabled = true;
     addMessage("user", message);
-    const pending = addMessage("assistant", "Saving your message…", true);
+    const pending = addMessage("assistant", "Thinking…", true);
     $("#suggestion-chips").hidden = true;
     try {
-      const task = await api("/v1/tasks", {
+      const result = await api("/v1/chat", {
         method: "POST",
-        body: JSON.stringify({ title: message.slice(0, 200), instruction: message, data_class: "confidential" })
+        body: JSON.stringify({ message, conversation_id: selectedTaskId || null })
       });
-      selectedTaskId = task.task_id || "";
-      pending.body.textContent = "Yes, I’m here and ready! What can I help you with today?";
+      selectedTaskId = result.conversation_id || selectedTaskId;
+      pending.body.textContent = result.answer;
       pending.article.classList.remove("message-pending");
       await refreshHistory();
       renderHistory(conversations);
-    } catch {
-      pending.body.textContent = "I couldn’t save that message. Please try again.";
+    } catch (error) {
+      pending.body.textContent = error.status === 429
+        ? "We’ve reached today’s message limit. Please try again tomorrow."
+        : "AETHER couldn’t answer just now. Please try again shortly.";
       pending.article.classList.remove("message-pending");
     } finally {
       send.disabled = false;
