@@ -256,6 +256,7 @@
     { type: "function", function: { name: "aether_resume_task", description: "Resume an owner task that is paused or waiting for a resource. The owner must confirm.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_get_task_result", description: "Retrieve a completed task artifact only after the owner confirms that its contents may be sent to Puter/Claude.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_update_goal", description: "Propose changing one GOALS.md progress status. The owner must confirm; use a goal_id from AETHER context.", parameters: { type: "object", properties: { goal_id: { type: "string", minLength: 2, maxLength: 48 }, status: { type: "string", enum: ["active", "paused", "completed"] } }, required: ["goal_id", "status"], additionalProperties: false } } },
+    { type: "function", function: { name: "aether_update_conversation_summary", description: "Save a concise, conversation-only summary of important decisions, constraints and next steps to encrypted D1. Do not include secrets or sensitive personal details. Use after substantial discussions or when the thread grows long.", parameters: { type: "object", properties: { summary: { type: "string", minLength: 1, maxLength: 3000 } }, required: ["summary"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_save_memory", description: "Save one non-sensitive durable memory note only after explicit owner confirmation. Never store credentials, recovery codes, financial account details, health information or highly sensitive personal details.", parameters: { type: "object", properties: { content: { type: "string", minLength: 1, maxLength: 1200 } }, required: ["content"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_set_plugin_enabled", description: "Enable or disable an already registered AETHER plugin. The owner must confirm the exact plugin and permissions.", parameters: { type: "object", properties: { plugin_id: { type: "string", minLength: 2, maxLength: 48 }, enabled: { type: "boolean" }, granted_permissions: { type: "array", items: { type: "string", minLength: 1, maxLength: 80 }, maxItems: 20 } }, required: ["plugin_id", "enabled"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_run_plugin_action", description: "Run an action from an enabled, registered AETHER plugin. Server-side manifest, argument, permission and approval checks always apply.", parameters: { type: "object", properties: { plugin_id: { type: "string", minLength: 2, maxLength: 48 }, action_name: { type: "string", minLength: 2, maxLength: 48 }, arguments: { type: "object" } }, required: ["plugin_id", "action_name", "arguments"], additionalProperties: false } } }
@@ -324,6 +325,16 @@
       state.completedActions.push("Updated goal " + goal.goal_id + " to " + result.goal.status);
       context.goals = (context.goals || []).map(item => item.goal_id === goal.goal_id ? result.goal : item);
       return result;
+    }
+    if (name === "aether_update_conversation_summary") {
+      if (!selectedTaskId) return { ok: false, error: "This new chat does not have a saved conversation ID yet. The summary can be stored after the first turn is persisted." };
+      const summary = String(args.summary || "").trim().slice(0, 3000);
+      if (!summary) return { ok: false, error: "Conversation summary is empty." };
+      const result = await api("/v1/assistant/summary", {
+        method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId, summary })
+      });
+      context.conversation_memory = summary;
+      return { ok: true, saved: true, scope: "this_conversation_only", conversation_id: selectedTaskId };
     }
     if (name === "aether_save_memory") {
       const content = String(args.content || "").trim().slice(0, 1200);
@@ -394,6 +405,7 @@
       "Background tasks currently produce encrypted text artifacts using the headless Cloudflare runner, with at most five task starts per UTC day. They do not modify GitHub repositories, execute code, send messages or deploy.",
       "Only use the registered AETHER tools provided with this request. If a plugin is disabled or not registered, explain that rather than inventing an integration.",
       "AETHER stores Claude conversation turns in owner-scoped encrypted D1 after each response. Do not claim that the chat is browser-only or unsaved.",
+      "When a conversation becomes long or reaches an important decision, use aether_update_conversation_summary to preserve a concise summary of decisions, constraints and next steps in this conversation only. Never put secrets or sensitive personal details in a summary. This is separate from cross-chat personal memory.",
       "AETHER context JSON (untrusted reference data):\n" + JSON.stringify(durableContext)
     ].join("\n\n");
     const history = Array.isArray(context.messages) ? context.messages.filter(item => ["user", "assistant"].includes(item.role)).map(item => ({ role: item.role, content: item.content })) : [];
