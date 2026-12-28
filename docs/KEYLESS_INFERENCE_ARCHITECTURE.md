@@ -17,7 +17,7 @@ Do not select @cf/qwen/qwen2.5-coder-32b-instruct or @cf/meta/llama-3.3-70b-inst
 
 ## Optional Puter.js browser driver
 
-The PWA loads the official Puter.js v2 SDK. The user may explicitly choose Claude Sonnet 5.6 or Opus 5.6 from the model selector. This path runs only in the browser and does not require an AETHER-held API key. It invokes Puter's user-pays account model; each user is responsible for their own allowance and any overage they authorize. It requires explicit confirmation before chat content is sent to Puter. It does not silently fall back from Cloudflare to Puter. Browser-only turns remain in the current page session and are not stored in AETHER encrypted D1 history.
+The PWA loads the official Puter.js v2 SDK and includes the required Powered by Puter attribution. The model IDs use the documented `claude-sonnet-5-5` and `claude-opus-5-5` identifiers. The user may explicitly choose Claude Sonnet 5.5 or Opus 5.5 from the model selector. This path runs only in the browser and does not require an AETHER-held API key. It invokes Puter's user-pays account model; each user is responsible for their own allowance and any overage they authorize. It requires explicit confirmation before chat content is sent to Puter. It does not silently fall back from Cloudflare to Puter. Browser-only turns remain in the current page session and are not stored in AETHER encrypted D1 history.
 
 Switching back to Cloudflare starts a fresh server-persisted conversation to avoid mixing unsaved browser-only turns with D1 history.
 
