@@ -814,6 +814,7 @@ async def assistant_context(
                 "background_task_output": "encrypted_text_artifact_only",
                 "repository_code_execution": False,
                 "external_side_effects": False,
+                "scheduled_task_starts_per_utc_day": 5,
             },
         }
     except HTTPException:
