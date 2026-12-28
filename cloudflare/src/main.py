@@ -1,5 +1,6 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import Response
 from workers import asgi, env
 
 from src.access import AccessIdentityError, verify_access_jwt
@@ -66,6 +67,26 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
         "created_at": owner.created_at,
         "last_seen_at": owner.last_seen_at,
     }
+
+
+@app.api_route("/{asset_path:path}", methods=["GET", "HEAD", "OPTIONS"])
+async def serve_frontend(asset_path: str, request: Request):
+    """Serve the PWA through the Workers Static Assets binding."""
+    runtime_env = request.scope.get("env")
+    assets = runtime_env.get("ASSETS") if isinstance(runtime_env, dict) else getattr(runtime_env, "ASSETS", None)
+    if assets is None:
+        raise HTTPException(status_code=404, detail="Frontend asset not found")
+    asset_url = "https://assets.local/" + asset_path
+    try:
+        asset_response = await assets.fetch(asset_url)
+        body = await asset_response.bytes()
+    except Exception:
+        raise HTTPException(status_code=404, detail="Frontend asset not found") from None
+    content_type = asset_response.headers.get("content-type")
+    headers = {"cache-control": "public, max-age=300"}
+    if content_type:
+        headers["content-type"] = content_type
+    return Response(content=body, status_code=asset_response.status, headers=headers)
 
 
 Default = asgi.entrypoint(app)
