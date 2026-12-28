@@ -28,7 +28,13 @@
       </div>
     </section>
 
-    <section id="app-view" class="hidden">
+    <section id="app-view" class="hidden app-shell">
+      <aside class="chat-sidebar" aria-label="Chat navigation">
+        <div class="sidebar-top"><span class="sidebar-brand"><span class="brand-mark">A</span> AETHER</span><button id="new-chat" class="new-chat" type="button">＋ New chat</button></div>
+        <p class="sidebar-label">RECENT</p><div id="conversation-list" class="conversation-list"><p class="sidebar-empty">Your conversations will appear here.</p></div>
+        <div class="sidebar-bottom"><button id="open-controls" class="sidebar-action" type="button">⚙ Control center</button><span class="sidebar-owner" id="sidebar-owner"></span></div>
+      </aside>
+      <div class="chat-main">
       <div class="welcome-row">
         <div><p class="eyebrow">AETHER WORKSPACE</p><h1>Control center</h1><p class="muted">Tasks, approvals and memory — stored on your configured backend.</p></div>
         <span id="user-email" class="user-chip"></span>
@@ -110,6 +116,7 @@
         <div class="section-head"><div><p class="eyebrow">STORED RECORDS</p><h2>Your memory</h2></div><button id="refresh-memory" class="secondary compact" type="button">Refresh</button></div>
         <div id="memory-list" class="stack-list"><p class="muted">No memory loaded.</p></div>
       </section>
+      </div>
     </section>
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </main>
