@@ -6,10 +6,10 @@ This registry is a reference list, not a promise that every third-party endpoint
 |---|---|---|
 | OpenRouter free model catalogue | https://openrouter.ai | Only models explicitly marked `:free` may be routed. Provider congestion and rate limits are expected. |
 | Free Claude Code local router | https://github.com | Generic GitHub root supplied; exact repository has not been pinned. Not an inference endpoint. |
-| MNFST Awesome Free LLM APIs | https://github.com | Generic GitHub root supplied; exact repository has not been pinned. |
+| MNFST Awesome Free LLM APIs | https://github.com/mnfst/awesome-free-llm-apis | Community-maintained directory; provider limits and free tiers must be rechecked at source. |
 | Open Free LLM API Directory | https://github.com | Generic GitHub root supplied; exact repository has not been pinned. |
-| Cheahjs Free LLM API Resources | https://github.com | Generic GitHub root supplied; exact repository has not been pinned. |
-| CYBIRD-D Free LLM API Provider List | https://github.com | Generic GitHub root supplied; exact repository has not been pinned. |
+| Cheahjs Free LLM API Resources | https://github.com/cheahjs/free-llm-api-resources | Community-maintained directory; provider limits and free tiers must be rechecked at source. |
+| CYBIRD-D Free LLM API Provider List | https://github.com/CYBIRD-D/FREE-LLM-API-Provider | Community-maintained directory; provider limits and free tiers must be rechecked at source. |
 
 ## Production routing policy
 
