@@ -62,6 +62,59 @@ class PluginExecutionContext:
     approval_granted: bool = False
 
 
+def _matches_type(value: Any, expected: str) -> bool:
+    if expected == "object":
+        return isinstance(value, Mapping)
+    if expected == "array":
+        return isinstance(value, (list, tuple))
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "null":
+        return value is None
+    return False
+
+
+def _validate_value(value: Any, schema: Mapping[str, Any], path: str) -> None:
+    expected = schema.get("type")
+    if expected and not _matches_type(value, str(expected)):
+        raise PluginInputError("invalid plugin argument type")
+    choices = schema.get("enum")
+    if choices is not None and value not in choices:
+        raise PluginInputError("plugin argument is not an allowed value")
+    if isinstance(value, str):
+        if len(value) < int(schema.get("minLength", 0)) or len(value) > int(schema.get("maxLength", 16000)):
+            raise PluginInputError("plugin string argument is outside allowed length")
+    if isinstance(value, (list, tuple)):
+        if len(value) > int(schema.get("maxItems", 100)):
+            raise PluginInputError("plugin array argument contains too many items")
+        item_schema = schema.get("items")
+        if isinstance(item_schema, Mapping):
+            for item in value:
+                _validate_value(item, item_schema, path)
+    if isinstance(value, Mapping):
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        if not isinstance(properties, Mapping) or not isinstance(required, (list, tuple)):
+            raise PluginInputError("invalid registered plugin schema")
+        if any(name not in value for name in required):
+            raise PluginInputError("required plugin argument is missing")
+        for name, item in value.items():
+            child_schema = properties.get(name)
+            if child_schema is None:
+                if schema.get("additionalProperties", False) is not True:
+                    raise PluginInputError("unknown plugin argument")
+                continue
+            if not isinstance(child_schema, Mapping):
+                raise PluginInputError("invalid registered plugin schema")
+            _validate_value(item, child_schema, path)
+
+
 class PluginRegistry:
     """In-process allowlist of explicitly registered plugin handlers."""
 
@@ -120,6 +173,7 @@ class PluginRegistry:
             raise PluginApprovalRequired("this action requires owner approval")
         if not isinstance(arguments, Mapping):
             raise PluginInputError("plugin arguments must be an object")
+        _validate_value(arguments, action.input_schema, "arguments")
         handler = self._handlers[(plugin_id, action_name)]
         result = await handler(arguments)
         if not isinstance(result, Mapping):
