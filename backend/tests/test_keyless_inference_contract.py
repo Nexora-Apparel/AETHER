@@ -27,8 +27,9 @@ def test_puter_driver_is_opt_in_and_discloses_user_pays_and_non_persistence():
     html = (ROOT / "cloudflare/public/index.html").read_text()
     script = (ROOT / "cloudflare/public/static/app.js").read_text()
     assert "https://js.puter.com/v2/" in html
-    assert "anthropic/claude-sonnet-5-6" in script
-    assert "anthropic/claude-opus-5-6" in script
+    assert "claude-sonnet-5-5" in script
+    assert "claude-opus-5-5" in script
+    assert "Powered by Puter" in html
     assert "Puter.js sends this chat to Puter" in script
     assert "not saved in AETHER encrypted D1 history" in script
 
