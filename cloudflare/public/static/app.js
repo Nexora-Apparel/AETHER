@@ -39,7 +39,16 @@
     let data = {};
     try { data = raw ? JSON.parse(raw) : {}; } catch { data = {}; }
     if (!response.ok) {
-      const error = new Error("Something went wrong. Please try again.");
+      const serverDetail = [401, 403, 422, 503].includes(response.status)
+        && typeof data.detail === "string" ? data.detail.trim() : "";
+      const statusMessage = {
+        401: "AETHER sign-in could not be verified. Refresh the page to renew Cloudflare Access.",
+        403: "This account is not authorized to access AETHER.",
+        422: "The message is invalid or exceeds AETHER's 8,000-character limit.",
+        429: "AETHER has reached a usage limit. Please retry later.",
+        503: "AETHER is temporarily unavailable. The failure has been recorded for diagnosis."
+      };
+      const error = new Error(serverDetail || statusMessage[response.status] || "AETHER request failed (HTTP " + response.status + ").");
       error.status = response.status;
       throw error;
     }
@@ -773,7 +782,13 @@
         send.disabled = false;
         return;
       }
-      pending.body.textContent = error.status === 429 ? "We’ve reached today’s message limit. Please try again tomorrow." : activeModelDriver === "puter" ? "Puter or AETHER context is unavailable. Check your Puter sign-in and connection, then retry." : "AETHER couldn’t answer just now. Please try again shortly.";
+      pending.body.textContent = error.status === 429
+        ? "AETHER has reached a usage limit. Please retry later."
+        : activeModelDriver === "puter"
+          ? "Puter or AETHER context is unavailable. Check your Puter sign-in and connection, then retry."
+          : error.status && error.message
+            ? error.message
+            : "AETHER couldn’t answer just now. Please try again shortly.";
       pending.article.classList.remove("message-pending");
     } finally {
       isGenerating = false;
