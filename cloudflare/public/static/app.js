@@ -483,6 +483,7 @@
   async function requestClaude(messages, context, state) {
     const options = { model: puterModel, tools: AETHER_TOOLS, toolChoice: "auto", parallelToolCalls: false, normalize: true };
     let response = await window.puter.ai.chat(messages, options);
+    if (state.signal?.aborted) throw new DOMException("Stopped", "AbortError");
     let callsUsed = 0;
     for (let round = 0; round < 4; round++) {
       const assistantMessage = response && response.message;
@@ -490,6 +491,7 @@
       if (!calls.length) break;
       messages.push(assistantMessage);
       for (const call of calls) {
+        if (state.signal?.aborted) throw new DOMException("Stopped", "AbortError");
         if (callsUsed >= 6) {
           messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: false, error: "AETHER reached its per-turn tool-call limit." }) });
           continue;
@@ -497,6 +499,7 @@
         callsUsed += 1;
         let toolResult;
         try {
+          if (state.signal?.aborted) throw new DOMException("Stopped", "AbortError");
           const fn = call.function || {};
           const args = typeof fn.arguments === "string" ? JSON.parse(fn.arguments || "{}") : (fn.arguments || {});
           toolResult = await dispatchAetherTool(fn.name, args, context, state);
@@ -538,7 +541,7 @@
         let context = await api("/v1/assistant/context", {
           method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null, message })
         });
-        const state = { changed: false, completedActions: [] };
+        const state = { changed: false, completedActions: [], signal: activeAbortController.signal };
         try {
           if (!window.puter || !window.puter.ai || typeof window.puter.ai.chat !== "function") throw new Error("Puter.js did not load");
           const messages = buildClaudeMessages(context, message);
