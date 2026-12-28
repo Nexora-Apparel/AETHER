@@ -31,3 +31,5 @@
 .code-block-header{height:36px;display:flex;align-items:center;justify-content:space-between;padding:0 11px;background:#242424;color:#aaa;font-size:11px}
 .code-block-header button{padding:5px 8px;border:0;border-radius:6px;background:#383838;color:#ddd;font-size:11px}
 .code-block pre{max-width:100%;overflow:auto;margin:0;padding:13px;color:#e5e5e5;font:12px/1.55 ui-monospace,SFMono-Regular,monospace;white-space:pre}
+
+.response-action{filter:grayscale(1);opacity:.78}.response-action:hover,.response-action.active{filter:grayscale(0);opacity:1}
