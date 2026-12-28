@@ -65,12 +65,15 @@ class FakeTaskRepository:
 
 
 class FakeAI:
-    def __init__(self, content="Completed report draft"):
+    def __init__(self, content="Completed report draft", responses=None):
         self.content = content
+        self.responses = list(responses or [])
         self.calls = []
 
     async def run(self, model, payload):
         self.calls.append((model, payload))
+        if self.responses:
+            return self.responses.pop(0)
         return {"choices": [{"message": {"content": self.content}}]}
 
 
@@ -108,6 +111,36 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Never claim", system_prompt)
         self.assertIn("external action", system_prompt)
         self.assertIn("Prepare a concise project report", payload["messages"][1]["content"])
+
+    async def test_registered_calculator_runs_once_then_model_finishes_artifact(self):
+        tool_response = {
+            "choices": [{
+                "message": {
+                    "tool_calls": [{
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "calculator_calculate",
+                            "arguments": "{\\"expression\\":\\"(19 * 8) + 4\\"}",
+                        },
+                    }],
+                },
+            }],
+        }
+        final_response = {
+            "choices": [{"message": {"content": "The calculated result is 156."}}],
+        }
+        repository = FakeTaskRepository(instruction="Calculate (19 * 8) + 4")
+        ai = FakeAI(responses=[tool_response, final_response])
+        runner = D1TaskRunner(repository, ai, "encoded-key")
+        outcome = await runner.run_once()
+        self.assertEqual(outcome, TaskRunOutcome.SUCCEEDED)
+        self.assertEqual(repository.saved_result, "The calculated result is 156.")
+        self.assertEqual(len(ai.calls), 2)
+        self.assertEqual(ai.calls[0][1]["tools"][0]["function"]["name"], "calculator_calculate")
+        tool_message = ai.calls[1][1]["messages"][-1]
+        self.assertEqual(tool_message["role"], "tool")
+        self.assertIn('"result": "156"', tool_message["content"])
 
     async def test_missing_instruction_uses_task_title(self):
         repository = FakeTaskRepository(instruction=None)
