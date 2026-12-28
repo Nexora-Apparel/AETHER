@@ -48,6 +48,25 @@ References:
 
 The connected Cloudflare account has an existing unrelated Worker and no D1 database. No AETHER resource has been created or changed as part of this architecture review.
 
+
+## Authentication and account recovery
+
+Cloudflare Access is the preferred edge authentication layer for the phone-only deployment. It can protect a Worker on its `workers.dev` hostname, including every route on that Worker. The intended sign-in flow is an email one-time PIN restricted to the account owner's email; this avoids running the local scrypt password verifier on the Workers Free CPU budget. AETHER will derive a stable, non-reversible owner key from the validated Access identity and continue enforcing owner scoping in D1.
+
+The Worker must validate the signed `Cf-Access-Jwt-Assertion` (issuer, audience, expiry and signature) before trusting the identity email. It must fail closed if Access is absent or invalid. The Access policy must be attached at the Worker level so preview URLs and alternate Worker hostnames cannot bypass it.
+
+**Manual activation gate discovered:** the connected Cloudflare account currently has Access disabled. Cloudflare's Access API returns `access.api.error.not_enabled` and directs the account owner to enable Access from the dashboard. This is a one-time account activation step; no AETHER Worker or existing Worker has been exposed or modified. Once Access is enabled, the Access application and allowlist policy can be configured through the connected Cloudflare account.
+
+Account recovery will use the same email identity provider. Recovery therefore depends on retaining access to that email account; AETHER will not store a second password or recovery secret that could be used to bypass Access.
+
+## Current Cloudflare implementation state
+
+- D1 database `aether-main` exists in region WEUR; its schema migration has been applied and verified.
+- `cloudflare/src/d1.py` provides an async prepared-statement adapter and unit tests.
+- `cloudflare/src/main.py` is intentionally only a health-check entrypoint. It does not expose account, task, memory or approval routes.
+- The PWA assets are mirrored into `cloudflare/public`; CI checks that they match the canonical FastAPI assets.
+- No Worker has been deployed. The health-only scaffold must not be presented as the finished AETHER application.
+
 ## Release gates
 
 - [ ] D1 schema and migrations reviewed.
