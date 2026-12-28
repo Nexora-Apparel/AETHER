@@ -74,5 +74,5 @@ Implement the first real provider integration from the original free-LLM resourc
 - Reset rollover is not guessed. If a provider does not expose an authoritative reset boundary, the ledger cannot safely infer that a daily quota has replenished. OpenRouter's current quota endpoint integration supplies remaining count but not a reset timestamp; this limitation remains explicit.
 - This ledger is single-host SQLite. Multi-host worker deployment requires a shared transactional implementation.
 - No live provider request, API key, billing change, merge, or deployment was performed.
-- Verification status: CI has not yet run on this branch. All new behavior is test-covered in source, but passing status must not be claimed until Actions completes.
+- Verification: [GitHub Actions run 728 — success](https://github.com/Nexora-Apparel/AETHER/actions/runs/52351544401). 287 backend unit tests passed; all 56 Cloudflare D1 adapter tests passed; Python compilation, PWA asset check, package build, launcher/Codespaces syntax, and JavaScript checks passed. The temporary main-targeted verification PR #3 was closed unmerged; implementation remains in stacked PR #2.
 - Next: run CI, fix any failures, then implement Groq's opt-in Free Plan adapter only after the durable ledger passes and the account/privacy gates are independently confirmed.
