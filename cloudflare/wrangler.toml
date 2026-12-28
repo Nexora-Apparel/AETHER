@@ -10,7 +10,7 @@ ACCESS_OWNER_EMAIL = "humphrery87@gmail.com"
 
 [assets]
 directory = "./public"
-binding = "ASSETS"
+binding = "ASSETS"\nrun_worker_first = true
 
 [[d1_databases]]
 binding = "AETHER_DB"
