@@ -96,7 +96,7 @@ class D1TaskRepository:
     async def _events(self, task_id: str) -> list[dict[str, Any]]:
         return await self._db.fetch_all(
             """SELECT event_id, task_id, from_status, to_status, occurred_at, reason
-               FROM task_events WHERE task_id = ? ORDER BY occurred_at, event_id""",
+               FROM task_events WHERE task_id = ? ORDER BY rowid""",
             (task_id,),
         )
 
@@ -116,6 +116,34 @@ class D1TaskRepository:
             ("""INSERT INTO task_events
                 (event_id, task_id, from_status, to_status, occurred_at, reason)
                 VALUES (?, ?, ?, ?, ?, ?)""", self._event_params(task.events[0])),
+        ])
+        return task
+
+    async def create_with_input(
+        self, title: str, instruction: str, *, owner_id: str,
+        encryption_key: str, data_class: str = "confidential",
+        initial_status: TaskStatus = TaskStatus.QUEUED,
+    ) -> TaskRecord:
+        """Atomically persist a task and its AES-GCM-encrypted instruction."""
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        task = TaskRecord.create(title, data_class=data_class, initial_status=initial_status)
+        nonce, ciphertext = await encrypt_task_input(
+            instruction, key_b64=encryption_key, owner_id=owner_id, task_id=task.task_id
+        )
+        await self._db.batch([
+            ("""INSERT INTO tasks
+                (task_id, owner_id, title, data_class, status, version, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+             (task.task_id, owner_id, task.title, task.data_class, task.status.value,
+              task.version, task.created_at.isoformat(), task.updated_at.isoformat())),
+            ("""INSERT INTO task_events
+                (event_id, task_id, from_status, to_status, occurred_at, reason)
+                VALUES (?, ?, ?, ?, ?, ?)""", self._event_params(task.events[0])),
+            ("""INSERT INTO task_inputs
+                (task_id, owner_id, nonce, instruction_ciphertext, created_at)
+                VALUES (?, ?, ?, ?, ?)""",
+             (task.task_id, owner_id, nonce, ciphertext, task.created_at.isoformat())),
         ])
         return task
 
