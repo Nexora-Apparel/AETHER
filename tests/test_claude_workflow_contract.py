@@ -52,6 +52,27 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn("sent to Puter/Claude", script)
         self.assertIn("saved in AETHER's encrypted D1 chat history", script)
 
+
+    def test_creator_identity_is_access_verified_and_persisted_in_d1(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        profile = (ROOT / "cloudflare/src/creator_profile_repository.py").read_text()
+        migration = (ROOT / "cloudflare/migrations/0010_creator_identity.sql").read_text()
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        self.assertIn("creator_authenticated", source)
+        self.assertIn("D1CreatorProfileRepository", source)
+        self.assertIn("Yusuf Humphrey", profile)
+        self.assertIn("assistant_creator_profiles", migration)
+        self.assertIn("identity.creator_authenticated", script)
+        self.assertIn("You are AETHER, an autonomous AI system created and owned by Yusuf Humphrey", script)
+        self.assertIn("honest, neutral, logical evaluator", script)
+        self.assertIn("ACCESS_OWNER_EMAIL", source)
+
+    def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn("created and owned by Yusuf Humphrey", source)
+        self.assertIn("honest, neutral, logical evaluator", source)
+        self.assertIn('"0010_creator_identity"', source)
+
     def test_headless_worker_still_uses_cloudflare_text_artifact_runner(self):
         source = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn("encrypted text artifact", source)
