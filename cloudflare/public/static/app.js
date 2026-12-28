@@ -263,7 +263,7 @@
       $("#chat-message").focus();
     });
   });
-  $("#model-selector").addEventListener("click", () => toast("AETHER 4o is selected."));
+  $("#model-selector").addEventListener("click", () => toast("AETHER is using its GLM-4.7 Flash model."));
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
   $("#attachment-input").addEventListener("change", event => {
     const files = Array.from(event.target.files || []);
