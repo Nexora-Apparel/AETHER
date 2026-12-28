@@ -35,11 +35,31 @@ class FakeD1Binding:
     def prepare(self, sql):
         return FakeStatement(self, sql)
 
+    async def batch(self, statements):
+        self.calls.append(("batch", [(item.sql, item.params) for item in statements]))
+        return [{"meta": {"changes": 1}} for _ in statements]
+
 
 class D1DatabaseTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.binding = FakeD1Binding()
         self.db = D1Database(self.binding)
+
+    async def test_batch_uses_prepared_statements_and_returns_results(self):
+        results = await self.db.batch([
+            ("INSERT INTO tasks(task_id) VALUES (?)", ("task-1",)),
+            ("INSERT INTO task_events(event_id) VALUES (?)", ("event-1",)),
+        ])
+        self.assertEqual(len(results), 2)
+        self.assertEqual(self.binding.calls[-1][0], "batch")
+        self.assertEqual(
+            self.binding.calls[-1][1][0],
+            ("INSERT INTO tasks(task_id) VALUES (?)", ("task-1",)),
+        )
+
+    async def test_batch_rejects_empty_statement_list(self):
+        with self.assertRaises(ValueError):
+            await self.db.batch([])
 
     async def test_execute_uses_bound_parameters(self):
         result = await self.db.execute(
