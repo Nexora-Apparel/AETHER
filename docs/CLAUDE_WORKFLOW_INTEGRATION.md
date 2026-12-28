@@ -7,7 +7,7 @@
 3. Claude may request only the explicitly declared `aether_*` tools. The browser dispatches them to same-origin authenticated Worker routes; it never receives D1 credentials, encryption keys, plugin configuration ciphertext, task instructions, task results, or provider secrets.
 4. The Worker re-verifies owner identity for every request. D1 queries are owner-scoped. Plugin actions are matched to the in-process allowlist, argument schemas, enabled installation, granted permissions, and (where declared) an expiring one-time approval bound to the exact argument hash.
 5. Every state-changing tool proposal is confirmed by the owner in the PWA before the API request. Declining produces a tool result and performs no mutation. Goal changes use optimistic versions. Task instructions and chat turns are encrypted before D1 persistence.
-6. After Claude responds, `POST /v1/assistant/turn` saves the user/assistant pair through the existing AES-GCM chat repository. If persistence fails, the UI tells the owner that the response was not saved.
+6. After Claude responds, `POST /v1/assistant/turn` saves the user/assistant pair through the existing AES-GCM chat repository. If persistence fails, the UI tells the owner that the response was not saved. Switching between Claude Opus, Claude Sonnet and Cloudflare keeps the same D1 conversation ID, so history continuity is preserved across engines.
 
 ## Connected surfaces
 
