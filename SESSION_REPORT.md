@@ -97,3 +97,43 @@ Implement the first real provider integration from the original free-LLM resourc
 - Added atomic daily budget reservations to the D1 task repository. The runner reserves a slot before model execution and releases the lease without changing task status when the daily cap is exhausted. Failed resource attempts still consume a slot conservatively; this cap is a local safety guard, not a guarantee of Workers AI neuron quota.
 
 - Tightened GET /v1/tasks/{task_id}/result so stored output is withheld until the task status is succeeded; this prevents a lease-lost or partial result from appearing as completed work.
+
+## Keyless inference and Puter browser driver — 2026-12-28
+
+- Branch: agent/self-improve-keyless-inference, stacked on the autonomous-coding foundation PR branch; production main remains untouched.
+- Confirmed cloudflare/wrangler.toml already defines the native [ai] binding as AI; Cloudflare chat and the Cron runner already call env.AI. No external model API key is required by those Cloudflare paths.
+- Kept @cf/zai-org/glm-4.7-flash as the server-side default. The requested Qwen2.5 Coder 32B and Llama 3.3 70B models have published per-token pricing and are not safe defaults under the zero-budget requirement. The shared 10,000-Neuron daily allocation is not unlimited inference.
+- Added the official Puter.js v2 browser SDK and an explicit model selector for Claude Sonnet 5.6 / Opus 5.6. Before switching, the PWA discloses that messages are sent to Puter, that the user account allowance is used, and that browser-only turns are not persisted in AETHER D1. No silent provider fallback is enabled.
+- Removed OpenRouter/Gemini/Groq/NVIDIA model-key placeholders from the default .env.example template for the Cloudflare runtime. Cloudflare Access, D1 and the AETHER encryption key remain necessary security/runtime configuration; these are not model-provider API keys.
+- Pollinations was not wired as a keyless fallback: current generation API documentation requires a secret key, and an app key is only an OAuth client identifier. An anonymous D1 quota bucket would not make valid authenticated generation requests.
+- Added docs/KEYLESS_INFERENCE_ARCHITECTURE.md with runtime contract, cost/privacy gates and verification checklist.
+- No live inference was sent, no Puter account was signed in, no secrets were read or changed, and no deployment or merge occurred.
+- Verification status: CI has not yet been triggered/returned for this branch. Browser sign-in, real Puter account allowance and device-level UX remain unverified.
+- Next: run the repository CI checks on this branch, fix any failures, then validate the Puter consent and model-switch flow on the owner's Android device.
+- Follow-up: changed the optional local ASGI factory so absence of OPENROUTER_API_KEY no longer blocks startup. It boots API-only with no local model worker; local queued tasks are not executed in that mode. Cloudflare Cron remains the hosted native-AI task runner. The local bootstrap token remains mandatory, and encrypted checkpoints require AETHER_CHECKPOINT_KEY when the optional OpenRouter worker is enabled.
+- Updated backend/tests/test_openrouter.py to cover provider-key-free API startup and continued bootstrap-secret enforcement; added backend/tests/test_keyless_inference_contract.py for the native binding, Cloudflare chat/Cron, PWA Puter consent, environment template and Pollinations policy.
+- Provider-doc audit: Puter.js official docs confirm the user-pays model, the `puter.ai.chat()` array-of-messages interface and the `Powered by Puter` attribution requirement. Updated the PWA model IDs to the documented `claude-sonnet-5-5` and `claude-opus-5-5` forms and added attribution.
+- Cloudflare's current pricing documentation confirms the shared 10,000-Neuron/day free allocation, with excess usage requiring the paid Workers plan; Qwen2.5 Coder 32B and Llama 3.3 70B have token-based pricing. GLM-4.7 Flash is listed at 5,500 input and 36,400 output Neurons per million tokens, so it can consume the daily free allocation quickly. No model is unlimited or guaranteed to remain within the free allowance.
+- CI check: PR #8 currently has no workflow runs and no reported commit status checks. This is not a passing test result.
+- CI trigger fix: the stacked PR base branch's Python workflow originally filtered both push and pull_request events to main only, so PR #8 had no applicable run. Updated the parent foundation branch workflow and this branch workflow to include agent/**. This preserves the existing CI jobs and permissions while allowing stacked PR validation.
+- Local execution attempt: container network DNS could not resolve github.com, so the repository could not be cloned for local test execution. No test pass is claimed. After the latest PR head update, check GitHub Actions for the actual run.
+- Test-discovery correction: the initial contract checks used pytest-style top-level functions, but the repository CI invokes unittest discovery. Converted them to `unittest.TestCase` methods so the CI command actually executes them.
+- Expanded the CI JavaScript syntax step to include `cloudflare/public/static/app.js`, the PWA file changed by this PR, rather than checking only the separate local control panel bundle.
+- Final CI verification: GitHub Actions run #751 (`52360901550`) completed successfully on head commit `8ae361b3893962750895c741f780815c0ed84758`. All workflow steps passed, including Python compilation, Cloudflare asset synchronization check, D1 adapter tests, packaging, launcher/Codespaces validation, JavaScript syntax checks (including `cloudflare/public/static/app.js`), and `python -m unittest discover -s backend/tests -v` with the new keyless contract tests discoverable.
+- CI run #751 validates repository tests and syntax only. It does not validate a live Workers AI request, Puter authentication/model access, Cloudflare production secrets, account billing, or Android runtime UX.
+
+## Claude-first interactive routing adjustment — 2026-12-28
+
+- Updated the PWA runtime default to Claude Opus 5.5 through Puter.js. Claude Sonnet 5.5 is the faster Claude tier. Neither Claude model is hidden behind an opt-in checkbox; Opus is selected on first load.
+- Replaced the prompt-based provider switch with a mobile-friendly model selector: Claude Opus 5.5 (primary), Claude Sonnet 5.5 (fast), and Cloudflare Workers AI (fallback).
+- Added first-use consent before sending chat/context to Puter. The disclosure states that Puter uses the signed-in user's allowance, paid overage may be offered, and Claude-session turns are browser-session-only rather than stored in AETHER D1. Declining consent stops the request and does not silently route the message elsewhere.
+- Added automatic per-turn fallback to the Cloudflare /v1/chat route when the consented Puter/Claude request fails or the browser SDK is unavailable. The UI identifies when Cloudflare handled the turn. Cloudflare's shared free allocation remains bounded; exhaustion does not authorize paid fallback.
+- Kept Cloudflare Workers AI (@cf/zai-org/glm-4.7-flash, native env.AI) for only two runtime roles: automatic interactive fallback and the 15-minute headless Cron task runner. Puter.js is browser-only and is never required by Cron.
+- Updated the visible PWA model selector, mobile styling, keyless inference contract tests, architecture documentation, and this report. The older statements above describing Puter as optional and Cloudflare as the interactive default are superseded by this section.
+- Verification still required on the updated head: GitHub Actions CI, live Puter authentication/model access, fallback behavior when Puter is unavailable, and Android device UX. No live model call, billing action, deployment, merge, or secret access was performed.
+- Privacy note: a Claude turn that fails after consent may be sent to Cloudflare as a fallback. A user who declines the initial Puter disclosure is not routed to either provider for that message.
+
+
+- Updated-head CI verification: GitHub Actions run #763 (push, `52362304207`) and run #764 (pull request, `52362312581`) both completed successfully on code/test head `09d4511da3aeefb915c31b66b1251ae0fc31848f`.
+- Both runs passed Python/Cloudflare compilation, Cloudflare PWA asset synchronization, D1 adapter tests, packaged asset checks, launcher/Codespaces validation, JavaScript syntax validation, and the full unittest suite including the new Claude-first routing contract tests.
+- CI confirms repository-level syntax and unit-test contracts only. It does not validate a live Puter login, Claude model availability, real account allowance/overage, runtime fallback under actual browser/network failure, or Android device behavior.

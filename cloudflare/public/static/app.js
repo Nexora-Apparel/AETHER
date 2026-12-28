@@ -4,6 +4,10 @@
   let ownerEmail = "";
   let conversations = [];
   let selectedTaskId = "";
+  let activeModelDriver = "puter";
+  let puterModel = "claude-opus-5-5";
+  let puterConsentGranted = false;
+  let clientHistory = [];
   let toastTimer = 0;
   const escapeText = (value) => String(value == null ? "" : value);
 
@@ -69,6 +73,7 @@
 
   function clearToNewChat() {
     selectedTaskId = "";
+    clientHistory = [];
     $("#chat-messages").replaceChildren(emptyState());
     $("#suggestion-chips").hidden = false;
     $("#chat-message").value = "";
@@ -226,12 +231,20 @@
     try {
       const data = await api("/v1/conversations/" + encodeURIComponent(conversationId));
       $("#chat-messages").replaceChildren();
+      clientHistory = (data.messages || []).filter(item => item.role === "user" || item.role === "assistant").map(item => ({ role: item.role, content: item.content }));
       (data.messages || []).forEach(item => addMessage(item.role, item.content));
       renderHistory(conversations);
     } catch {
       pending.body.textContent = "I couldn’t open this chat. Please try again.";
       pending.article.classList.remove("message-pending");
     }
+  }
+
+  function extractPuterText(response) {
+    const content = response && response.message ? response.message.content : null;
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) return content.map(part => part && typeof part.text === "string" ? part.text : "").filter(Boolean).join("\n");
+    return "";
   }
 
   async function sendMessage(message) {
@@ -241,19 +254,48 @@
     const pending = addMessage("assistant", "Thinking…", true);
     $("#suggestion-chips").hidden = true;
     try {
-      const result = await api("/v1/chat", {
-        method: "POST",
-        body: JSON.stringify({ message, conversation_id: selectedTaskId || null })
-      });
-      selectedTaskId = result.conversation_id || selectedTaskId;
-      pending.body.textContent = result.answer;
+      let answer = "";
+      if (activeModelDriver === "puter") {
+        if (!puterConsentGranted) {
+          const accepted = window.confirm("AETHER uses Claude Opus 5.5 through Puter by default. Your message and recent Claude-session context will be sent to Puter. Your Puter account allowance is used; paid overage may be offered if you exceed it. Claude-session turns are kept only in this browser session and are not saved in AETHER encrypted chat history. Continue?");
+          if (!accepted) {
+            const denied = new Error("Puter sharing consent was declined");
+            denied.consentDenied = true;
+            throw denied;
+          }
+          puterConsentGranted = true;
+        }
+        clientHistory.push({ role: "user", content: message });
+        try {
+          if (!window.puter || !window.puter.ai || typeof window.puter.ai.chat !== "function") throw new Error("Puter.js did not load");
+          const response = await window.puter.ai.chat([{ role: "system", content: "You are AETHER, a helpful personal assistant. Use the supplied conversation for continuity. Do not claim actions you did not perform." }, ...clientHistory.slice(-32)], { model: puterModel });
+          answer = extractPuterText(response).trim();
+          if (!answer) throw new Error("Puter returned an empty response");
+          clientHistory.push({ role: "assistant", content: answer });
+        } catch (puterError) {
+          if (puterError.consentDenied) throw puterError;
+          const fallback = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
+          selectedTaskId = fallback.conversation_id || selectedTaskId;
+          answer = fallback.answer;
+          clientHistory.push({ role: "assistant", content: answer });
+          await refreshHistory();
+          renderHistory(conversations);
+          toast("Claude is unavailable for this turn. Cloudflare Workers AI answered using the server-side fallback.");
+        }
+      } else {
+        const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
+        selectedTaskId = result.conversation_id || selectedTaskId;
+        answer = result.answer;
+        clientHistory.push({ role: "user", content: message }, { role: "assistant", content: answer });
+        await refreshHistory();
+        renderHistory(conversations);
+      }
+      pending.body.textContent = answer;
       pending.article.classList.remove("message-pending");
-      await refreshHistory();
-      renderHistory(conversations);
     } catch (error) {
-      pending.body.textContent = error.status === 429
-        ? "We’ve reached today’s message limit. Please try again tomorrow."
-        : "AETHER couldn’t answer just now. Please try again shortly.";
+      if (activeModelDriver === "puter" && clientHistory.length && clientHistory[clientHistory.length - 1].role === "user") clientHistory.pop();
+      if (error.consentDenied) { pending.body.textContent = "No message was sent to Puter. Claude remains the default; select Cloudflare Workers AI if you prefer not to share chat content with Puter."; pending.article.classList.remove("message-pending"); send.disabled = false; return; }
+      pending.body.textContent = error.status === 429 ? "We’ve reached today’s message limit. Please try again tomorrow." : activeModelDriver === "puter" ? "Puter could not answer. Check your Puter sign-in, account allowance and connection, then retry." : "AETHER couldn’t answer just now. Please try again shortly.";
       pending.article.classList.remove("message-pending");
     } finally {
       send.disabled = false;
@@ -362,7 +404,20 @@
       $("#chat-message").focus();
     });
   });
-  $("#model-selector").addEventListener("click", () => toast("AETHER is using its GLM-4.7 Flash model."));
+  $("#model-selector").addEventListener("change", event => {
+    const choice = event.target.value;
+    const previousDriver = activeModelDriver;
+    if (choice === "cloudflare") {
+      activeModelDriver = "cloudflare";
+      if (previousDriver === "puter") { selectedTaskId = ""; clientHistory = []; }
+      toast("Cloudflare Workers AI selected as the fallback engine. Chat history is saved in AETHER encrypted storage.");
+      return;
+    }
+    activeModelDriver = "puter";
+    puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";
+    if (previousDriver !== "puter") { selectedTaskId = ""; clientHistory = []; }
+    toast(choice === "sonnet" ? "Claude Sonnet 5.5 selected for faster interactive responses." : "Claude Opus 5.5 selected as the primary interactive engine.");
+  });
   $("#attach-button").addEventListener("click", () => $("#attachment-input").click());
   $("#attachment-input").addEventListener("change", event => {
     const files = Array.from(event.target.files || []);
