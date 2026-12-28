@@ -40,23 +40,27 @@ The D1 queue and its leases already live beside the deployed Cloudflare Worker. 
 ## Free-tier and reliability constraints
 
 - Keep the current zero-budget policy: no paid provider fallback, no paid Cloudflare plan assumption, no paid GitHub runner, and no paid model.
-- Cloudflare Workers AI quota must be checked/handled as a hard limit; when the free allocation is exhausted, stop or defer the task.
+- Workers AI free-allocation exhaustion or provider errors must defer the task; no paid fallback exists. The runner has no preflight neuron-quota endpoint, so the provider's runtime rejection is the current signal.
 - Cron invocations may be delayed or missed during trigger propagation or platform events. The D1 queue remains durable and the next run can reclaim expired leases.
 - Set explicit CPU/runtime budgets based on the actual Cloudflare plan limits before enabling production scheduling.
 - Start with one task per invocation and a 15-minute UTC schedule; do not increase concurrency until D1 lease and duplicate-execution tests pass. The schedule is configured in Wrangler but is not live until deployment.
 
-## Required implementation sequence
+## Implementation status and remaining sequence
 
-1. Add a Python scheduled handler alongside the ASGI app using the currently supported Workers SDK entrypoint pattern.
-2. Extract a single-task executor that claims one task, decrypts input, runs the approved bounded tool/model loop, checkpoints, transitions status, and releases/renews its lease safely.
-3. Add tests for empty queue, successful task, lease loss, expired lease recovery, duplicate schedule invocation, provider quota exhaustion, approval-required side effects, and malformed/untrusted issue input.
-4. Add a GitHub issue-label intake workflow with least-privilege permissions and owner-author checks.
-5. Configure the Cloudflare Cron Trigger in Wrangler and validate with the documented local scheduled-event test route before deployment.
-6. Deploy only through the approved PR/production process; confirm cron invocation history and task events before claiming background execution is live.
+1. Implemented: Python WorkerEntrypoint preserves the ASGI fetch path and adds a scheduled handler.
+2. Implemented: D1TaskRunner claims one task, decrypts its instruction, renews a lease every 30 seconds, generates one bounded text artifact, encrypts the result, transitions status, and releases the lease.
+3. Implemented: owner-scoped encrypted task result repository, migration 0008, result endpoint, and version-checked resume/cancel endpoints.
+4. Implemented tests: empty queue, success, missing runtime resources, model failure deferral, lease loss cancellation, encrypted result owner isolation, and migration cascade/version.
+5. Remaining: run CI for this branch and validate the scheduled handler with Wrangler's local scheduled-event test route.
+6. Remaining: apply migration 0008 to production D1 before the Cron handler is allowed to claim tasks.
+7. Remaining: add GitHub issue-label intake only after owner-author checks, idempotency, and public-data classification tests exist.
+8. Deploy only through the approved PR/production process; confirm cron invocation history and task events before claiming background execution is live.
 
 ## Blockers before production activation
 
-- The scheduled handler and task executor are not implemented yet.
-- The current Cloudflare runtime does not expose a queue-processing route or scheduled task consumer.
-- Workers AI free-allocation exhaustion behavior and the actual scheduled runtime budget must be verified on the deployed Cloudflare Worker. The current runner does not have a provider-side preflight neuron quota endpoint.
-- Public GitHub issue intake must remain disabled until owner-only filtering, idempotency, and public-data classification tests exist.
+- This implementation is in an unmerged PR and is not deployed.
+- Production D1 migration 0008 must be applied before the scheduled handler will claim any task. The handler checks the migration marker and defers safely if it is missing.
+- The actual scheduled event must be tested locally with Wrangler and then verified in Cloudflare Cron Events after an approved deployment.
+- Workers AI free-allocation exhaustion behavior and the scheduled runtime budget must be verified on the deployed account. No paid fallback is configured.
+- The first runner is text-artifact-only. External tools, file access, web search, and side effects are intentionally not available.
+- Public GitHub issue intake remains disabled until owner-only filtering, idempotency, and public-data classification tests exist.
