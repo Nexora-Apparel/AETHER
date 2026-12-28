@@ -14,6 +14,10 @@ class ProviderRoutingTests(unittest.TestCase):
             with self.subTest(message=message):
                 self.assertFalse(should_use_openrouter("auto", message))
 
+    def test_auto_keeps_conceptual_technical_questions_on_cloudflare(self):
+        self.assertFalse(should_use_openrouter("auto", "What is Python?"))
+        self.assertFalse(should_use_openrouter("auto", "Explain what an API is"))
+
     def test_auto_routes_engineering_work_to_openrouter(self):
         for message in (
             "Debug this Python traceback",
