@@ -16,7 +16,7 @@ from uuid import uuid4
 from backend.app.tasks.state import (
     TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
 )
-from .d1 import D1Database
+from .crypto import encrypt_task_input\nfrom .d1 import D1Database
 
 
 class TaskLeaseError(RuntimeError):
