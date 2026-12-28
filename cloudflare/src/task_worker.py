@@ -41,7 +41,7 @@ def _task_model_for_instruction(instruction: str) -> str:
     """Select only the Cloudflare-native model appropriate for the queued task."""
     import re
     coding = re.search(
-        r"\\b(code|coding|program|debug|python|javascript|typescript|sql|html|css|api|repository|function|script|terminal|compile|stack trace)\\b",
+        r"\b(code|coding|program|debug|python|javascript|typescript|sql|html|css|api|repository|function|script|terminal|compile|stack trace)\b",
         instruction or "", re.I,
     )
     return MODEL_ID_CODING if coding else MODEL_ID_GENERAL
