@@ -31,6 +31,22 @@ NVIDIA Developer Program API access is free for prototyping, research, developme
 
 The original prompt supplied generic `https://github.com` URLs rather than repository-specific URLs. Those links do not identify a project, source tree, maintainer, license, or security posture. No community proxy will be installed or receive private data. A proxy is not a free inference provider by itself; it still requires a legitimate upstream model and quota.
 
+## Source directories and gateway projects reviewed
+
+These are discovery references, not trusted runtime dependencies. A directory entry is never proof that a provider is still free or safe for private data.
+
+- [OpenRouter free model collection](https://openrouter.ai/collections/free-models/)
+- [OpenRouter live model catalog](https://openrouter.ai/api/v1/models)
+- [OpenRouter free-variant rules](https://openrouter.ai/docs/guides/routing/model-variants/free)
+- [OpenRouter free-model rate limits](https://openrouter.ai/docs/api_reference/limits)
+- [MNFST permanent-free API directory](https://github.com/mnfst/awesome-free-llm-apis)
+- [Open Free LLM API directory](https://github.com/open-free-llm-api/awesome-freellm-apis)
+- [CYBIRD-D provider directory](https://github.com/CYBIRD-D/FREE-LLM-API-Provider)
+- [Cheahjs free API resource mirror/fork](https://github.com/lloydchang/cheahjs-free-llm-api-resources). The original `cheahjs/free-llm-api-resources` repository may be unavailable; do not assume a fork is maintained by the original author.
+- [AgentRouter setup gist](https://gist.github.com/adzkii-git/fd0fef30931adf57c5b4c8a6512c1158) and [AgentRouter setup repository](https://github.com/uve12/agentrouter-setup): these describe promotional credits and a third-party gateway, not a permanent, verified $0 inference allowance. Not integrated.
+- [Quick2API](https://github.com/kilbertert/quick2api): an unofficial adapter that reuses an Amazon Quick desktop account's credentials and internal service surface. Not integrated; it is not an independent free model provider.
+- The supplied “Free Claude Code Local Proxy” and “OpenAPIs Community Proxy” entries did not include repository-specific URLs. Their source, license, maintainers, and behavior cannot be identified from a generic `https://github.com` link. Not integrated.
+
 ## Operational rules
 
 - No provider is assumed free based solely on its model ID or marketing label.
