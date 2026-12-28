@@ -42,11 +42,11 @@
       <button id="open-drawer" class="icon-button menu-button" type="button" aria-label="Open chat history">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/></svg>
       </button>
-      <label class="sr-only" for="model-selector">Choose assistant model</label>
-      <select id="model-selector" class="model-selector" aria-label="Choose assistant model">
-        <option value="cloudflare" selected>AETHER Auto · OpenRouter + Cloudflare fallback</option>
-        <option value="opus">Claude Opus 5.5 · Puter optional</option>
-        <option value="sonnet">Claude Sonnet 5.5 · Puter optional</option>
+      <label class="sr-only" for="model-selector">Choose AETHER routing mode</label>
+      <select id="model-selector" class="model-selector" aria-label="Choose AETHER routing mode" title="Switch AETHER model routing">
+        <option value="auto" selected>AETHER Auto · Smart Routing ▾</option>
+        <option value="cloudflare">Cloudflare · Everyday &amp; Fast ▾</option>
+        <option value="openrouter">OpenRouter · Heavy Coding ▾</option>
       </select>
     </div>
     <button id="header-new-chat" class="icon-button compose-button" type="button" aria-label="New chat">
@@ -108,7 +108,7 @@
         <button id="voice-mute" type="button" class="voice-secondary">Pause listening</button>
         <button id="voice-stop" type="button" class="voice-primary">End voice mode</button>
       </div>
-      <p class="voice-note">Uses your browser’s built-in speech services. AETHER does not send audio to its AI API.</p>
+      <p class="voice-note">Uses native browser speech recognition and speech synthesis. Audio is not sent to AETHER’s AI endpoint; browser speech services may require internet access.</p>
     </div>
   </section>
   <dialog id="creator-dialog" class="memory-dialog" aria-labelledby="creator-title">
