@@ -5,7 +5,7 @@
   let conversations = [];
   let selectedTaskId = "";
   let activeModelDriver = "cloudflare";
-  let puterModel = "anthropic/claude-sonnet-5-6";
+  let puterModel = "claude-sonnet-5-5";
   let clientHistory = [];
   let toastTimer = 0;
   const escapeText = (value) => String(value == null ? "" : value);
@@ -396,7 +396,7 @@
     if (choice.trim() !== "1" && choice.trim() !== "2") { toast("Choose 0, 1 or 2."); return; }
     if (!window.confirm("Puter.js sends this chat to Puter and uses your own Puter account allowance. Paid overage may be offered if you exceed the free allowance. These browser-only turns are not saved in AETHER encrypted D1 history. Continue?")) return;
     activeModelDriver = "puter";
-    puterModel = choice.trim() === "2" ? "anthropic/claude-opus-5-6" : "anthropic/claude-sonnet-5-6";
+    puterModel = choice.trim() === "2" ? "claude-opus-5-5" : "claude-sonnet-5-5";
     $("#model-selector").textContent = choice.trim() === "2" ? "AETHER · Claude Opus ⌄" : "AETHER · Claude Sonnet ⌄";
     toast("Puter selected. Sign in when prompted; this chat stays in this browser session only.");
   });
