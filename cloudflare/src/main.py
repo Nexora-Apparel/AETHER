@@ -265,6 +265,30 @@ async def chat(
                 break
             bounded.pop(1)
 
+        raw_result = await ai_binding.run(
+            "@cf/zai-org/glm-4.7-flash",
+            {
+                "messages": bounded,
+                "max_tokens": 1024,
+                "temperature": 0.6,
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+        )
+        result = _plain_ai_value(raw_result)
+        if not isinstance(result, dict):
+            raise RuntimeError("The assistant returned an unreadable response")
+        choices = result.get("choices") or []
+        if not choices:
+            raise RuntimeError("The assistant returned no answer")
+        choice = _plain_ai_value(choices[0])
+        if not isinstance(choice, dict):
+            raise RuntimeError("The assistant returned an invalid choice")
+        message = _plain_ai_value(choice.get("message") or {})
+        if not isinstance(message, dict):
+            raise RuntimeError("The assistant returned an invalid message")
+        answer = message.get("content")
+        if not isinstance(answer, str) or not answer.strip():
+            raise RuntimeError("The assistant returned an empty answer")
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=conversation_id,
