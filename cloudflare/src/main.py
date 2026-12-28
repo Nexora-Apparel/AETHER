@@ -13,6 +13,7 @@ from d1 import D1Database
 from identity_repository import D1AccessIdentityRepository
 from task_repository import D1TaskRepository
 from chat_repository import D1ChatRepository
+from builtin_plugins import build_builtin_registry, calculator_context
 
 app = FastAPI(
     title="AETHER",
@@ -292,16 +293,86 @@ async def chat(
                 break
             bounded.pop(1)
 
+        # The model may request a registered tool. Only explicitly registered,
+        # schema-validated handlers are executable; arbitrary names are ignored.
+        registry = build_builtin_registry()
+        model_tools = [{
+            "type": "function",
+            "function": {
+                "name": "calculator_calculate",
+                "description": "Accurately evaluate a basic arithmetic expression when calculation is needed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "expression": {
+                            "type": "string",
+                            "description": "A basic arithmetic expression using numbers and +, -, *, /, //, %, **, and parentheses.",
+                        },
+                    },
+                    "required": ["expression"],
+                    "additionalProperties": False,
+                },
+            },
+        }]
         raw_result = await ai_binding.run(
             "@cf/zai-org/glm-4.7-flash",
             {
                 "messages": bounded,
+                "tools": model_tools,
+                "tool_choice": "auto",
+                "parallel_tool_calls": False,
                 "max_tokens": 1024,
                 "temperature": 0.6,
                 "chat_template_kwargs": {"enable_thinking": False},
             },
         )
         result = _plain_ai_value(raw_result)
+        initial_choices = result.get("choices") if isinstance(result, dict) else None
+        if initial_choices:
+            initial_choice = _plain_ai_value(initial_choices[0])
+            initial_message = _plain_ai_value(initial_choice.get("message") or {}) if isinstance(initial_choice, dict) else {}
+            tool_calls = _plain_ai_value(initial_message.get("tool_calls") or []) if isinstance(initial_message, dict) else []
+            if isinstance(tool_calls, list) and tool_calls:
+                tool_messages = list(bounded)
+                tool_messages.append({
+                    "role": "assistant",
+                    "content": initial_message.get("content"),
+                    "tool_calls": tool_calls[:1],
+                })
+                for tool_call in tool_calls[:1]:
+                    call = _plain_ai_value(tool_call)
+                    function = _plain_ai_value(call.get("function") or {}) if isinstance(call, dict) else {}
+                    tool_name = function.get("name") if isinstance(function, dict) else None
+                    tool_id = call.get("id") if isinstance(call, dict) else None
+                    tool_result = {"error": "That tool is not available."}
+                    if tool_name == "calculator_calculate" and isinstance(tool_id, str):
+                        try:
+                            arguments = json.loads(function.get("arguments") or "{}")
+                            tool_result = await registry.execute(
+                                "calculator",
+                                "calculate",
+                                arguments,
+                                calculator_context(owner.owner_id),
+                            )
+                        except Exception:
+                            tool_result = {"error": "I couldn’t complete that calculation."}
+                    tool_messages.append({
+                        "role": "tool",
+                        "tool_call_id": str(tool_id or ""),
+                        "content": json.dumps(tool_result, ensure_ascii=False),
+                    })
+                # One bounded tool round per user message prevents runaway calls.
+                raw_result = await ai_binding.run(
+                    "@cf/zai-org/glm-4.7-flash",
+                    {
+                        "messages": tool_messages,
+                        "tool_choice": "none",
+                        "max_tokens": 1024,
+                        "temperature": 0.6,
+                        "chat_template_kwargs": {"enable_thinking": False},
+                    },
+                )
+                result = _plain_ai_value(raw_result)
         if not isinstance(result, dict):
             raise RuntimeError("The assistant returned an unreadable response")
         choices = result.get("choices") or []
