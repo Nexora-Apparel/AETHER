@@ -27,7 +27,7 @@ Pollinations is not registered as a keyless provider. Current generation request
 
 ## Secrets and boot
 
-The Cloudflare Worker must boot without external model-provider API keys. It still requires Cloudflare Access settings, D1, and the AETHER encryption secret for encrypted chat/task persistence. Those are not model API keys. The local OpenRouter adapter is a separate optional runtime and is not part of the Cloudflare keyless execution path.
+The Cloudflare Worker must boot without external model-provider API keys. It still requires Cloudflare Access settings, D1, and the AETHER encryption secret for encrypted chat/task persistence. Those are not model API keys. The local ASGI factory now boots without OPENROUTER_API_KEY. In that mode it is API-only and does not start a local model worker; local queued tasks therefore remain queued. If an OpenRouter key is explicitly configured, the optional local worker still requires its encrypted-checkpoint key. Cloudflare Cron remains the hosted keyless background inference path.
 
 ## Verification checklist
 
