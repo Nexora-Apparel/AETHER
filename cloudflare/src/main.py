@@ -803,7 +803,7 @@ async def assistant_context(
             "tasks": [
                 {
                     "task_id": task.task_id, "title": task.title,
-                    "status": task.status.value, "data_class": task.data_class,
+                    "status": task.status.value, "version": task.version, "data_class": task.data_class,
                     "updated_at": task.updated_at.isoformat(),
                 }
                 for task in tasks
