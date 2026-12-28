@@ -608,7 +608,6 @@
   });
   $("#model-selector").addEventListener("change", event => {
     const choice = event.target.value;
-    const previousDriver = activeModelDriver;
     if (choice === "cloudflare") {
       activeModelDriver = "cloudflare";
       toast("Cloudflare Workers AI selected as the fallback engine. Chat history is saved in AETHER encrypted storage.");
