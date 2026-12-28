@@ -163,3 +163,8 @@ Implement the first real provider integration from the original free-LLM resourc
 - Both runs passed Python/Cloudflare compilation, PWA asset checks, Cloudflare D1 adapter tests, package validation, launcher/Codespaces checks, JavaScript syntax validation, and the complete 294-test suite including the new workflow integration tests.
 - The first integration CI run identified one stale PR #8 contract assertion that still expected Claude turns not to be saved in D1. The assertion was updated to require encrypted D1 persistence and the new assistant turn endpoint; the latest push and PR runs passed.
 - A report-only follow-up commit may trigger another CI run; no runtime code changed after the passing code/test head. Live Puter function calling, D1 migration against production, and Android UX still require the owner test after deployment.
+
+
+- Final integration CI verification after conversation-summary and task-lifecycle additions: GitHub Actions run #823 (push, `52364981626`) and run #824 (pull request, `52364989470`) both completed successfully on implementation head `326d073376e9a67e76e1ad27855d9515d15d53e1`.
+- Both final runs passed all 294 unit tests, Cloudflare/Python compilation, PWA asset validation, D1 adapter tests, package checks, launcher/Codespaces validation, and JavaScript syntax validation.
+- The only earlier failures were stale test expectations inherited from PR #8's former browser-only Claude persistence contract; those tests now assert the encrypted D1 persistence and context/summary APIs.
