@@ -252,6 +252,9 @@
     { type: "function", function: { name: "aether_get_context", description: "Refresh AETHER's owner-scoped saved context, goals, tasks and registered plugin metadata.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
     { type: "function", function: { name: "aether_list_plugins", description: "List registered AETHER plugins and whether the owner has enabled them.", parameters: { type: "object", properties: {}, additionalProperties: false } } },
     { type: "function", function: { name: "aether_queue_task", description: "Propose a bounded background task. The owner must confirm before it is queued. The current Cron runner produces an encrypted text artifact; it does not edit repositories or execute code.", parameters: { type: "object", properties: { title: { type: "string", minLength: 1, maxLength: 200 }, instruction: { type: "string", minLength: 1, maxLength: 2000 }, data_class: { type: "string", enum: ["public", "internal", "confidential"] } }, required: ["title", "instruction"], additionalProperties: false } } },
+    { type: "function", function: { name: "aether_cancel_task", description: "Cancel an owner task that has not finished. The owner must confirm.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
+    { type: "function", function: { name: "aether_resume_task", description: "Resume an owner task that is paused or waiting for a resource. The owner must confirm.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
+    { type: "function", function: { name: "aether_get_task_result", description: "Retrieve a completed task artifact only after the owner confirms that its contents may be sent to Puter/Claude.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_update_goal", description: "Propose changing one GOALS.md progress status. The owner must confirm; use a goal_id from AETHER context.", parameters: { type: "object", properties: { goal_id: { type: "string", minLength: 2, maxLength: 48 }, status: { type: "string", enum: ["active", "paused", "completed"] } }, required: ["goal_id", "status"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_save_memory", description: "Save one non-sensitive durable memory note only after explicit owner confirmation. Never store credentials, recovery codes, financial account details, health information or highly sensitive personal details.", parameters: { type: "object", properties: { content: { type: "string", minLength: 1, maxLength: 1200 } }, required: ["content"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_set_plugin_enabled", description: "Enable or disable an already registered AETHER plugin. The owner must confirm the exact plugin and permissions.", parameters: { type: "object", properties: { plugin_id: { type: "string", minLength: 2, maxLength: 48 }, enabled: { type: "boolean" }, granted_permissions: { type: "array", items: { type: "string", minLength: 1, maxLength: 80 }, maxItems: 20 } }, required: ["plugin_id", "enabled"], additionalProperties: false } } },
@@ -282,6 +285,32 @@
       state.completedActions.push("Queued background task: " + title + " (task " + result.task_id + ")");
       context.tasks = [{ task_id: result.task_id, title, status: result.status, data_class: dataClass }, ...(context.tasks || [])].slice(0, 12);
       return { ok: true, queued: true, task: result };
+    }
+    if (name === "aether_cancel_task" || name === "aether_resume_task" || name === "aether_get_task_result") {
+      const task = (context.tasks || []).find(item => item.task_id === args.task_id);
+      if (!task) return { ok: false, error: "Task not found in the current owner's task list. Refresh AETHER context first." };
+      if (name === "aether_cancel_task") {
+        if (!window.confirm("Cancel this background task?\\n\\n" + task.title + "\\nCurrent status: " + task.status)) return { ok: false, approved: false, message: "The owner declined. The task was not cancelled." };
+        const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/cancel", { method: "POST", body: JSON.stringify({ expected_version: task.version }) });
+        state.changed = true;
+        state.completedActions.push("Cancelled background task " + task.title);
+        context.tasks = (context.tasks || []).map(item => item.task_id === task.task_id ? { ...item, status: result.status, version: result.version } : item);
+        return { ok: true, task: result };
+      }
+      if (name === "aether_resume_task") {
+        if (!["paused", "waiting_for_resource"].includes(task.status)) return { ok: false, error: "Only paused or resource-waiting tasks can be resumed." };
+        if (!window.confirm("Resume this background task?\\n\\n" + task.title + "\\nCurrent status: " + task.status)) return { ok: false, approved: false, message: "The owner declined. The task was not resumed." };
+        const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/resume", { method: "POST", body: JSON.stringify({ expected_version: task.version }) });
+        state.changed = true;
+        state.completedActions.push("Resumed background task " + task.title);
+        context.tasks = (context.tasks || []).map(item => item.task_id === task.task_id ? { ...item, status: result.status, version: result.version } : item);
+        return { ok: true, task: result };
+      }
+      if (task.status !== "succeeded") return { ok: false, error: "The task has not completed successfully yet." };
+      if (!window.confirm("Send this completed task result to Puter/Claude?\\n\\n" + task.title + "\\nThe artifact may contain confidential task content.")) return { ok: false, approved: false, message: "The owner declined to share the result. No task result was loaded." };
+      const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/result");
+      if (!result.available || typeof result.result !== "string") return { ok: false, error: "No completed task result is available yet." };
+      return { ok: true, task_id: task.task_id, result: result.result };
     }
     if (name === "aether_update_goal") {
       const goal = (context.goals || []).find(item => item.goal_id === args.goal_id);
