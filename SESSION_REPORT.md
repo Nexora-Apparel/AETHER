@@ -97,3 +97,16 @@ Implement the first real provider integration from the original free-LLM resourc
 - Added atomic daily budget reservations to the D1 task repository. The runner reserves a slot before model execution and releases the lease without changing task status when the daily cap is exhausted. Failed resource attempts still consume a slot conservatively; this cap is a local safety guard, not a guarantee of Workers AI neuron quota.
 
 - Tightened GET /v1/tasks/{task_id}/result so stored output is withheld until the task status is succeeded; this prevents a lease-lost or partial result from appearing as completed work.
+
+## Keyless inference and Puter browser driver — 2026-12-28
+
+- Branch: agent/self-improve-keyless-inference, stacked on the autonomous-coding foundation PR branch; production main remains untouched.
+- Confirmed cloudflare/wrangler.toml already defines the native [ai] binding as AI; Cloudflare chat and the Cron runner already call env.AI. No external model API key is required by those Cloudflare paths.
+- Kept @cf/zai-org/glm-4.7-flash as the server-side default. The requested Qwen2.5 Coder 32B and Llama 3.3 70B models have published per-token pricing and are not safe defaults under the zero-budget requirement. The shared 10,000-Neuron daily allocation is not unlimited inference.
+- Added the official Puter.js v2 browser SDK and an explicit model selector for Claude Sonnet 5.6 / Opus 5.6. Before switching, the PWA discloses that messages are sent to Puter, that the user account allowance is used, and that browser-only turns are not persisted in AETHER D1. No silent provider fallback is enabled.
+- Removed OpenRouter/Gemini/Groq/NVIDIA model-key placeholders from the default .env.example template for the Cloudflare runtime. Cloudflare Access, D1 and the AETHER encryption key remain necessary security/runtime configuration; these are not model-provider API keys.
+- Pollinations was not wired as a keyless fallback: current generation API documentation requires a secret key, and an app key is only an OAuth client identifier. An anonymous D1 quota bucket would not make valid authenticated generation requests.
+- Added docs/KEYLESS_INFERENCE_ARCHITECTURE.md with runtime contract, cost/privacy gates and verification checklist.
+- No live inference was sent, no Puter account was signed in, no secrets were read or changed, and no deployment or merge occurred.
+- Verification status: CI has not yet been triggered/returned for this branch. Browser sign-in, real Puter account allowance and device-level UX remain unverified.
+- Next: run the repository CI checks on this branch, fix any failures, then validate the Puter consent and model-switch flow on the owner's Android device.
