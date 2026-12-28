@@ -66,7 +66,7 @@ External write tools require an idempotency contract and approval.
 - Wrangler config includes a 15-minute UTC Cron Trigger.
 - Each invocation claims at most one D1 task with a renewable lease.
 - Task instructions are decrypted only after claim; generated text results are AES-GCM encrypted and owner-scoped.
-- The runner is limited to text artifacts, at most one calculator tool call, and a 1,024-token final output. It cannot perform external side effects.
+- The runner is limited to text artifacts, at most one calculator tool call, a 1,024-token final output, and five scheduled task attempts per UTC day. It cannot perform external side effects.
 - Resource failures defer to waiting_for_resource; owners can resume or cancel with optimistic version checks.
 - The code is not live until the reviewed deployment applies migration 0008 and the Cron Trigger. Local scheduled-event and production cron tests remain outstanding.
 
