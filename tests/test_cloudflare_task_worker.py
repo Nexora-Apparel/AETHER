@@ -121,7 +121,7 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
                         "type": "function",
                         "function": {
                             "name": "calculator_calculate",
-                            "arguments": "{\\"expression\\":\\"(19 * 8) + 4\\"}",
+                            "arguments": "{\"expression\":\"(19 * 8) + 4\"}",
                         },
                     }],
                 },
