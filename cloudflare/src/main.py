@@ -1,11 +1,15 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
+from typing import Literal
+
 from fastapi import FastAPI, Header, HTTPException, Request
+from pydantic import BaseModel, Field
 from fastapi.responses import Response
 from workers import asgi, env
 
 from src.access import AccessIdentityError, verify_access_jwt
 from src.d1 import D1Database
 from src.identity_repository import D1AccessIdentityRepository
+from src.task_repository import D1TaskRepository
 
 app = FastAPI(
     title="AETHER",
@@ -37,22 +41,16 @@ async def health():
     }
 
 
-@app.get("/v1/me")
-async def current_owner(cf_access_jwt_assertion: str | None = Header(
-    default=None, alias="Cf-Access-Jwt-Assertion"
-)):
-    if not cf_access_jwt_assertion:
+async def _verified_owner(assertion: str | None):
+    if not assertion:
         raise HTTPException(status_code=401, detail="Cloudflare Access authentication required")
-
     try:
         identity = await verify_access_jwt(
-            cf_access_jwt_assertion,
-            team_domain=env.ACCESS_TEAM_DOMAIN,
-            audience=env.ACCESS_AUD,
+            assertion, team_domain=env.ACCESS_TEAM_DOMAIN, audience=env.ACCESS_AUD
         )
         if identity.email != env.ACCESS_OWNER_EMAIL.strip().casefold():
             raise AccessIdentityError("Identity is not the configured AETHER owner")
-        owner = await D1AccessIdentityRepository(
+        return await D1AccessIdentityRepository(
             D1Database(env.AETHER_DB)
         ).register_or_touch(identity)
     except AccessIdentityError:
@@ -60,13 +58,101 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER identity service unavailable") from None
 
+
+@app.get("/v1/me")
+async def current_owner(cf_access_jwt_assertion: str | None = Header(
+    default=None, alias="Cf-Access-Jwt-Assertion"
+)):
+    owner = await _verified_owner(cf_access_jwt_assertion)
     return {
-        "authenticated": True,
-        "owner_id": owner.owner_id,
-        "email": owner.email,
-        "created_at": owner.created_at,
-        "last_seen_at": owner.last_seen_at,
+        "authenticated": True, "owner_id": owner.owner_id, "email": owner.email,
+        "created_at": owner.created_at, "last_seen_at": owner.last_seen_at,
     }
+
+
+class TaskCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    instruction: str | None = Field(default=None, max_length=16000)
+    data_class: Literal["public", "internal", "confidential"] = "confidential"
+
+
+def _task_payload(task):
+    return {
+        "task_id": task.task_id, "title": task.title, "data_class": task.data_class,
+        "status": task.status.value, "version": task.version,
+        "created_at": task.created_at.isoformat(), "updated_at": task.updated_at.isoformat(),
+        "events": [
+            {
+                "event_id": event.event_id, "from_status": event.from_status.value if event.from_status else None,
+                "to_status": event.to_status.value, "occurred_at": event.occurred_at.isoformat(),
+                "reason": event.reason,
+            } for event in task.events
+        ],
+    }
+
+
+@app.post("/v1/tasks")
+async def create_task(
+    payload: TaskCreateRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    repository = D1TaskRepository(D1Database(env.AETHER_DB))
+    try:
+        if payload.instruction:
+            encryption_key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+            if not encryption_key:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Encrypted task input is not configured on this Worker yet",
+                )
+            task = await repository.create_with_input(
+                payload.title, payload.instruction, owner_id=owner.owner_id,
+                encryption_key=encryption_key, data_class=payload.data_class,
+            )
+        else:
+            task = await repository.create(
+                payload.title, owner_id=owner.owner_id, data_class=payload.data_class
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Task could not be stored securely") from None
+    return _task_payload(task)
+
+
+@app.get("/v1/tasks")
+async def list_tasks(
+    limit: int = 50, offset: int = 0,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if not 1 <= limit <= 50 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..50 and offset non-negative")
+    try:
+        records = await D1TaskRepository(D1Database(env.AETHER_DB)).list_for_owner(
+            owner_id=owner.owner_id, limit=limit + 1, offset=offset
+        )
+    except Exception:
+        raise HTTPException(status_code=503, detail="Tasks could not be loaded") from None
+    return {
+        "items": [_task_payload(task) for task in records[:limit]],
+        "has_more": len(records) > limit,
+    }
+
+
+@app.get("/v1/tasks/{task_id}")
+async def get_task(
+    task_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    task = await D1TaskRepository(D1Database(env.AETHER_DB)).get(
+        task_id, owner_id=owner.owner_id
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return _task_payload(task)
 
 
 @app.api_route("/{asset_path:path}", methods=["GET", "HEAD", "OPTIONS"])
