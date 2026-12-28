@@ -1,4 +1,5 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
+import re
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
@@ -263,30 +264,49 @@ async def chat(
                 break
             bounded.pop(1)
 
-        raw_result = await ai_binding.run(
-            "@cf/zai-org/glm-4.7-flash",
-            {
-                "messages": bounded,
-                "max_tokens": 768,
-                "temperature": 0.6,
-                "chat_template_kwargs": {"enable_thinking": False},
-            },
+        user_text = payload.message.strip()
+        capability_intent = re.search(
+            r"\\b(what can you do|what are your capabilities|your capabilities|"
+            r"current capabilities|what features do you have|explain your features|"
+            r"what can you actually do|what are you capable of)\\b",
+            user_text,
+            flags=re.IGNORECASE,
         )
-        result = _plain_ai_value(raw_result)
-        if not isinstance(result, dict):
-            raise RuntimeError("The assistant returned an unreadable response")
-        choices = result.get("choices") or []
-        if not choices:
-            raise RuntimeError("The assistant returned no answer")
-        choice = choices[0]
-        if not isinstance(choice, dict):
-            choice = _plain_ai_value(choice)
-        message = choice.get("message") or {}
-        if not isinstance(message, dict):
-            message = _plain_ai_value(message)
-        answer = message.get("content")
-        if not isinstance(answer, str) or not answer.strip():
-            raise RuntimeError("The assistant returned an empty answer")
+        if capability_intent:
+            answer = (
+                "I’m AETHER, your personal AI assistant. Here’s what is working now:\\n\\n"
+                "• **AI chat:** I can answer questions, explain topics, help plan work, and draft content using GLM-4.7 Flash.\\n"
+                "• **Saved conversations:** Your chats can be reopened from the conversation history.\\n"
+                "• **Private chat storage:** Conversation messages are encrypted before they are stored in your account.\\n\\n"
+                "**Still being developed:** file uploads and analysis, full web research, voice conversations, and executable plugins. "
+                "Those features are not available yet, so I won’t pretend I can use them.\\n\\n"
+                "You can start by asking me a question or giving me a task in this chat."
+            )
+        else:
+            raw_result = await ai_binding.run(
+                "@cf/zai-org/glm-4.7-flash",
+                {
+                    "messages": bounded,
+                    "max_tokens": 768,
+                    "temperature": 0.6,
+                    "chat_template_kwargs": {"enable_thinking": False},
+                },
+            )
+            result = _plain_ai_value(raw_result)
+            if not isinstance(result, dict):
+                raise RuntimeError("The assistant returned an unreadable response")
+            choices = result.get("choices") or []
+            if not choices:
+                raise RuntimeError("The assistant returned no answer")
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                choice = _plain_ai_value(choice)
+            message = choice.get("message") or {}
+            if not isinstance(message, dict):
+                message = _plain_ai_value(message)
+            answer = message.get("content")
+            if not isinstance(answer, str) or not answer.strip():
+                raise RuntimeError("The assistant returned an empty answer")
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=conversation_id,
