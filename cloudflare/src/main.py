@@ -23,6 +23,7 @@ from goal_repository import D1GoalRepository
 from intent_parser import parse_user_intent
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
+from provider_routing import cloudflare_model_for_mode, should_use_openrouter
 
 app = FastAPI(
     title="AETHER",
@@ -327,19 +328,6 @@ class ChatRequest(BaseModel):
     provider_mode: Literal["auto", "cloudflare", "openrouter"] = "auto"
 
 
-def _is_complex_coding_request(message: str) -> bool:
-    """Conservative intent routing: only substantive engineering work uses OpenRouter."""
-    import re
-    patterns = (
-        r"\b(code|coding|program|debug|debugging|stack trace|traceback|compile|"
-        r"refactor|implement|architecture|architect|repository|repo|pull request|"
-        r"deployment|deploy|api|database schema|migration|unit test|test suite|"
-        r"function|script|typescript|javascript|python|sql|html|css|kotlin|"
-        r"build an app|build a website|write code|fix this bug)\b",
-    )
-    return any(re.search(pattern, message or "", re.I) for pattern in patterns)
-
-
 def _cloudflare_model_for_message(message: str) -> str:
     """Choose the free-tier model by intent without changing billing configuration."""
     import re
@@ -374,12 +362,11 @@ async def _complete_live_chat(
     temperature: float = 0.6,
 ):
     """Route by explicit mode; Auto uses OpenRouter only for engineering-heavy prompts."""
-    use_openrouter = provider_mode == "openrouter" or (
-        provider_mode == "auto" and _is_complex_coding_request(
-            str(next((item.get("content", "") for item in reversed(messages)
-                      if item.get("role") == "user"), ""))
-        )
-    )
+    last_user_message = str(next(
+        (item.get("content", "") for item in reversed(messages)
+         if item.get("role") == "user"), ""
+    ))
+    use_openrouter = should_use_openrouter(provider_mode, last_user_message)
     if use_openrouter and openrouter_key:
         try:
             provider = OpenRouterLiveProvider(
@@ -405,11 +392,7 @@ async def _complete_live_chat(
                  if item.get("role") == "user"),
                 "",
             )
-            model = (
-                "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
-                if provider_mode == "cloudflare"
-                else _cloudflare_model_for_message(str(last_user))
-            )
+            model = cloudflare_model_for_mode(provider_mode, str(last_user))
             params = {
                 "messages": messages,
                 "max_tokens": max_tokens,
