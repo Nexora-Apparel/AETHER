@@ -694,6 +694,7 @@ async def chat(
         raise HTTPException(
             status_code=503,
             detail="AETHER couldn’t answer just now. Please try again shortly.",
+            headers={"X-Aether-Failure-Stage": failure_stage},
         ) from None
 
 
