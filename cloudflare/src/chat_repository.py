@@ -68,19 +68,21 @@ class D1ChatRepository:
             assistant_text, key_b64=self._key, owner_id=owner_id,
             conversation_id=conversation_id, message_id=assistant_id,
         )
+        # Distinct timestamps preserve user-before-assistant ordering.
+        assistant_at = self._now()
         statements: list[tuple[str, tuple[Any, ...]]] = []
         if is_new:
             statements.append((
                 """INSERT INTO conversations
                    (conversation_id, owner_id, title, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?)""",
-                (conversation_id, owner_id, title, now, now),
+                (conversation_id, owner_id, title, now, assistant_at),
             ))
         else:
             statements.append((
                 """UPDATE conversations SET updated_at = ?
                    WHERE conversation_id = ? AND owner_id = ?""",
-                (now, conversation_id, owner_id),
+                (assistant_at, conversation_id, owner_id),
             ))
         statements.extend([
             ("""INSERT INTO conversation_messages
@@ -90,7 +92,7 @@ class D1ChatRepository:
             ("""INSERT INTO conversation_messages
                 (message_id, conversation_id, owner_id, role, nonce, content_ciphertext, created_at)
                 VALUES (?, ?, ?, 'assistant', ?, ?, ?)""",
-             (assistant_id, conversation_id, owner_id, assistant_nonce, assistant_ciphertext, now)),
+             (assistant_id, conversation_id, owner_id, assistant_nonce, assistant_ciphertext, assistant_at)),
         ])
         await self._db.batch(statements)
         return conversation_id, title
