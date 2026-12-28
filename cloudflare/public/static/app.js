@@ -156,9 +156,9 @@
     const add = (label, symbol, fn) => { const button = document.createElement("button"); button.type = "button"; button.className = "response-action"; button.setAttribute("aria-label", label); button.title = label; button.textContent = symbol; button.addEventListener("click", fn); actions.append(button); return button; };
     add("Copy response", "▢", async event => { const button = event.currentTarget; try { await navigator.clipboard.writeText(content); button.textContent = "✓"; setTimeout(() => button.textContent = "▢", 1300); } catch { toast("Clipboard access unavailable."); } });
     let vote = "";
-    const up = add("Helpful", "♧", event => { vote = vote === "up" ? "" : "up"; event.currentTarget.classList.toggle("active", vote === "up"); down.classList.toggle("active", false); });
-    const down = add("Not helpful", "♧", event => { vote = vote === "down" ? "" : "down"; event.currentTarget.classList.toggle("active", vote === "down"); up.classList.toggle("active", false); });
-    add("Read aloud", "◖", () => { if (!("speechSynthesis" in window)) { toast("Read aloud is unavailable."); return; } window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(content)); });
+    const up = add("Helpful", "👍", event => { vote = vote === "up" ? "" : "up"; event.currentTarget.classList.toggle("active", vote === "up"); down.classList.toggle("active", false); });
+    const down = add("Not helpful", "👎", event => { vote = vote === "down" ? "" : "down"; event.currentTarget.classList.toggle("active", vote === "down"); up.classList.toggle("active", false); });
+    add("Read aloud", "🔊", () => { if (!("speechSynthesis" in window)) { toast("Read aloud is unavailable."); return; } window.speechSynthesis.cancel(); window.speechSynthesis.speak(new SpeechSynthesisUtterance(content)); });
     add("Regenerate", "↻", () => { if (lastPrompt && !isGenerating) sendMessage(lastPrompt); });
     article.append(actions);
   }
