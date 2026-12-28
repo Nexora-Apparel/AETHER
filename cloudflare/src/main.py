@@ -123,9 +123,16 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
 )):
     owner = await _verified_owner(cf_access_jwt_assertion)
     try:
-        profile = await D1CreatorProfileRepository(D1Database(env.AETHER_DB)).get_or_create(
+        database = D1Database(env.AETHER_DB)
+        profile = await D1CreatorProfileRepository(database).get_or_create(
             owner.owner_id, owner.email
         )
+        # One-time-on-access cleanup: exact casual titles only, queued state only.
+        # A cleanup hiccup must never block an authenticated owner from signing in.
+        try:
+            await D1TaskRepository(database).cancel_obvious_conversational_tasks(owner.owner_id)
+        except Exception:
+            pass
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER creator profile is unavailable") from None
     return {
