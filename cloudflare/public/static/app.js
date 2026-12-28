@@ -161,18 +161,18 @@
 
   function stripMarkdownForSpeech(source) {
     return String(source || "")
-      .replace(/```[\\s\\S]*?```/g, " ")
-      .replace(/!\\[([^\\]]*)\\]\\([^)]*\\)/g, "$1")
-      .replace(/\\[([^\\]]+)\\]\\([^)]*\\)/g, "$1")
-      .replace(/<https?:\\/\\/[^>]+>/g, " ")
-      .replace(/https?:\\/\\/\\S+/g, " ")
-      .replace(/^\\s{0,3}#{1,6}\\s*/gm, "")
-      .replace(/^\\s*>\\s?/gm, "")
-      .replace(/^\\s*(?:[-*+] |\\d+[.)] )/gm, "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/<https?:\/\/[^>]+>/g, " ")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/^\s{0,3}#{1,6}\s*/gm, "")
+      .replace(/^\s*>\s?/gm, "")
+      .replace(/^\s*(?:[-*+] |\d+[.)] )/gm, "")
       .replace(/<[^>]+>/g, " ")
-      .replace(/[\\*_~`]/g, "")
-      .replace(/\\|/g, " ")
-      .replace(/\\s+/g, " ")
+      .replace(/[\*_~`]/g, "")
+      .replace(/\|/g, " ")
+      .replace(/\s+/g, " ")
       .trim();
   }
 
