@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from backend.app.tasks.state import TaskStatus, TaskVersionConflict
+from cloudflare.src.task_state import TaskStatus, TaskVersionConflict
 from cloudflare.src.task_repository import D1TaskRepository
 
 
