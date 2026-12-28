@@ -1,4 +1,4 @@
-""""Durable, provider-neutral quota reservations for zero-budget inference.
+"""Durable, provider-neutral quota reservations for zero-budget inference.
 
 The ledger never invents provider limits. A provider adapter must supply an
 authoritative remaining-request observation before reservations can be made.
@@ -353,7 +353,7 @@ class SQLiteQuotaLedger:
                 raise QuotaUnavailable("quota is unknown; provider observation required")
             reserved = connection.execute(
                 """SELECT COUNT(*) FROM provider_quota_reservations
-                   WHERE provider = ? AND model = ? AND created_at > ?
+                   WHERE provider = ? AND model = ? AND created_at >= ?
                      AND status IN ('reserved', 'consumed')""",
                 (provider, model, row["observed_at"]),
             ).fetchone()[0]
