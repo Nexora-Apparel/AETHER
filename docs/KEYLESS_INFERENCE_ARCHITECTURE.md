@@ -37,9 +37,9 @@ The Cloudflare Worker must boot without external model-provider API keys. It sti
 
 - [ ] wrangler.toml contains the native AI binding.
 - [ ] Cloudflare chat and Cron continue using env.AI.
-- [ ] PWA default remains Cloudflare; Puter requires explicit user selection.
-- [ ] Puter model calls do not persist or imply D1 persistence.
-- [ ] Cloudflare daily quota exhaustion does not trigger paid-model fallback.
+- [ ] PWA defaults to Claude Opus 5.5; Sonnet is the fast Claude tier.
+- [ ] Claude calls require user-pays disclosure and remain browser-session-only.
+- [ ] Cloudflare is used only for automatic interactive fallback and headless Cron; quota exhaustion fails closed.
 - [ ] Pollinations is not enabled without a valid user-authorized key.
 - [ ] CI validates Python, PWA JavaScript syntax, assets and configuration.
 - [ ] Live Workers AI and Puter account tests are performed only by the account owner; no credentials are shared in chat.
