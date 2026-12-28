@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 from cloudflare.src.task_state import TaskStatus, TaskVersionConflict
@@ -14,6 +15,7 @@ class FakeD1:
         self.batches = []
         self.inputs = {}
         self.results = {}
+        self.budget = {}
 
     async def batch(self, statements):
         statements = list(statements)
@@ -29,6 +31,13 @@ class FakeD1:
                     "created_at": created_at, "updated_at": updated_at,
                 }
                 results.append({"meta": {"changes": 1}})
+            elif sql.lstrip().startswith("INSERT INTO scheduled_task_budget"):
+                budget_day, updated_at, maximum = params
+                current = self.budget.get(budget_day, 0)
+                changed = current < maximum
+                if changed:
+                    self.budget[budget_day] = current + 1
+                results.append({"meta": {"changes": int(changed)}})
             elif sql.lstrip().startswith("INSERT INTO task_results"):
                 owner_id, nonce, ciphertext, created_at, task_id, task_owner = params
                 task = self.rows.get(task_id)
@@ -125,6 +134,24 @@ class D1TaskRepositoryTests(unittest.IsolatedAsyncioTestCase):
                 task.task_id, owner_id="owner-2", encryption_key="encoded-key"
             ))
             self.assertEqual(decrypt.await_count, 1)
+
+    async def test_scheduled_task_budget_is_atomic_and_resets_by_utc_day(self):
+        repo = D1TaskRepository(FakeD1())
+        now = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+        reservations = [
+            await repo.reserve_scheduled_slot(now=now + timedelta(minutes=index))
+            for index in range(6)
+        ]
+        self.assertEqual(reservations, [True, True, True, True, True, False])
+        next_day = await repo.reserve_scheduled_slot(now=now + timedelta(days=1))
+        self.assertTrue(next_day)
+
+    async def test_scheduled_task_budget_rejects_unsafe_limits_and_naive_time(self):
+        repo = D1TaskRepository(FakeD1())
+        with self.assertRaises(ValueError):
+            await repo.reserve_scheduled_slot(max_per_day=6)
+        with self.assertRaises(ValueError):
+            await repo.reserve_scheduled_slot(now=datetime(2026, 12, 28, 12, 0))
 
     async def test_task_result_is_encrypted_and_owner_scoped(self):
         db = FakeD1()
