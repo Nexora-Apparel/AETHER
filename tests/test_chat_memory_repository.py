@@ -28,7 +28,7 @@ class FakeDatabase:
             "nonce": params[2],
             "summary_ciphertext": params[3],
         }
-        return {"success": True}
+        return {"success": True, "meta": {"changes": 1}}
 
 
 class ConversationMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
@@ -74,6 +74,12 @@ class ConversationMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
             await self.repository.save_memory_for_owner("chat-1", "owner-1", " ")
         with self.assertRaises(ValueError):
             await self.repository.save_memory_for_owner("chat-1", "owner-1", "x" * 6001)
+
+    async def test_delete_memory_is_owner_scoped(self):
+        deleted = await self.repository.delete_memory_for_owner("chat-1", "owner-1")
+        self.assertTrue(deleted)
+        self.assertIn("conversation_id = ? AND owner_id = ?", self.db.calls[-1][1])
+        self.assertEqual(self.db.calls[-1][2], ("chat-1", "owner-1"))
 
     async def test_user_turn_count_is_owner_scoped(self):
         count = await self.repository.user_turn_count_for_owner("chat-1", "owner-1")
