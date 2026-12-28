@@ -20,6 +20,7 @@ class FakeTaskRepository:
         self.claimed = False
         self.saved_result = None
         self.released = False
+        self.budget_available = True
         self.token = "lease-token"
         self.now = datetime.now(timezone.utc)
         self.claim = TaskLeaseClaim(
@@ -35,6 +36,9 @@ class FakeTaskRepository:
             return None
         self.claimed = True
         return self.claim
+
+    async def reserve_scheduled_slot(self, *, max_per_day):
+        return self.budget_available
 
     async def transition_claimed(
         self, task_id, target, *, owner_id, worker_id, token,
@@ -85,6 +89,17 @@ class TaskWorkerTests(unittest.IsolatedAsyncioTestCase):
         runner = D1TaskRunner(repository, ai, "encoded-key")
         outcome = await runner.run_once()
         self.assertEqual(outcome, TaskRunOutcome.IDLE)
+        self.assertEqual(ai.calls, [])
+
+    async def test_daily_budget_exhaustion_releases_claim_without_model_call(self):
+        repository = FakeTaskRepository()
+        repository.budget_available = False
+        ai = FakeAI()
+        runner = D1TaskRunner(repository, ai, "encoded-key")
+        outcome = await runner.run_once()
+        self.assertEqual(outcome, TaskRunOutcome.WAITING_FOR_RESOURCE)
+        self.assertTrue(repository.released)
+        self.assertEqual(repository.task.status, TaskStatus.PLANNING)
         self.assertEqual(ai.calls, [])
 
     async def test_missing_runtime_resources_do_not_claim_task(self):
