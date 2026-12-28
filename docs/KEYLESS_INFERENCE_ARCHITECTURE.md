@@ -60,3 +60,10 @@ Cloudflare Workers AI has a finite daily free Neurons allocation. If that quota 
 - [ ] Cron model selection remains Cloudflare-only.
 - [ ] Interactive 429 and quota exhaustion fail over to Cloudflare.
 - [ ] Pollinations is skipped unless its separate secret exists.
+
+
+## Idle Cron and browser-native voice
+
+Before the scheduled runner touches the Workers AI binding, each 15-minute invocation performs a D1-only preflight. The query requires a task input row owned by the same task owner, a runnable lifecycle state, and no unexpired lease. If no such task exists, the invocation exits without calling a model and consumes zero Workers AI Neurons. Expired planning/running leases remain eligible for recovery.
+
+The PWA Voice Mode uses the browser's native `SpeechRecognition`/`webkitSpeechRecognition` and `speechSynthesis` APIs. It sends only the recognized text through the normal chat path; microphone audio is not uploaded to AETHER and does not consume OpenRouter requests or Workers AI Neurons. Replies are spoken locally after stripping Markdown formatting. Browser support and speech-service behavior vary; some browsers use an OS/browser speech service and may require an internet connection. This is zero AETHER inference-token cost, not a guarantee of fully offline speech recognition.
