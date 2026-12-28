@@ -13,13 +13,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
-from task_state import (
-    TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
-)
 try:
+    from .task_state import (
+        TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
+    )
     from .crypto import encrypt_task_input
     from .d1 import D1Database
 except ImportError:  # Cloudflare Worker loads src modules from the entrypoint directory.
+    from task_state import (
+        TaskEvent, TaskRecord, TaskStatus, TaskVersionConflict, TERMINAL_STATUSES,
+    )
     from crypto import encrypt_task_input
     from d1 import D1Database
 
