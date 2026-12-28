@@ -28,10 +28,18 @@ microservices.
   settings, action approval records, and execution audit events.
 - `tests/test_plugin_registry.py`: verifies permissions, disabled-plugin
   rejection, duplicate registration, and approval requirements.
+- `cloudflare/src/builtin_plugins.py`: first active built-in capability,
+  a restricted arithmetic calculator that evaluates an AST allowlist and
+  never uses `eval` or executes arbitrary code.
+- The chat route uses GLM-4.7 Flash function calling, validates the requested
+  action through the registry, runs at most one tool round per message, and
+  asks the model to produce the final user-facing answer.
 
-The registry is infrastructure only. No external plugin is exposed as active
-until its handler, input validation, permission grant, audit record, and
-owner-facing controls are implemented and tested.
+The calculator is read-only and has no external side effects. The broader
+plugin catalog, per-owner installation controls, approval workflow, audit
+logging, and external integrations remain in development. No external plugin
+is exposed as active until its handler, input validation, permission grant,
+audit record, and owner-facing controls are implemented and tested.
 
 ## Planned capability sequence
 
