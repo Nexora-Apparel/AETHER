@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from cloudflare.src.task_state import TaskStatus, TaskVersionConflict
-from cloudflare.src.task_repository import D1TaskRepository
+from cloudflare.src.task_repository import D1TaskRepository, TaskLeaseError
 
 
 class FakeD1:
@@ -170,7 +170,7 @@ class D1TaskRepositoryTests(unittest.IsolatedAsyncioTestCase):
             "cloudflare.src.task_repository.encrypt_task_input",
             new=AsyncMock(return_value=(b"nonce", b"ciphertext")),
         ):
-            with self.assertRaises(Exception):
+            with self.assertRaises(TaskLeaseError):
                 await repo.save_result(
                     task.task_id, "must not be attached", owner_id="owner-2",
                     encryption_key="encoded-key",
