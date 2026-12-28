@@ -9,6 +9,7 @@ from backend.app.api.openrouter_app import create_openrouter_app
 from backend.app.models.openrouter import (
     OpenRouterFreeQuotaClient,
     OpenRouterQuotaError,
+    OPENROUTER_REQUESTED_FREE_MODELS,
     build_openrouter_free_router,
 )
 
@@ -98,6 +99,15 @@ class OpenRouterQuotaTests(unittest.IsolatedAsyncioTestCase):
     async def test_router_factory_rejects_non_free_model_ids(self):
         with self.assertRaisesRegex(ValueError, "end in ':free'"):
             build_openrouter_free_router("test-key", model_id="nvidia/paid-model")
+
+    async def test_router_factory_registers_all_requested_free_model_ids(self):
+        router = build_openrouter_free_router("test-key")
+        records = router._registry.eligible(router._policy)
+        self.assertEqual(
+            tuple(record.model_id for record in records),
+            OPENROUTER_REQUESTED_FREE_MODELS,
+        )
+        self.assertEqual(len(router._providers), len(OPENROUTER_REQUESTED_FREE_MODELS))
 
     async def test_router_factory_does_not_make_network_calls_at_construction(self):
         router = build_openrouter_free_router("test-key")

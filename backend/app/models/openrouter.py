@@ -112,7 +112,7 @@ def build_openrouter_free_router(
     """
     model_ids = tuple(dict.fromkeys((model_id, *fallback_model_ids)))
     if not model_ids or any(not item.endswith(":free") for item in model_ids):
-        raise ValueError("every OpenRouter model must be an explicitly free ':free' variant")
+        raise ValueError("OpenRouter model IDs must end in ':free'; every model must be an explicitly free variant")
     quota_client = OpenRouterFreeQuotaClient(api_key)
     provider = OpenAICompatibleChatProvider(
         base_url="https://openrouter.ai/api/v1",
