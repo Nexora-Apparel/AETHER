@@ -26,6 +26,7 @@ MODEL_ID = "@cf/zai-org/glm-4.7-flash"
 LEASE_TTL = timedelta(minutes=2)
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 MAX_OUTPUT_TOKENS = 1024
+MAX_TASKS_PER_UTC_DAY = 5
 
 
 class TaskRunOutcome(StrEnum):
@@ -62,6 +63,20 @@ class D1TaskRunner:
         )
         if claim is None:
             return TaskRunOutcome.IDLE
+        try:
+            budget_available = await self._repository.reserve_scheduled_slot(
+                max_per_day=MAX_TASKS_PER_UTC_DAY
+            )
+        except Exception:
+            budget_available = False
+        if not budget_available:
+            try:
+                await self._repository.release_claim(
+                    claim.task.task_id, claim.worker_id, claim.token
+                )
+            except Exception:
+                pass
+            return TaskRunOutcome.WAITING_FOR_RESOURCE
 
         work = asyncio.create_task(self._execute_claim(claim))
         heartbeat = asyncio.create_task(self._watch_lease(claim))
