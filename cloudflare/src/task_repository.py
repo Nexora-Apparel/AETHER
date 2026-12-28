@@ -212,7 +212,7 @@ class D1TaskRepository:
                  (event_id, task_id, from_status, to_status, occurred_at, reason)
                  SELECT ?, task_id, ?, ?, ?, ? FROM tasks
                  WHERE task_id = ({task_subquery}) AND status = ?
-                   AND updated_at = ?""",
+                   AND updated_at = ? AND changes() = 1""",
              (str(uuid4()), TaskStatus.QUEUED.value, TaskStatus.PLANNING.value, stamp,
               "claimed by worker", worker_id, digest, TaskStatus.PLANNING.value, stamp)),
             # expired running task -> paused -> planning, preserving recovery history
@@ -222,7 +222,7 @@ class D1TaskRepository:
             (f"""INSERT INTO task_events
                  (event_id, task_id, from_status, to_status, occurred_at, reason)
                  SELECT ?, task_id, ?, ?, ?, ? FROM tasks
-                 WHERE task_id = ({task_subquery}) AND status = ? AND updated_at = ?""",
+                 WHERE task_id = ({task_subquery}) AND status = ? AND updated_at = ? AND changes() = 1""",
              (str(uuid4()), TaskStatus.RUNNING.value, TaskStatus.PAUSED.value, stamp,
               "worker lease expired; execution requires recovery", worker_id, digest,
               TaskStatus.PAUSED.value, stamp)),
@@ -232,7 +232,7 @@ class D1TaskRepository:
             (f"""INSERT INTO task_events
                  (event_id, task_id, from_status, to_status, occurred_at, reason)
                  SELECT ?, task_id, ?, ?, ?, ? FROM tasks
-                 WHERE task_id = ({task_subquery}) AND status = ? AND updated_at = ?""",
+                 WHERE task_id = ({task_subquery}) AND status = ? AND updated_at = ? AND changes() = 1""",
              (str(uuid4()), TaskStatus.PAUSED.value, TaskStatus.PLANNING.value, stamp,
               "reclaimed by worker after lease expiry", worker_id, digest,
               TaskStatus.PLANNING.value, stamp)),
