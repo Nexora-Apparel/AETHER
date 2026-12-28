@@ -1234,12 +1234,8 @@ class Default(WorkerEntrypoint):
         return await asgi.fetch(app, request, self.env)
 
     async def scheduled(self, controller, runtime_env, ctx):
-        encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
-        ai_binding = getattr(runtime_env, "AI", None)
-        if not encryption_key or ai_binding is None:
-            print("AETHER scheduled worker deferred: required binding unavailable")
-            return
         try:
+            # D1-only preflight: idle 15-minute invocations consume zero AI Neurons.
             database = D1Database(runtime_env.AETHER_DB)
             migration = await database.fetch_one(
                 "SELECT version FROM schema_migrations WHERE version = ?",
@@ -1248,11 +1244,18 @@ class Default(WorkerEntrypoint):
             if migration is None:
                 print("AETHER scheduled worker deferred: task result migration is not applied")
                 return
-            runner = D1TaskRunner(
-                D1TaskRepository(database),
-                ai_binding,
-                encryption_key,
-            )
+            repository = D1TaskRepository(database)
+            if not await repository.has_runnable_task():
+                print("AETHER scheduled worker idle: no runnable queued task")
+                return
+
+            # Bindings and inference are touched only after SQL proves work exists.
+            encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
+            ai_binding = getattr(runtime_env, "AI", None)
+            if not encryption_key or ai_binding is None:
+                print("AETHER scheduled worker deferred: required binding unavailable")
+                return
+            runner = D1TaskRunner(repository, ai_binding, encryption_key)
             outcome = await runner.run_once()
             # Only a coarse outcome is logged; never task text, IDs, or lease tokens.
             print("AETHER scheduled worker outcome:", outcome.value)
