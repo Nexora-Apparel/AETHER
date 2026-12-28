@@ -171,6 +171,51 @@ class D1TaskRepository:
             key_b64=encryption_key, owner_id=owner_id, task_id=task_id,
         )
 
+    async def save_result(
+        self, task_id: str, result: str, *, owner_id: str, encryption_key: str
+    ) -> None:
+        """Persist a task artifact as owner-bound AES-GCM ciphertext."""
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        if not isinstance(result, str) or not result.strip() or len(result) > 16_000:
+            raise ValueError("task result must contain 1..16000 characters")
+        result_scope = f"result:{task_id}"
+        nonce, ciphertext = await encrypt_task_input(
+            result, key_b64=encryption_key, owner_id=owner_id, task_id=result_scope
+        )
+        results = await self._db.batch([
+            ("""INSERT INTO task_results
+                (task_id, owner_id, nonce, result_ciphertext, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(task_id) DO UPDATE SET
+                  nonce = excluded.nonce,
+                  result_ciphertext = excluded.result_ciphertext,
+                  created_at = excluded.created_at
+                WHERE task_results.owner_id = excluded.owner_id""",
+             (task_id, owner_id, nonce, ciphertext, datetime.now(timezone.utc).isoformat())),
+        ])
+        if not results or self._changes(results[0]) != 1:
+            raise TaskLeaseError("task result could not be stored for its owner")
+
+    async def get_result(
+        self, task_id: str, *, owner_id: str, encryption_key: str
+    ) -> str | None:
+        """Decrypt a result only for its owning task owner."""
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        row = await self._db.fetch_one(
+            """SELECT nonce, result_ciphertext FROM task_results
+               WHERE task_id = ? AND owner_id = ?""",
+            (task_id, owner_id),
+        )
+        if row is None:
+            return None
+        return await decrypt_task_input(
+            bytes(row["nonce"]), bytes(row["result_ciphertext"]),
+            key_b64=encryption_key, owner_id=owner_id,
+            task_id=f"result:{task_id}",
+        )
+
     async def get(self, task_id: str, *, owner_id: str) -> TaskRecord | None:
         row = await self._db.fetch_one(
             "SELECT * FROM tasks WHERE task_id = ? AND owner_id = ?", (task_id, owner_id)
