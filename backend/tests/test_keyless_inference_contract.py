@@ -32,8 +32,11 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn('let activeModelDriver = "puter";', script)
         self.assertIn('let puterModel = "claude-opus-5-5";', script)
         self.assertIn('puterModel = choice === "sonnet" ? "claude-sonnet-5-5" : "claude-opus-5-5";', script)
-        self.assertIn("Puter account allowance is used", script)
-        self.assertIn("not saved in AETHER encrypted chat history", script)
+        self.assertIn("Puter uses your account allowance", script)
+        self.assertIn("saved in AETHER", script)
+        self.assertIn("encrypted D1 chat history", script)
+        self.assertIn('"/v1/assistant/turn"', script)
+        self.assertNotIn("not saved in AETHER encrypted chat history", script)
         self.assertIn("Powered by Puter", html)
 
     def test_cloudflare_is_automatic_interactive_fallback_and_headless_cron_engine(self):
