@@ -1,13 +1,13 @@
 # AETHER — Bounded Background Execution Design
 
-**Status:** design audited; implementation not yet deployed  
+**Status:** bounded scheduled consumer implemented in PR; production deployment and local scheduled-event verification pending  
 **Scope:** Cloudflare D1 task queue + Python Worker scheduled execution + optional GitHub issue intake
 
 ## Existing components confirmed
 
 - `cloudflare/src/task_repository.py` already provides owner-scoped task creation, encrypted task-input storage, atomic D1 batches, expiring worker leases, lease heartbeats, claim release, and lease-guarded task transitions.
-- `cloudflare/src/main.py` exposes owner-authenticated task creation/list/read APIs, but does not currently call `claim_next`, heartbeat a lease, or execute queued tasks.
-- The deployed Worker currently exposes the FastAPI app through `Default = asgi.entrypoint(app)`.
+- `cloudflare/src/main.py` now exposes owner-authenticated task create/list/read/result/resume/cancel APIs and a Python WorkerEntrypoint scheduled handler. The ASGI fetch path is preserved through `asgi.fetch(app, request, self.env)`.
+- The scheduled handler uses the existing D1 task repository, renews a lease every 30 seconds, and processes no more than one task per invocation. The current implementation produces an encrypted text artifact only.
 - The local SQLite agent worker is a separate runtime and must remain separate; its SQLite database and Python dependencies cannot be assumed to run inside the Cloudflare Worker.
 - The Cloudflare plugin foundation currently has a narrow built-in calculator path. Do not treat the full local tool registry or arbitrary remote plugins as available in the Worker runtime.
 
@@ -18,10 +18,10 @@
 3. Configure a conservative schedule (initial target: every 15 minutes UTC). One scheduled invocation claims at most one task and enforces a strict execution budget. A Cron Trigger is periodic execution, not an always-on daemon.
 4. Claim tasks through `D1TaskRepository.claim_next`; use the returned lease token for heartbeat and all lease-guarded transitions. Never persist or log the raw lease token.
 5. Decrypt task instructions only after the task is claimed and only using the existing owner/task-bound encryption contract.
-6. Execute only registered Worker-safe tools. Keep read-only actions separate from external side effects. Side effects must stop at an approval boundary unless a valid owner approval is already present and bound to the exact action arguments.
-7. Persist checkpoints before external calls and after results. A lease expiry must result in a recoverable paused/waiting state, not an assumed success.
-8. Enforce one task per scheduled run, maximum model/tool calls, maximum prompt/output sizes, and no unbounded retry loops. Quota exhaustion defers work without a paid fallback.
-9. Record task events and a compact execution report. Never store raw provider secrets, raw lease tokens, or private prompts in GitHub issue comments or public logs.
+6. Current first iteration deliberately executes no external side-effect tools: it produces a text artifact using Workers AI and at most one read-only calculator call. It cannot browse, access private files, run shell/code, send messages, purchase items, or deploy. Future tool execution must use registered Worker-safe adapters and stop at an approval boundary for side effects.
+7. Persist the generated result using AES-GCM with owner/task-bound associated data before marking the task succeeded. A lease expiry or resource failure must never be reported as success.
+8. Enforce one task per scheduled run, a 16 KiB instruction/result ceiling, a 1,024-token output ceiling, renewable two-minute leases, at most five task attempts per UTC day, and no retry loop. Workers AI failures defer the task to waiting_for_resource; there is no paid fallback or provider quota preflight endpoint.
+9. Record task events and an encrypted result artifact. Scheduled logs contain only a coarse outcome; never log task content, raw lease tokens, or secrets.
 
 ## GitHub issue intake policy
 
@@ -40,23 +40,27 @@ The D1 queue and its leases already live beside the deployed Cloudflare Worker. 
 ## Free-tier and reliability constraints
 
 - Keep the current zero-budget policy: no paid provider fallback, no paid Cloudflare plan assumption, no paid GitHub runner, and no paid model.
-- Cloudflare Workers AI quota must be checked/handled as a hard limit; when the free allocation is exhausted, stop or defer the task.
+- Workers AI free-allocation exhaustion or provider errors must defer the task; no paid fallback exists. The runner has no preflight neuron-quota endpoint, so the provider's runtime rejection is the current signal.
 - Cron invocations may be delayed or missed during trigger propagation or platform events. The D1 queue remains durable and the next run can reclaim expired leases.
 - Set explicit CPU/runtime budgets based on the actual Cloudflare plan limits before enabling production scheduling.
-- Start with one task per invocation and a 15-minute schedule; do not increase concurrency until D1 lease and duplicate-execution tests pass.
+- Start with one task per invocation and a 15-minute UTC schedule; do not increase concurrency until D1 lease and duplicate-execution tests pass. The schedule is configured in Wrangler but is not live until deployment.
 
-## Required implementation sequence
+## Implementation status and remaining sequence
 
-1. Add a Python scheduled handler alongside the ASGI app using the currently supported Workers SDK entrypoint pattern.
-2. Extract a single-task executor that claims one task, decrypts input, runs the approved bounded tool/model loop, checkpoints, transitions status, and releases/renews its lease safely.
-3. Add tests for empty queue, successful task, lease loss, expired lease recovery, duplicate schedule invocation, provider quota exhaustion, approval-required side effects, and malformed/untrusted issue input.
-4. Add a GitHub issue-label intake workflow with least-privilege permissions and owner-author checks.
-5. Configure the Cloudflare Cron Trigger in Wrangler and validate with the documented local scheduled-event test route before deployment.
-6. Deploy only through the approved PR/production process; confirm cron invocation history and task events before claiming background execution is live.
+1. Implemented: Python WorkerEntrypoint preserves the ASGI fetch path and adds a scheduled handler.
+2. Implemented: D1TaskRunner claims one task, decrypts its instruction, renews a lease every 30 seconds, generates one bounded text artifact with at most one read-only calculator call, encrypts the result, transitions status, and releases the lease.
+3. Implemented: owner-scoped encrypted task result repository, migration 0008, result endpoint, and version-checked resume/cancel endpoints.
+4. Implemented tests: empty queue, success, missing runtime resources, model failure deferral, lease loss cancellation, encrypted result owner isolation, and migration cascade/version.
+5. Completed: GitHub Actions run 737 passed, including the daily task cap, migration-before-deploy workflow, and completed-only result guard. Remaining: validate the scheduled handler with Wrangler's local scheduled-event test route.
+6. Remaining: apply migration 0008 to production D1 before the Cron handler is allowed to claim tasks.
+7. Remaining: add GitHub issue-label intake only after owner-author checks, idempotency, and public-data classification tests exist.
+8. Deploy only through the approved PR/production process; confirm cron invocation history and task events before claiming background execution is live.
 
 ## Blockers before production activation
 
-- The scheduled handler and task executor are not implemented yet.
-- The current Cloudflare runtime does not expose a queue-processing route or scheduled task consumer.
-- Production cron behavior and free-tier runtime limits must be tested against the actual Cloudflare Worker deployment.
-- Public GitHub issue intake must remain disabled until owner-only filtering, idempotency, and public-data classification tests exist.
+- This implementation is in an unmerged PR and is not deployed.
+- Read-only inspection confirms production application schema_migrations is currently at 0007_personal_memory. The Cloudflare deployment workflow now applies pending remote D1 migrations before Worker deployment; the scheduled handler checks the 0008 marker and defers safely if it is missing.
+- The actual scheduled event must be tested locally with Wrangler and then verified in Cloudflare Cron Events after an approved deployment. No migration or deployment has been run.
+- Workers AI free-allocation exhaustion behavior and the scheduled runtime budget must be verified on the deployed account. No paid fallback is configured.
+- The first runner is text-artifact-only. External tools, file access, web search, and side effects are intentionally not available.
+- Public GitHub issue intake remains disabled until owner-only filtering, idempotency, and public-data classification tests exist.

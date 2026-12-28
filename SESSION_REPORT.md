@@ -76,3 +76,24 @@ Implement the first real provider integration from the original free-LLM resourc
 - No live provider request, API key, billing change, merge, or deployment was performed.
 - Verification: [GitHub Actions run 728 — success](https://github.com/Nexora-Apparel/AETHER/actions/runs/52351544401). 287 backend unit tests passed; all 56 Cloudflare D1 adapter tests passed; Python compilation, PWA asset check, package build, launcher/Codespaces syntax, and JavaScript checks passed. The temporary main-targeted verification PR #3 was closed unmerged; implementation remains in stacked PR #2.
 - Next: run CI, fix any failures, then implement Groq's opt-in Free Plan adapter only after the durable ledger passes and the account/privacy gates are independently confirmed.
+
+
+## Bounded Cloudflare scheduled task runner — 2026-12-28
+
+- Branch: agent/self-improve-scheduled-task-runner, stacked on the durable quota ledger PR #2. Production main remains unchanged.
+- Added migration 0008 for owner-scoped encrypted task result artifacts and a five-attempt-per-UTC-day scheduled inference budget. The migration cascades results when a task is deleted and records its schema version.
+- Extended D1TaskRepository with encrypted task result writes and reads. Result writes are constrained by the task's actual owner in SQL and use owner/task-specific AES-GCM associated data.
+- Added D1TaskRunner: one task maximum per invocation, renewable two-minute lease with 30-second heartbeat, bounded 16 KiB input/result, up to two Workers AI calls, at most one read-only calculator tool call, and a 1,024-token output ceiling.
+- The first runner intentionally creates text artifacts only and supports only the registered read-only calculator. It cannot browse, access private files, execute shell/code, send messages, purchase, or deploy. It explicitly instructs the model not to claim external side effects.
+- Worker AI/resource failures move a running task to waiting_for_resource; owner-scoped resume and cancel endpoints use optimistic task versions.
+- Added GET /v1/tasks/{task_id}/result for owner-authenticated decryption of the stored artifact.
+- Preserved the existing FastAPI route path by replacing the simple ASGI entrypoint export with a WorkerEntrypoint class that delegates fetch to asgi.fetch and also implements scheduled().
+- Added a 15-minute UTC Cron Trigger to wrangler.toml. The scheduled handler checks that migration 0008 is applied before claiming tasks, so an unapplied schema defers execution without claiming or corrupting tasks.
+- Added focused runner, repository, and migration tests. Verification: [GitHub Actions run 737 — success](https://github.com/Nexora-Apparel/AETHER/actions/runs/52354626021). 287 backend unit tests and 70 Cloudflare D1 adapter tests passed; compile, asset, packaging, launcher/Codespaces, and JS checks passed. Temporary verification PR #5 was closed unmerged; implementation remains in stacked PR #4. The five-per-day D1 budget reservation and exhaustion tests passed. The final completed-only result visibility guard also passed CI. The follow-up calculator tool-call test passed in run 731.
+- Read-only Cloudflare D1 inspection confirms production application schema_migrations is currently at 0007_personal_memory; 0008_task_results is not applied. Added a migration step to the existing Cloudflare deployment workflow so pending remote D1 migrations are applied before the Worker deploy. Cloudflare documents that pywrangler supports Wrangler commands and that non-interactive migration apply creates a backup. No migration or deployment was run in this session. The deployment workflow change was included in the CI-tested head.
+- Deployment remains intentionally blocked pending review/merge of the stacked PRs. Local scheduled-event verification and post-deployment Cron invocation history remain outstanding. No live Workers AI task was performed.
+- Next: run the full Python checks, fix failures, then update the production deployment workflow or document the exact owner-operated D1 migration step without triggering a deployment.
+
+- Added atomic daily budget reservations to the D1 task repository. The runner reserves a slot before model execution and releases the lease without changing task status when the daily cap is exhausted. Failed resource attempts still consume a slot conservatively; this cap is a local safety guard, not a guarantee of Workers AI neuron quota.
+
+- Tightened GET /v1/tasks/{task_id}/result so stored output is withheld until the task status is succeeded; this prevents a lease-lost or partial result from appearing as completed work.

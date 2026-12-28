@@ -33,7 +33,7 @@ recovery codes offline; they are returned only once.
 |---|---|
 | `POST /v1/tasks` | Create a task with a title, optional encrypted `instruction` (up to 16 KiB), and optional `data_class` (`public`, `internal`, or `confidential`; default `confidential`). |
 | `GET /v1/tasks?limit=50&offset=0` | List the authenticated owner's tasks. |
-| `GET /v1/tasks/{task_id}` | Read one task and its status history. |
+| `GET /v1/tasks/{task_id}` | Read one task and its status history. |\n| `GET /v1/tasks/{task_id}/result` | Read the encrypted-at-rest text artifact produced by the Cloudflare scheduled runner. |\n| `POST /v1/tasks/{task_id}/resume` | Requeue a paused or resource-waiting cloud task using `expected_version`. |\n| `POST /v1/tasks/{task_id}/cancel` | Cancel a cloud task using `expected_version`. |
 | `POST /v1/tasks/{task_id}/cancel` | Cancel using `expected_version`; unconsumed approvals are revoked atomically. |
 | `POST /v1/tasks/{task_id}/resume` | Requeue a paused or resource-waiting task using `expected_version`. |
 | `GET /v1/tasks/{task_id}/result` | Retrieve the final assistant response for a succeeded task. |
@@ -136,3 +136,10 @@ requires `OPENROUTER_API_KEY`, `AETHER_CHECKPOINT_KEY`, and
   requires a transactional shared database and separate review.
 - The API does not provide a public deployment configuration, production
   worker supervision, or an isolated OS/container tool sandbox.
+
+
+## Cloudflare scheduled task runner
+
+The Cloudflare Worker uses a 15-minute UTC Cron Trigger to claim at most one D1 task per invocation. It decrypts the owner-scoped instruction only after a lease is acquired, asks Workers AI to produce a bounded text artifact, encrypts that artifact with AES-GCM, and only then marks the task succeeded. The result endpoint withholds stored output until the task is in the succeeded state. The lease is renewed every 30 seconds and the raw token is never logged.
+
+The first cloud runner is intentionally text-artifact-only. It supports one registered, read-only calculator call and no other tools. A D1-backed safety budget allows at most five scheduled task attempts per UTC day; attempts that fail for resource reasons still consume a slot, so the cap cannot be bypassed by repeated retries. It cannot browse, read private files, execute code, send messages, make purchases, or deploy changes. Those actions are not implied by a task marked succeeded; success means only that AETHER produced and saved the requested text artifact. Resource failures move the task to waiting_for_resource; the owner can resume it after the resource is restored. No paid model fallback is configured. The Cron Trigger and migration 0008 are not live until the reviewed production deployment applies them.

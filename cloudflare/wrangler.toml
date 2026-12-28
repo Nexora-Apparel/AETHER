@@ -22,3 +22,6 @@ binding = "AETHER_DB"
 database_name = "aether-main"
 database_id = "d99fd094-81f4-4fba-8e06-36c0e6ab35e6"
 migrations_dir = "./migrations"
+
+[triggers]
+crons = ["*/15 * * * *"]
