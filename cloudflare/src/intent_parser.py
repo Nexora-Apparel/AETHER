@@ -40,7 +40,7 @@ def parse_user_intent(text: str) -> dict[str, Any]:
         title = re.sub(r"\s+", " ", clean)
         return {
             "kind": "queue_task", "explicit": True,
-            "title": title[:120], "instruction": clean[:8000],
+            "title": title[:120],
         }
     if _MEMORY_PATTERN.search(clean):
         return {"kind": "save_memory", "explicit": True}
