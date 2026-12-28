@@ -59,8 +59,8 @@ The D1 queue and its leases already live beside the deployed Cloudflare Worker. 
 ## Blockers before production activation
 
 - This implementation is in an unmerged PR and is not deployed.
-- Production D1 migration 0008 must be applied before the scheduled handler will claim any task. The handler checks the migration marker and defers safely if it is missing.
-- The actual scheduled event must be tested locally with Wrangler and then verified in Cloudflare Cron Events after an approved deployment.
+- Read-only inspection confirms production application schema_migrations is currently at 0007_personal_memory. The Cloudflare deployment workflow now applies pending remote D1 migrations before Worker deployment; the scheduled handler checks the 0008 marker and defers safely if it is missing.
+- The actual scheduled event must be tested locally with Wrangler and then verified in Cloudflare Cron Events after an approved deployment. No migration or deployment has been run.
 - Workers AI free-allocation exhaustion behavior and the scheduled runtime budget must be verified on the deployed account. No paid fallback is configured.
 - The first runner is text-artifact-only. External tools, file access, web search, and side effects are intentionally not available.
 - Public GitHub issue intake remains disabled until owner-only filtering, idempotency, and public-data classification tests exist.
