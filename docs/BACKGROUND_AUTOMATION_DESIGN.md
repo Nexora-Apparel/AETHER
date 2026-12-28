@@ -51,7 +51,7 @@ The D1 queue and its leases already live beside the deployed Cloudflare Worker. 
 2. Implemented: D1TaskRunner claims one task, decrypts its instruction, renews a lease every 30 seconds, generates one bounded text artifact, encrypts the result, transitions status, and releases the lease.
 3. Implemented: owner-scoped encrypted task result repository, migration 0008, result endpoint, and version-checked resume/cancel endpoints.
 4. Implemented tests: empty queue, success, missing runtime resources, model failure deferral, lease loss cancellation, encrypted result owner isolation, and migration cascade/version.
-5. Remaining: run CI for this branch and validate the scheduled handler with Wrangler's local scheduled-event test route.
+5. Completed: GitHub Actions run 729 passed. Remaining: validate the scheduled handler with Wrangler's local scheduled-event test route.
 6. Remaining: apply migration 0008 to production D1 before the Cron handler is allowed to claim tasks.
 7. Remaining: add GitHub issue-label intake only after owner-author checks, idempotency, and public-data classification tests exist.
 8. Deploy only through the approved PR/production process; confirm cron invocation history and task events before claiming background execution is live.
