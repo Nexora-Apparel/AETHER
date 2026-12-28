@@ -163,3 +163,11 @@ class D1ChatRepository:
                WHERE conversation_memory.owner_id = excluded.owner_id""",
             (conversation_id, owner_id, nonce, ciphertext, self._now()),
         )
+
+    async def user_turn_count_for_owner(self, conversation_id: str, owner_id: str) -> int:
+        row = await self._db.fetch_one(
+            """SELECT COUNT(*) AS total FROM conversation_messages
+               WHERE conversation_id = ? AND owner_id = ? AND role = 'user'""",
+            (conversation_id, owner_id),
+        )
+        return int(row["total"]) if row else 0
