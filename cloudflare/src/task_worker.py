@@ -22,7 +22,8 @@ except ImportError:
     from builtin_plugins import build_builtin_registry, calculator_context
 
 
-MODEL_ID = "@cf/zai-org/glm-4.7-flash"
+MODEL_ID_GENERAL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+MODEL_ID_CODING = "@cf/qwen/qwen2.5-coder-32b-instruct"
 LEASE_TTL = timedelta(minutes=2)
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 MAX_OUTPUT_TOKENS = 1024
@@ -36,8 +37,18 @@ class TaskRunOutcome(StrEnum):
     LEASE_LOST = "lease_lost"
 
 
+def _task_model_for_instruction(instruction: str) -> str:
+    """Select only the Cloudflare-native model appropriate for the queued task."""
+    import re
+    coding = re.search(
+        r"\\b(code|coding|program|debug|python|javascript|typescript|sql|html|css|api|repository|function|script|terminal|compile|stack trace)\\b",
+        instruction or "", re.I,
+    )
+    return MODEL_ID_CODING if coding else MODEL_ID_GENERAL
+
+
 class D1TaskRunner:
-    """Bounded task consumer using D1 leases and Workers AI."""
+    """Bounded task consumer using D1 leases and Workers AI only."""
 
     def __init__(
         self,
@@ -217,7 +228,7 @@ class D1TaskRunner:
             },
         }]
         response = self._plain_value(await self._ai.run(
-            MODEL_ID,
+            _task_model_for_instruction(instruction),
             {
                 "messages": messages,
                 "tools": tools,
