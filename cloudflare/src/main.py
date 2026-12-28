@@ -324,6 +324,20 @@ async def get_task_result(
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
+    provider_mode: Literal["auto", "cloudflare", "openrouter"] = "auto"
+
+
+def _is_complex_coding_request(message: str) -> bool:
+    """Conservative intent routing: only substantive engineering work uses OpenRouter."""
+    import re
+    patterns = (
+        r"\b(code|coding|program|debug|debugging|stack trace|traceback|compile|"
+        r"refactor|implement|architecture|architect|repository|repo|pull request|"
+        r"deployment|deploy|api|database schema|migration|unit test|test suite|"
+        r"function|script|typescript|javascript|python|sql|html|css|kotlin|"
+        r"build an app|build a website|write code|fix this bug)\b",
+    )
+    return any(re.search(pattern, message or "", re.I) for pattern in patterns)
 
 
 def _cloudflare_model_for_message(message: str) -> str:
@@ -355,11 +369,18 @@ async def _complete_live_chat(
     ai_binding,
     openrouter_key: str | None,
     pollinations_key: str | None,
+    provider_mode: Literal["auto", "cloudflare", "openrouter"] = "auto",
     max_tokens: int = 1024,
     temperature: float = 0.6,
 ):
-    """Interactive provider order: OpenRouter -> Cloudflare -> opt-in Pollinations."""
-    if openrouter_key:
+    """Route by explicit mode; Auto uses OpenRouter only for engineering-heavy prompts."""
+    use_openrouter = provider_mode == "openrouter" or (
+        provider_mode == "auto" and _is_complex_coding_request(
+            str(next((item.get("content", "") for item in reversed(messages)
+                      if item.get("role") == "user"), ""))
+        )
+    )
+    if use_openrouter and openrouter_key:
         try:
             provider = OpenRouterLiveProvider(
                 openrouter_key,
@@ -373,9 +394,10 @@ async def _complete_live_chat(
                 return result.payload, result.model, result.provider
         except Exception:
             emit_provider_diagnostic("openrouter", "inference", "runtime_error")
-    else:
+    elif use_openrouter:
         emit_provider_diagnostic("openrouter", "configuration", "not_configured")
 
+    # Cloudflare mode deliberately never touches OpenRouter or its D1 quota ledger.
     if ai_binding is not None:
         try:
             last_user = next(
@@ -383,7 +405,11 @@ async def _complete_live_chat(
                  if item.get("role") == "user"),
                 "",
             )
-            model = _cloudflare_model_for_message(str(last_user))
+            model = (
+                "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+                if provider_mode == "cloudflare"
+                else _cloudflare_model_for_message(str(last_user))
+            )
             params = {
                 "messages": messages,
                 "max_tokens": max_tokens,
@@ -407,7 +433,7 @@ async def _complete_live_chat(
 
     # Pollinations requires a user-created secret key and a positive eligible
     # account/key budget. It is never called unless that secret is configured.
-    if pollinations_key:
+    if provider_mode != "cloudflare" and pollinations_key:
         try:
             result = await PollinationsLiveProvider(pollinations_key).complete(
                 messages, tools, max_tokens=max_tokens, temperature=temperature
@@ -539,6 +565,7 @@ async def chat(
             ai_binding=ai_binding,
             openrouter_key=openrouter_key,
             pollinations_key=pollinations_key,
+            provider_mode=payload.provider_mode,
             max_tokens=1024,
             temperature=0.6,
         )
@@ -584,6 +611,7 @@ async def chat(
                     ai_binding=ai_binding,
                     openrouter_key=openrouter_key,
                     pollinations_key=pollinations_key,
+                    provider_mode=payload.provider_mode,
                     max_tokens=1024,
                     temperature=0.6,
                 )
