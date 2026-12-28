@@ -74,6 +74,7 @@ class ModelAgentLoop:
         approval_repository: SQLiteApprovalRepository | None = None,
         operation_repository: SQLiteToolOperationRepository | None = None,
         data_class: str = "confidential",
+        allow_free_fallback: bool = False,
     ) -> None:
         if not model.strip():
             raise ValueError("model must not be empty")
@@ -92,7 +93,10 @@ class ModelAgentLoop:
         self._max_output_tokens = max_output_tokens
         self._approval_repository = approval_repository
         self._operation_repository = operation_repository
+        if not isinstance(allow_free_fallback, bool):
+            raise ValueError("allow_free_fallback must be a boolean")
         self._data_class = data_class
+        self._allow_free_fallback = allow_free_fallback
 
     @property
     def model(self) -> str:
@@ -150,6 +154,7 @@ class ModelAgentLoop:
                 max_output_tokens=self._max_output_tokens,
                 provider_state=provider_state,
                 data_class=request_data_class,
+                allow_free_fallback=self._allow_free_fallback,
             )
             validate_request_shape(request)
             try:

@@ -23,7 +23,7 @@ def create_openrouter_app():
 
     database_path = Path(os.environ.get("AETHER_DB_PATH", "data/aether.sqlite3"))
     model_id = os.environ.get(
-        "OPENROUTER_MODEL_ID", "nvidia/nemotron-3.5-super-vl:free"
+        "OPENROUTER_MODEL_ID", "z-ai/glm-5.3:free"
     )
     worker = build_openrouter_worker(
         database_path,

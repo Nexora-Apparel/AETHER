@@ -117,6 +117,19 @@ class ModelAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(follow_up[-1].role, MessageRole.TOOL)
         self.assertEqual(follow_up[-1].tool_call_id, "call-1")
 
+    async def test_explicit_free_fallback_setting_is_forwarded_to_model_provider(self):
+        registry = self.make_registry()
+        provider = ScriptedProvider(final_response("Fallback-ready response."))
+        loop = ModelAgentLoop(
+            provider, registry, model="test-model", allow_free_fallback=True
+        )
+        result = await loop.run(
+            (ModelMessage(MessageRole.USER, (TextPart("test"),)),),
+            authorization=AuthorizationContext(),
+        )
+        self.assertEqual(result.status, AgentRunStatus.COMPLETED)
+        self.assertTrue(provider.requests[0].allow_free_fallback)
+
     async def test_side_effect_pauses_for_approval_without_running_handler(self):
         registry = self.make_registry()
         executed = []
