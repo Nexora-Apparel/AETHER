@@ -132,3 +132,8 @@ Implement the first real provider integration from the original free-LLM resourc
 - Updated the visible PWA model selector, mobile styling, keyless inference contract tests, architecture documentation, and this report. The older statements above describing Puter as optional and Cloudflare as the interactive default are superseded by this section.
 - Verification still required on the updated head: GitHub Actions CI, live Puter authentication/model access, fallback behavior when Puter is unavailable, and Android device UX. No live model call, billing action, deployment, merge, or secret access was performed.
 - Privacy note: a Claude turn that fails after consent may be sent to Cloudflare as a fallback. A user who declines the initial Puter disclosure is not routed to either provider for that message.
+
+
+- Updated-head CI verification: GitHub Actions run #763 (push, `52362304207`) and run #764 (pull request, `52362312581`) both completed successfully on code/test head `09d4511da3aeefb915c31b66b1251ae0fc31848f`.
+- Both runs passed Python/Cloudflare compilation, Cloudflare PWA asset synchronization, D1 adapter tests, packaged asset checks, launcher/Codespaces validation, JavaScript syntax validation, and the full unittest suite including the new Claude-first routing contract tests.
+- CI confirms repository-level syntax and unit-test contracts only. It does not validate a live Puter login, Claude model availability, real account allowance/overage, runtime fallback under actual browser/network failure, or Android device behavior.
