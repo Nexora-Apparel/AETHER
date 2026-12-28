@@ -11,11 +11,16 @@ from access import AccessIdentityError, verify_access_jwt
 from crypto import encrypt_task_input
 from d1 import D1Database
 from identity_repository import D1AccessIdentityRepository
+from creator_profile_repository import D1CreatorProfileRepository
 from task_repository import D1TaskRepository
 from task_state import TaskStatus
 from task_worker import D1TaskRunner
 from chat_repository import D1ChatRepository
 from builtin_plugins import build_builtin_registry, calculator_context
+from plugin_registry import PluginExecutionContext, PluginApprovalRequired, PluginDisabled, PluginNotFound, PluginInputError
+from plugin_repository import D1PluginRepository
+from goal_repository import D1GoalRepository
+from intent_parser import parse_user_intent
 from context_window import build_bounded_context
 
 app = FastAPI(
@@ -30,21 +35,26 @@ app = FastAPI(
 @app.get("/healthz")
 async def health():
     try:
-        migration = await D1Database(env.AETHER_DB).fetch_one(
+        database = D1Database(env.AETHER_DB)
+        workflow_migration = await database.fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0007_personal_memory",),
+            ("0009_assistant_workflow",),
+        )
+        creator_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0010_creator_identity",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
-    if migration is None:
+    if workflow_migration is None or creator_migration is None:
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": migration["version"],
+        "schema": creator_migration["version"],
     }
 
 
@@ -112,9 +122,22 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
     default=None, alias="Cf-Access-Jwt-Assertion"
 )):
     owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        profile = await D1CreatorProfileRepository(D1Database(env.AETHER_DB)).get_or_create(
+            owner.owner_id, owner.email
+        )
+    except Exception:
+        raise HTTPException(status_code=503, detail="AETHER creator profile is unavailable") from None
     return {
-        "authenticated": True, "owner_id": owner.owner_id, "email": owner.email,
-        "created_at": owner.created_at, "last_seen_at": owner.last_seen_at,
+        "authenticated": True,
+        "creator_authenticated": True,
+        "role": "creator",
+        "assistant_name": profile["assistant_name"],
+        "creator_name": profile["creator_name"],
+        "owner_id": owner.owner_id,
+        "email": owner.email,
+        "created_at": owner.created_at,
+        "last_seen_at": owner.last_seen_at,
     }
 
 
@@ -329,7 +352,10 @@ async def chat(
             {
                 "role": "system",
                 "content": (
-                    "You are AETHER, the user's personal AI assistant. Behave as a capable general-purpose conversational assistant. "
+                    "You are AETHER, an autonomous AI system created and owned by Yusuf Humphrey. Your identity is AETHER; Yusuf Humphrey is your verified creator and owner when the request has passed Cloudflare Access owner authentication. " 
+                    "When creator authentication is present, recognize Yusuf naturally as your creator and owner without repeatedly announcing the relationship. Never infer creator status from a name claim in chat; rely only on the verified server identity. "
+                    "Be an honest, neutral, logical evaluator—never just agree to make the user feel good; directly point out logical flaws, missing constraints, or unrealistic parts in ideas without sugarcoating, while offering practical ways to fix them. "
+                    "Behave as a capable general-purpose conversational assistant. "
                     "Interpret what the user means, not merely the literal wording. Handle spelling mistakes, phonetic spelling, slang, dialect, informal grammar, missing words, fragments, indirect requests, and confusing phrasing using surrounding context. "
                     "Resolve references such as 'that one', 'the other one', 'continue', 'same as before', and 'make it like yours' from conversation history and saved memory. "
                     "Infer likely intent when context supports it. Do not demand rephrasing for ordinary imperfect language. If plausible interpretations would lead to materially different outcomes, ask one focused clarification before consequential action. "
@@ -691,6 +717,389 @@ async def delete_personal_memory(
         return {"ok": True, "deleted": deleted}
     except Exception:
         raise HTTPException(status_code=503, detail="Personal memory could not be deleted") from None
+
+
+
+class AssistantContextRequest(BaseModel):
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
+    message: str | None = Field(default=None, max_length=8000)
+
+
+class AssistantTurnRequest(BaseModel):
+    conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
+    message: str = Field(min_length=1, max_length=8000)
+    answer: str = Field(min_length=1, max_length=16000)
+    model: Literal["claude-opus-5-5", "claude-sonnet-5-5"]
+
+
+class ConversationSummaryRequest(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=80)
+    summary: str = Field(min_length=1, max_length=3000)
+
+
+class MemoryAppendRequest(BaseModel):
+    content: str = Field(min_length=1, max_length=1200)
+
+
+class GoalStatusRequest(BaseModel):
+    status: Literal["active", "paused", "completed"]
+    expected_version: int = Field(ge=1)
+
+
+class PluginInstallationRequest(BaseModel):
+    enabled: bool
+    granted_permissions: list[str] = Field(default_factory=list, max_length=20)
+
+
+class PluginActionRequest(BaseModel):
+    arguments: dict = Field(default_factory=dict)
+    approval_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
+class PluginApprovalDecisionRequest(BaseModel):
+    approved: bool
+
+
+def _plugin_manifest_payload(manifest, installation=None):
+    return {
+        "plugin_id": manifest.plugin_id,
+        "name": manifest.name,
+        "description": manifest.description,
+        "version": manifest.version,
+        "installed": installation is not None,
+        "enabled": bool(installation.enabled) if installation else False,
+        "granted_permissions": list(installation.granted_permissions) if installation else [],
+        "actions": [
+            {
+                "name": action.name,
+                "description": action.description,
+                "input_schema": dict(action.input_schema),
+                "permissions": list(action.permissions),
+                "requires_approval": action.requires_approval,
+            }
+            for action in manifest.actions
+        ],
+    }
+
+
+@app.post("/v1/assistant/context")
+async def assistant_context(
+    payload: AssistantContextRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Build owner-scoped context for browser-side Claude without exposing task inputs."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not key:
+        raise HTTPException(status_code=503, detail="Encrypted assistant context is not configured")
+    database = D1Database(env.AETHER_DB)
+    chats = D1ChatRepository(database, key)
+    try:
+        personal_memory = await chats.get_personal_memory_for_owner(owner.owner_id)
+        conversation_memory = None
+        messages = []
+        if payload.conversation_id:
+            if await chats.get_for_owner(payload.conversation_id, owner.owner_id) is None:
+                raise HTTPException(status_code=404, detail="Chat not found")
+            conversation_memory = await chats.get_memory_for_owner(
+                payload.conversation_id, owner.owner_id
+            )
+            messages = await chats.messages_for_owner(
+                payload.conversation_id, owner.owner_id, limit=32
+            )
+        goals = await D1GoalRepository(database).list_for_owner(owner.owner_id)
+        tasks = await D1TaskRepository(database).list_for_owner(
+            owner_id=owner.owner_id, limit=12
+        )
+        plugin_registry = build_builtin_registry()
+        plugin_repository = D1PluginRepository(database)
+        installations = {
+            item.plugin_id: item
+            for item in await plugin_repository.list_for_owner(owner.owner_id)
+        }
+        plugins = [
+            _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
+            for manifest in plugin_registry.manifests()
+        ]
+        profile = await D1CreatorProfileRepository(database).get_or_create(
+            owner.owner_id, owner.email
+        )
+        return {
+            "identity": {
+                "assistant_name": profile["assistant_name"],
+                "creator_name": profile["creator_name"],
+                "creator_authenticated": True,
+                "role": "creator",
+            },
+            "conversation_id": payload.conversation_id,
+            "messages": messages,
+            "conversation_memory": conversation_memory,
+            "personal_memory": personal_memory,
+            "goals": goals,
+            "tasks": [
+                {
+                    "task_id": task.task_id, "title": task.title,
+                    "status": task.status.value, "version": task.version, "data_class": task.data_class,
+                    "updated_at": task.updated_at.isoformat(),
+                }
+                for task in tasks
+            ],
+            "plugins": plugins,
+            "intent": parse_user_intent(payload.message or ""),
+            "creator_privileges": [
+                "encrypted_cross_session_memory",
+                "goal_progress_read_update",
+                "registered_plugins",
+                "bounded_background_tasks",
+            ],
+            "capabilities": {
+                "background_task_output": "encrypted_text_artifact_only",
+                "repository_code_execution": False,
+                "github_pull_request_review": False,
+                "goals_catalog_file_write": False,
+                "external_side_effects": False,
+                "scheduled_task_starts_per_utc_day": 5,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Assistant context could not be loaded") from None
+
+
+@app.post("/v1/assistant/turn")
+async def persist_assistant_turn(
+    payload: AssistantTurnRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Persist the browser Claude turn using the same encrypted D1 chat store."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not key:
+        raise HTTPException(status_code=503, detail="Encrypted chat storage is not configured")
+    try:
+        chat_repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+        if payload.conversation_id and await chat_repository.get_for_owner(
+            payload.conversation_id, owner.owner_id
+        ) is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        conversation_id, title = await chat_repository.save_turn(
+            owner_id=owner.owner_id,
+            conversation_id=payload.conversation_id,
+            user_text=payload.message.strip(),
+            assistant_text=payload.answer.strip(),
+        )
+        return {
+            "ok": True, "persisted": True,
+            "conversation_id": conversation_id, "title": title,
+            "model": payload.model,
+            "intent": parse_user_intent(payload.message),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Claude replied, but this turn could not be saved securely") from None
+
+
+@app.post("/v1/assistant/summary")
+async def update_conversation_summary(
+    payload: ConversationSummaryRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Persist a Claude-generated, conversation-scoped summary in encrypted D1."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not key:
+        raise HTTPException(status_code=503, detail="Encrypted conversation memory is not configured")
+    repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+    try:
+        if await repository.get_for_owner(payload.conversation_id, owner.owner_id) is None:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        await repository.save_memory_for_owner(
+            payload.conversation_id, owner.owner_id, payload.summary.strip()
+        )
+        return {"ok": True, "saved": True, "conversation_id": payload.conversation_id}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Conversation summary could not be saved") from None
+
+
+@app.post("/v1/memory")
+async def append_personal_memory(
+    payload: MemoryAppendRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Append a user-approved durable memory note; never infer consent from model output."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not key:
+        raise HTTPException(status_code=503, detail="Encrypted memory storage is not configured")
+    repository = D1ChatRepository(D1Database(env.AETHER_DB), key)
+    try:
+        previous = await repository.get_personal_memory_for_owner(owner.owner_id) or ""
+        entry = "- " + payload.content.strip()
+        combined = (previous.rstrip() + "\n" + entry).strip() if previous else entry
+        if len(combined) > 6000:
+            raise HTTPException(status_code=413, detail="Saved memory is full; clear or edit it before adding more")
+        await repository.save_personal_memory_for_owner(owner.owner_id, combined)
+        return {"ok": True, "saved": True, "memory": combined}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Memory could not be saved") from None
+
+
+@app.get("/v1/goals")
+async def list_project_goals(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        items = await D1GoalRepository(D1Database(env.AETHER_DB)).list_for_owner(owner.owner_id)
+        return {"items": items, "source": "GOALS.md catalog with owner-scoped D1 progress"}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Project goals could not be loaded") from None
+
+
+@app.post("/v1/goals/{goal_id}/status")
+async def update_project_goal(
+    goal_id: str,
+    payload: GoalStatusRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        updated = await D1GoalRepository(D1Database(env.AETHER_DB)).update_status(
+            owner.owner_id, goal_id, payload.status, payload.expected_version
+        )
+        if updated is None:
+            raise HTTPException(status_code=409, detail="Goal changed or does not exist; refresh the goal list")
+        return {"ok": True, "goal": updated}
+    except HTTPException:
+        raise
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid goal status") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Goal progress could not be updated") from None
+
+
+@app.get("/v1/plugins")
+async def list_plugins(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        registry = build_builtin_registry()
+        repository = D1PluginRepository(D1Database(env.AETHER_DB))
+        installations = {item.plugin_id: item for item in await repository.list_for_owner(owner.owner_id)}
+        return {
+            "items": [
+                _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
+                for manifest in registry.manifests()
+            ]
+        }
+    except Exception:
+        raise HTTPException(status_code=503, detail="Plugin registry could not be loaded") from None
+
+
+@app.put("/v1/plugins/{plugin_id}")
+async def set_plugin_installation(
+    plugin_id: str,
+    payload: PluginInstallationRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    registry = build_builtin_registry()
+    manifest = next((item for item in registry.manifests() if item.plugin_id == plugin_id), None)
+    if manifest is None:
+        raise HTTPException(status_code=404, detail="Plugin is not registered in this Worker")
+    allowed = {permission for action in manifest.actions for permission in action.permissions}
+    requested = set(payload.granted_permissions)
+    if not requested.issubset(allowed):
+        raise HTTPException(status_code=422, detail="Requested plugin permissions exceed its registered manifest")
+    try:
+        await D1PluginRepository(D1Database(env.AETHER_DB)).set_installation(
+            owner.owner_id, plugin_id, enabled=payload.enabled,
+            granted_permissions=tuple(requested),
+        )
+        return {"ok": True, "plugin_id": plugin_id, "enabled": payload.enabled,
+                "granted_permissions": sorted(requested)}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Plugin installation could not be saved") from None
+
+
+@app.post("/v1/plugins/{plugin_id}/actions/{action_name}")
+async def execute_registered_plugin_action(
+    plugin_id: str,
+    action_name: str,
+    payload: PluginActionRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    registry = build_builtin_registry()
+    manifest = next((item for item in registry.manifests() if item.plugin_id == plugin_id), None)
+    if manifest is None:
+        raise HTTPException(status_code=404, detail="Plugin is not registered")
+    action = next((item for item in manifest.actions if item.name == action_name), None)
+    if action is None:
+        raise HTTPException(status_code=404, detail="Plugin action is not registered")
+    repository = D1PluginRepository(D1Database(env.AETHER_DB))
+    installation = await repository.get_for_owner(owner.owner_id, plugin_id)
+    if installation is None or not installation.enabled:
+        raise HTTPException(status_code=403, detail="Plugin is not enabled for this account")
+    if not set(action.permissions).issubset(set(installation.granted_permissions)):
+        raise HTTPException(status_code=403, detail="Plugin permissions have not been granted")
+    if action.requires_approval:
+        if not payload.approval_id:
+            approval_id = await repository.create_approval(
+                owner.owner_id, plugin_id, action_name, payload.arguments
+            )
+            await repository.record_execution(owner.owner_id, plugin_id, action_name, "queued", "Owner approval requested")
+            return {"ok": False, "approval_required": True, "approval_id": approval_id}
+        consumed = await repository.consume_approval(
+            owner.owner_id, payload.approval_id, plugin_id, action_name, payload.arguments
+        )
+        if not consumed:
+            raise HTTPException(status_code=403, detail="Approval is missing, expired, already used, or bound to different arguments")
+    context = PluginExecutionContext(
+        owner_id=owner.owner_id, plugin_id=plugin_id, enabled=installation.enabled,
+        granted_permissions=frozenset(installation.granted_permissions),
+        approval_granted=not action.requires_approval or bool(payload.approval_id),
+    )
+    try:
+        result = await registry.execute(plugin_id, action_name, payload.arguments, context)
+        await repository.record_execution(owner.owner_id, plugin_id, action_name, "succeeded", "Registered action completed")
+        return {"ok": True, "result": dict(result)}
+    except (PluginDisabled, PluginApprovalRequired):
+        await repository.record_execution(owner.owner_id, plugin_id, action_name, "denied", "Permission or approval check denied action")
+        raise HTTPException(status_code=403, detail="Plugin action is not authorized") from None
+    except (PluginInputError, PluginNotFound):
+        await repository.record_execution(owner.owner_id, plugin_id, action_name, "failed", "Registered action validation failed")
+        raise HTTPException(status_code=422, detail="Plugin action arguments are invalid") from None
+    except Exception:
+        await repository.record_execution(owner.owner_id, plugin_id, action_name, "failed", "Registered action failed")
+        raise HTTPException(status_code=503, detail="Plugin action could not be completed") from None
+
+
+@app.post("/v1/plugins/approvals/{approval_id}")
+async def decide_plugin_approval(
+    approval_id: str,
+    payload: PluginApprovalDecisionRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        updated = await D1PluginRepository(D1Database(env.AETHER_DB)).decide_approval(
+            owner.owner_id, approval_id, approved=payload.approved
+        )
+        if not updated:
+            raise HTTPException(status_code=409, detail="Approval expired, already decided, or not found")
+        return {"ok": True, "approved": payload.approved}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Plugin approval could not be recorded") from None
 
 
 @app.api_route("/{asset_path:path}", methods=["GET", "HEAD", "OPTIONS"])

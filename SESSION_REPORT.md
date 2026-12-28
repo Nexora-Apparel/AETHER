@@ -137,3 +137,44 @@ Implement the first real provider integration from the original free-LLM resourc
 - Updated-head CI verification: GitHub Actions run #763 (push, `52362304207`) and run #764 (pull request, `52362312581`) both completed successfully on code/test head `09d4511da3aeefb915c31b66b1251ae0fc31848f`.
 - Both runs passed Python/Cloudflare compilation, Cloudflare PWA asset synchronization, D1 adapter tests, packaged asset checks, launcher/Codespaces validation, JavaScript syntax validation, and the full unittest suite including the new Claude-first routing contract tests.
 - CI confirms repository-level syntax and unit-test contracts only. It does not validate a live Puter login, Claude model availability, real account allowance/overage, runtime fallback under actual browser/network failure, or Android device behavior.
+
+
+## Claude interactive workflow integration — 2026-12-28
+
+- Created stacked branch `agent/self-improve-claude-workflow-integration` from the Claude-first PR #8 head. This stage is isolated in its own PR and does not change `main` or production.
+- Added authenticated `POST /v1/assistant/context`: re-verifies Cloudflare Access owner identity and returns only owner-scoped recent chat messages, encrypted conversation/personal memory, GOALS.md progress, bounded task metadata, and in-process plugin manifests/installation state. It deliberately excludes encrypted task instructions, task results, plugin configuration ciphertext, credentials and encryption keys.
+- Added authenticated `POST /v1/assistant/turn` to persist Claude Opus/Sonnet user+assistant turns through the existing AES-GCM D1 chat repository.
+- Added authenticated `POST /v1/assistant/summary` and the `aether_update_conversation_summary` tool so Claude can maintain conversation-scoped encrypted rolling summaries for long threads, separately from cross-chat personal memory. Existing conversation IDs are checked against the authenticated owner before saving.
+- Added `POST /v1/memory` for appending non-sensitive durable notes after an explicit owner confirmation in the PWA. Existing memory deletion controls remain unchanged. The Claude system/tool instructions prohibit storing credentials, recovery codes, financial account details, health information and highly sensitive personal details.
+- Added `intent_parser.py` as a conservative, non-executing hint classifier for explicit queue, memory and goal-status language. It never performs actions or substitutes for the model's tool request and server-side authorization.
+- Added migration `0009_assistant_workflow` and `D1GoalRepository` for owner-scoped, versioned goal progress mirrored from the strategic catalog in `GOALS.md`. Goal updates use optimistic concurrency and require owner confirmation.
+- Wired `/v1/plugins` GET/PUT and action/approval endpoints to the existing in-process registry and D1 plugin repository. The PWA can list, enable/disable and invoke registered actions; manifests, argument schemas, enabled installation, granted permissions, and exact-argument expiring one-time approvals are checked server-side. Only the built-in calculator is currently registered; arbitrary external plugins are not connected.
+- Added Puter.js function calling through the documented `tools`, `toolChoice`, `parallelToolCalls`, and `normalize` options.
+- Extended Claude task tools to inspect task status, confirm cancellation/resume, and retrieve completed artifacts only after a separate confirmation that the result may be sent to Puter. Queue confirmation displays the exact bounded instruction before creating a task. Registered tools cover context refresh, plugin listing/install/action, confirmed goal status changes, confirmed memory append, and confirmed background task creation. Calls run sequentially with a six-call per-turn limit.
+- All state-changing tool proposals require owner confirmation in the PWA. If a tool completes and Claude then fails, the PWA does not replay the turn through Cloudflare, avoiding duplicate side effects; it attempts to save an explicit action summary.
+- Preserved the same D1 conversation ID when switching between Claude Opus, Claude Sonnet and Cloudflare fallback, so provider changes no longer fork or discard the conversation context.
+- Updated first-use Puter disclosure and visible PWA copy: recent history, saved memory, goal/task summaries and plugin metadata may be sent to Puter; Claude turns are stored in encrypted AETHER D1; state changes require confirmation.
+- The existing Cron worker remains Cloudflare Workers AI only, bounded to five task starts per UTC day, and currently produces encrypted text artifacts only. It does not edit GitHub repositories, execute code/tests, create PRs, or deploy. Queued coding requests can currently produce preparation/draft artifacts, not autonomous code changes.
+- Added unit/contract tests for intent parsing, goal repository ownership/versioning, migration readiness, Claude tool-call wiring, consent disclosure, and context exclusion of task instructions/results.
+- Live Puter function calls, live D1 migration, account billing/allowance, Cloudflare deployment and Android device behavior are not yet verified. No secrets were read or changed; no merge or deployment was performed.
+
+
+- Latest-head CI verification: GitHub Actions run #813 (push, `52364688054`) and run #814 (pull request, `52364698096`) both completed successfully on code/test head `39940741db7d902b9ce13951e09279eb51b5adb4`.
+- Both runs passed Python/Cloudflare compilation, PWA asset checks, Cloudflare D1 adapter tests, package validation, launcher/Codespaces checks, JavaScript syntax validation, and the complete 294-test suite including the new workflow integration tests.
+- The first integration CI run identified one stale PR #8 contract assertion that still expected Claude turns not to be saved in D1. The assertion was updated to require encrypted D1 persistence and the new assistant turn endpoint; the latest push and PR runs passed.
+- A report-only follow-up commit may trigger another CI run; no runtime code changed after the passing code/test head. Live Puter function calling, D1 migration against production, and Android UX still require the owner test after deployment.
+
+
+- Final integration CI verification after conversation-summary and task-lifecycle additions: GitHub Actions run #823 (push, `52364981626`) and run #824 (pull request, `52364989470`) both completed successfully on implementation head `326d073376e9a67e76e1ad27855d9515d15d53e1`.
+- Both final runs passed all 294 unit tests, Cloudflare/Python compilation, PWA asset validation, D1 adapter tests, package checks, launcher/Codespaces validation, and JavaScript syntax validation.
+- The only earlier failures were stale test expectations inherited from PR #8's former browser-only Claude persistence contract; those tests now assert the encrypted D1 persistence and context/summary APIs.
+
+## Final creator identity and reasoning update (2026-12-28)
+
+- Added canonical AETHER / Yusuf Humphrey creator identity to the Cloudflare fallback prompt and Claude Opus/Sonnet system context.
+- Added owner-scoped assistant_creator_profiles D1 table in migration 0010_creator_identity and D1CreatorProfileRepository. /v1/me and /v1/assistant/context return creator identity only after the existing Cloudflare Access JWT and ACCESS_OWNER_EMAIL checks pass.
+- The private Worker remains owner-only. A user-typed name or browser storage value is not authentication. No redundant CREATOR_SECRET is introduced; Cloudflare Access is the authentication boundary.
+- Added the requested honest, neutral, logical evaluator rule to both model prompts.
+- Claude context explicitly exposes D1 memory, D1 goal progress, registered plugins and bounded Cron tasks. It also states that the GOALS.md catalog itself is read-only from this Worker and GitHub PR review is not connected; the Worker must not claim those unavailable capabilities.
+- Health readiness now requires both 0009_assistant_workflow and 0010_creator_identity.
+- Added creator identity and capability-boundary contract tests. Initial CI found an outdated test assertion requiring the prior schema check to remain; health readiness was corrected to check both migrations. A subsequent run passed D1 adapter tests and frontend validation but was cancelled during the full test step by a newer branch update. Final full-suite verification is pending.
