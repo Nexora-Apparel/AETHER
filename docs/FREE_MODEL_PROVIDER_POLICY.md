@@ -33,13 +33,33 @@ Google's current unpaid-services terms say prompts and responses may be used to 
 
 NVIDIA Developer Program API access is free for prototyping, research, development, and evaluation. NVIDIA states production use requires an NVIDIA AI Enterprise license. Therefore NIM is not an unattended production fallback for this zero-budget project. It may be used only for local development/evaluation if account terms permit.
 
-## Community proxies — source review required before use
+## Community and local proxy projects — audited by exact repository
 
-Public GitHub repositories can be inspected, cloned, forked, and adapted without repository-owner permission when their licenses and terms permit. Public accessibility is not a security or license audit. Each proxy still needs source, license, maintainer, dependency, credential-flow, upstream-provider, and quota review. A proxy is not an independent inference provider and does not create a free quota.
+Public GitHub repositories can be inspected, cloned, forked, and adapted without repository-owner permission, subject to the repository license and applicable terms. Public accessibility is not a security audit. A proxy is not an independent inference provider and does not create a free upstream quota.
+
+### Alishahryar1/free-claude-code — local multi-provider router; not integrated
+
+- Repository: [Alishahryar1/free-claude-code](https://github.com/Alishahryar1/free-claude-code).
+- The README describes a local FastAPI proxy supporting multiple coding clients and provider adapters, including free, paid, subscription, and local providers. It explicitly says provider free-tier availability and limits are controlled by each provider and may change.
+- Current repository license is AGPL-3.0-only, not MIT. If AETHER copies, modifies, or distributes this code or a derivative, AGPL obligations need review. Running an unmodified private copy is distinct from distributing a derivative.
+- The current `pyproject.toml` pins Python `==3.14.10` and has a substantial dependency set. This is not a drop-in dependency for AETHER's existing runtime and should not be installed wholesale.
+- Candidate use: study its provider-adapter patterns and per-provider rate limiting. Do not import its whole runtime or execute its install scripts blindly. Any provider it connects to must independently pass AETHER's cost and privacy policy.
+
+### kuk-888/aws-quick2api — local AWS Quick OAuth gateway; not integrated
+
+- Repository: [kuk-888/aws-quick2api](https://github.com/kuk-888/aws-quick2api), MIT license, Node.js `>=22.13.0`.
+- It is a self-hosted gateway that authenticates to Amazon Quick using OAuth PKCE, browser cookies, or local Outpost credentials. This is not an AWS Bedrock/NVIDIA/Groq free API key and does not establish an independent free inference entitlement.
+- Its `.env.example` defaults to loopback binding and `INCOGNITO=true`; remote exposure requires careful admin-password, proxy-trust, and network configuration. Incognito mode is a setting, not a substitute for verifying upstream retention and account terms.
+- Candidate use: local-only experimentation after reviewing OAuth/token storage, account terms, update mechanism, and upstream data handling. Do not deploy publicly or place AWS Quick credentials in GitHub Actions, Cloudflare, or AETHER secrets. It is not suitable as a required unattended production provider until its upstream entitlement and terms are verified.
+
+### IngARodriguez/openapis — hosted third-party beta gateway; not approved for AETHER data
+
+- Repository: [IngARodriguez/openapis](https://github.com/IngARodriguez/openapis), MIT license. The repository describes a hosted open-beta endpoint at `api.openapis.online` and instructs clients to use the shared endpoint with a generic `admin` API key.
+- This is not a local-only proxy. Prompts and completions are sent to a third-party hosted service; the operator may be able to inspect or retain them. The README itself says the API is in open beta and may not be continuously available.
+- Do not send AETHER private conversations, personal data, credentials, source code, or tool outputs to this endpoint. It may be tested only with synthetic/public prompts if independently checked at the time of use. No production routing.
 
 - Promotional-credit gateways are not permanent free inference and are not eligible as unattended $0 providers.
-- Unofficial adapters that reuse consumer-account credentials or undocumented internal endpoints are not approved for production.
-- The supplied “Free Claude Code Local Proxy” and “OpenAPIs Community Proxy” entries need their exact repository URLs before their identity, license, and implementation can be reviewed; generic `https://github.com` links do not identify a repository.
+- Unofficial adapters that reuse consumer-account credentials or undocumented internal endpoints remain excluded from production unless upstream terms explicitly permit the use and the credential flow is audited.
 
 ## Source directories and gateway projects reviewed
 
