@@ -6,10 +6,10 @@ from pydantic import BaseModel, Field
 from fastapi.responses import Response
 from workers import asgi, env
 
-from src.access import AccessIdentityError, verify_access_jwt
-from src.d1 import D1Database
-from src.identity_repository import D1AccessIdentityRepository
-from src.task_repository import D1TaskRepository
+from access import AccessIdentityError, verify_access_jwt
+from d1 import D1Database
+from identity_repository import D1AccessIdentityRepository
+from task_repository import D1TaskRepository
 
 app = FastAPI(
     title="AETHER",
