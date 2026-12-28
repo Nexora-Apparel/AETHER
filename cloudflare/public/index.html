@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#101714">
-  <meta name="description" content="AETHER local-first personal AI control panel">
+  <meta name="theme-color" content="#212121">
+  <meta name="description" content="AETHER — your personal assistant">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <title>AETHER</title>
@@ -12,124 +12,78 @@
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="/" aria-label="AETHER home"><span class="brand-mark">A</span><span>AETHER</span></a>
-    <span id="connection" class="connection">LOCAL CONTROL PANEL</span>
-    <button id="new-recovery" class="quiet hidden" type="button">Recovery codes</button>
-    <button id="logout" class="quiet hidden" type="button">Sign out</button>
+  <div id="drawer-scrim" class="drawer-scrim" hidden></div>
+  <aside id="chat-drawer" class="chat-drawer" aria-label="Chat history" aria-hidden="true">
+    <div class="drawer-top">
+      <a class="drawer-brand" href="/" aria-label="AETHER home"><span class="brand-mark">A</span><span>AETHER</span></a>
+      <button id="close-drawer" class="icon-button drawer-close" type="button" aria-label="Close menu">×</button>
+    </div>
+    <label class="search-box"><span aria-hidden="true">⌕</span><input id="history-search" type="search" placeholder="Search" autocomplete="off" aria-label="Search chats"></label>
+    <button id="drawer-new-chat" class="drawer-new-chat" type="button"><span aria-hidden="true">＋</span> New chat</button>
+    <div id="conversation-list" class="conversation-list" aria-live="polite">
+      <p class="history-empty">Your chats will appear here.</p>
+    </div>
+    <div class="profile-row">
+      <span id="profile-avatar" class="profile-avatar">H</span>
+      <span id="profile-name" class="profile-name">Your account</span>
+    </div>
+  </aside>
+
+  <header class="app-header">
+    <div class="header-left">
+      <button id="open-drawer" class="icon-button menu-button" type="button" aria-label="Open chat history">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/></svg>
+      </button>
+      <button id="model-selector" class="model-selector" type="button" aria-label="Selected assistant">AETHER 4o <span aria-hidden="true">⌄</span></button>
+    </div>
+    <button id="header-new-chat" class="icon-button compose-button" type="button" aria-label="New chat">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9M16 3l5 5-10 10-5 1 1-5L17 4z"/></svg>
+    </button>
   </header>
 
-  <main>
-    <section id="auth-view" class="auth-wrap">
-      <div class="intro">
-        <p class="eyebrow">PRIVATE PERSONAL AI WORKSPACE</p>
-        <h1>Verifying your<br><span>owner session.</span></h1>
-        <p class="muted" role="status">Cloudflare Access is checking your identity. This workspace is restricted to its owner.</p>
-      </div>
+  <main id="main-content" class="main-content">
+    <section id="auth-view" class="auth-view" aria-live="polite">
+      <span class="brand-mark auth-mark">A</span>
+      <p>Opening your AETHER account…</p>
     </section>
-
-    <section id="app-view" class="hidden app-shell">
-      <aside class="chat-sidebar" aria-label="Chat navigation">
-        <div class="sidebar-top"><span class="sidebar-brand"><span class="brand-mark">A</span> AETHER</span><button id="new-chat" class="new-chat" type="button">＋ New chat</button></div>
-        <p class="sidebar-label">RECENT</p><div id="conversation-list" class="conversation-list"><p class="sidebar-empty">Your conversations will appear here.</p></div>
-        <div class="sidebar-bottom"><button id="open-controls" class="sidebar-action" type="button">⚙ Control center</button><span class="sidebar-owner" id="sidebar-owner"></span></div>
-      </aside>
-      <div class="chat-main">
-      <div class="welcome-row">
-        <div><p class="eyebrow">AETHER WORKSPACE</p><h1>Control center</h1><p class="muted">Tasks, approvals and memory — stored on your configured backend.</p></div>
-        <span id="user-email" class="user-chip"></span>
-      </div>
-      <nav class="tabs" aria-label="Workspace sections">
-        <button class="tab active" data-tab="chat" type="button">Chat</button>
-        <button class="tab" data-tab="tasks" type="button">Control</button>
-        <button class="tab" data-tab="memory" type="button">Memory</button>
-      </nav>
-
-      <section id="chat-tab" class="tab-panel chat-workspace">
-        <div class="chat-heading">
-          <div><p class="eyebrow">AETHER ASSISTANT</p><h2>What are we working on?</h2></div>
-          <span class="mode-chip">LOCAL WORKER</span>
+    <section id="app-view" class="app-view" hidden>
+      <div id="chat-messages" class="chat-messages" aria-live="polite" aria-relevant="additions text">
+        <div class="empty-state">
+          <span class="empty-logo">A</span>
+          <h1>What can I help with?</h1>
         </div>
-        <div id="chat-messages" class="chat-messages" aria-live="polite">
-          <div class="chat-empty"><span class="chat-orb">A</span><h3>Your workspace starts here.</h3><p>Send a task or question. AETHER will track it and show the result when its configured worker finishes.</p></div>
+      </div>
+
+      <div class="composer-area">
+        <div id="suggestion-chips" class="suggestion-chips" aria-label="Suggestions">
+          <button class="suggestion-chip" type="button" data-prompt="Create an image">Create an image</button>
+          <button class="suggestion-chip" type="button" data-prompt="Summarize this text: ">Summarize text</button>
+          <button class="suggestion-chip" type="button" data-prompt="Help me write ">Help me write</button>
+          <button class="suggestion-chip" type="button" data-prompt="Help me brainstorm ideas for ">Brainstorm</button>
         </div>
         <form id="chat-form" class="chat-composer">
           <label class="sr-only" for="chat-message">Message AETHER</label>
-          <textarea id="chat-message" name="message" rows="2" maxlength="16000" placeholder="Message AETHER…" required></textarea>
-          <div class="composer-bottom">
-            <label class="classification-label">Data
-              <select name="data_class">
-                <option value="confidential" selected>Confidential</option>
-                <option value="internal">Internal</option>
-                <option value="public">Public</option>
-              </select>
-            </label>
-            <span class="composer-hint">Enter to send · Shift+Enter for a new line</span>
-            <button id="chat-send" class="send-button" type="submit" aria-label="Send message">↑</button>
+          <textarea id="chat-message" name="message" rows="1" maxlength="16000" placeholder="Message AETHER" autocomplete="off" required></textarea>
+          <div class="composer-actions">
+            <div class="composer-left">
+              <button id="attach-button" class="composer-icon" type="button" aria-label="Add photos and files" title="Add photos and files">＋</button>
+              <input id="attachment-input" type="file" accept="image/*,.pdf,.txt,.doc,.docx" multiple hidden>
+              <button id="search-toggle" class="search-toggle" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg><span>Search</span></button>
+            </div>
+            <div class="composer-right">
+              <button id="voice-button" class="composer-icon microphone-button" type="button" aria-label="Voice input" title="Voice input">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"/></svg>
+              </button>
+              <button id="chat-send" class="send-button" type="submit" aria-label="Send message" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+              </button>
+            </div>
           </div>
         </form>
-        <p class="chat-disclaimer">Tasks are securely queued. The execution engine and real AI inference are not deployed yet.</p>
-      </section>
-
-      <section id="tasks-tab" class="tab-panel hidden">
-        <div class="section-head"><div><p class="eyebrow">EXECUTION QUEUE</p><h2>New task</h2></div><span class="muted small">Max 200 characters</span></div>
-        <form id="task-form" class="panel task-form">
-          <label>Task title<input name="title" required maxlength="200" placeholder="Prepare a research summary"></label>
-          <label>Data classification
-            <select name="data_class">
-              <option value="confidential" selected>Confidential — safest default</option>
-              <option value="internal">Internal — non-public operational notes</option>
-              <option value="public">Public — only non-sensitive information</option>
-            </select>
-          </label>
-          <label class="wide">Full instructions (optional, up to 16 KB)
-            <textarea name="instruction" maxlength="16000" rows="3" placeholder="Describe the outcome, constraints, sources, and steps. Stored encrypted before the task enters the queue."></textarea>
-          </label>
-          <button class="primary" type="submit">Queue task</button>
-        </form>
-        <div class="section-head"><div><p class="eyebrow">PERSISTENT WORK</p><h2>Your tasks</h2></div><button id="refresh-tasks" class="secondary compact" type="button">Refresh</button></div>
-        <div id="task-list" class="stack-list"><p class="muted">Sign in to load tasks.</p></div>
-        <section id="task-detail" class="panel hidden" aria-live="polite"></section>
-      </section>
-
-      <section id="memory-tab" class="tab-panel hidden">
-        <div class="section-head"><div><p class="eyebrow">USER-CONTROLLED CONTEXT</p><h2>Personal memory</h2></div><span class="muted small">Encrypted at rest</span></div>
-        <form id="memory-form" class="panel">
-          <input name="memory_id" type="hidden" value="">
-          <input name="expected_version" type="hidden" value="">
-          <label>Memory title<input name="title" required maxlength="512" placeholder="Preferred answer style"></label>
-          <label>Memory content<textarea name="content" required maxlength="65536" rows="3" placeholder="A stable preference or useful fact…"></textarea></label>
-          <div class="form-grid">
-            <label>Category<select name="kind"><option value="semantic">Semantic fact / preference</option><option value="episodic">Past decision / outcome</option><option value="procedural">Reusable workflow</option></select></label>
-            <label>Sensitivity<select name="sensitivity"><option value="confidential" selected>Confidential</option><option value="internal">Internal</option><option value="public">Public</option></select></label>
-          </div>
-          <label>Source<input name="source" value="user-approved" required maxlength="256"></label>
-          <label>Provenance<input name="provenance" value="Entered by account owner" required maxlength="2048"></label>
-          <label class="checkline"><input name="share_with_model" type="checkbox"> Allow AETHER to use this memory in model context</label>
-          <p class="muted small">Sharing is off by default. Task classification still limits which memories can reach a model.</p>
-          <label>Retention<select name="retention_days"><option value="">No automatic expiry</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
-          <div class="item-actions">
-            <button id="memory-submit" class="primary" type="submit">Save encrypted memory</button>
-            <button id="memory-cancel" class="quiet hidden" type="button">Cancel edit</button>
-          </div>
-        </form>
-        <div class="section-head"><div><p class="eyebrow">STORED RECORDS</p><h2>Your memory</h2></div><button id="refresh-memory" class="secondary compact" type="button">Refresh</button></div>
-        <div id="memory-list" class="stack-list"><p class="muted">No memory loaded.</p></div>
-      </section>
+        <p class="chat-disclaimer">AETHER can make mistakes. Check important info.</p>
       </div>
     </section>
-    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </main>
-  <dialog id="recovery-dialog" class="recovery-dialog">
-    <p class="eyebrow">ONE-TIME ACCOUNT RECOVERY</p>
-    <h2>Save these recovery codes offline</h2>
-    <p class="muted small">They are shown only once. Store them somewhere separate from this phone. Anyone with these codes may be able to recover your account.</p>
-    <pre id="recovery-codes" class="recovery-codes"></pre>
-    <div class="item-actions">
-      <button id="copy-recovery" class="secondary" type="button">Copy codes</button>
-      <button id="close-recovery" class="primary" type="button">I've saved them</button>
-    </div>
-  </dialog>
-  <footer><span>AETHER · LOCAL-FIRST</span><span>Zero paid services required for mock mode</span></footer>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
