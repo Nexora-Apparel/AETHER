@@ -13,6 +13,7 @@ from backend.app.orchestration.checkpoints import AgentCheckpointStore
 from backend.app.persistence.sqlite_approvals import SQLiteApprovalRepository
 from backend.app.persistence.sqlite_checkpoints import SQLiteCheckpointRepository
 from backend.app.persistence.sqlite_memory import SQLiteMemoryRepository
+from backend.app.persistence.sqlite_quota import SQLiteQuotaLedger
 from backend.app.persistence.sqlite_tasks import SQLiteTaskRepository
 from backend.app.persistence.sqlite_task_inputs import SQLiteTaskInputRepository
 from backend.app.persistence.sqlite_tool_operations import SQLiteToolOperationRepository
@@ -97,7 +98,10 @@ def build_openrouter_worker(
     register_tools: Callable[[ModelToolRegistry], None] | None = None,
 ) -> TaskWorker:
     """Compose the optional public-data-only OpenRouter free inference worker."""
-    provider = build_openrouter_free_router(api_key, model_id=model_id)
+    quota_ledger = SQLiteQuotaLedger(database_path)
+    provider = build_openrouter_free_router(
+        api_key, model_id=model_id, quota_ledger=quota_ledger
+    )
 
     def register_openrouter_tools(registry: ModelToolRegistry) -> None:
         register_public_research_tool(registry)
