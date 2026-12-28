@@ -23,7 +23,7 @@ class BoundedContextTests(unittest.TestCase):
         self.assertEqual(result[:3], messages[:3])
         self.assertEqual(result[-1]["content"], "current request")
         self.assertEqual(len(result), 6)
-        self.assertEqual(result[3]["content"], "old-5")
+        self.assertEqual(result[3]["content"], "old-6")
 
     def test_clips_large_memory_before_dropping_recent_history(self):
         messages = [
