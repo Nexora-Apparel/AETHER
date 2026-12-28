@@ -92,6 +92,7 @@
     $("#connection").textContent = "AUTHENTICATED · LOCAL API";
     refreshTasks();
     refreshMemory();
+    loadChatHistory();
   }
 
   function showAuth() {
@@ -219,9 +220,11 @@
   document.querySelectorAll("[data-tab]").forEach((button) => {
     button.addEventListener("click", () => {
       document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item === button));
+      $("#chat-tab").classList.toggle("hidden", button.dataset.tab !== "chat");
       $("#tasks-tab").classList.toggle("hidden", button.dataset.tab !== "tasks");
       $("#memory-tab").classList.toggle("hidden", button.dataset.tab !== "memory");
       if (button.dataset.tab === "memory") refreshMemory();
+      if (button.dataset.tab === "tasks") refreshTasks();
     });
   });
 
@@ -272,6 +275,117 @@
       addText(list, "p", "error", error.message);
     }
   }
+
+  function addChatMessage(role, text, extraClass = "") {
+    const list = $("#chat-messages");
+    const empty = list.querySelector(".chat-empty");
+    if (empty) empty.remove();
+    const item = document.createElement("article");
+    item.className = "chat-message " + (role === "user" ? "user-message" : "assistant-message") + (extraClass ? " " + extraClass : "");
+    const label = addText(item, "div", "message-label", role === "user" ? "YOU" : "AETHER");
+    const body = addText(item, "div", "message-body", text);
+    list.append(item);
+    list.scrollTop = list.scrollHeight;
+    return { item, body };
+  }
+
+  async function loadChatHistory() {
+    if (!token) return;
+    const list = $("#chat-messages");
+    list.replaceChildren();
+    try {
+      const data = await api("/v1/tasks?limit=20&offset=0");
+      const tasks = (data.items || []).slice().reverse();
+      if (!tasks.length) {
+        const empty = document.createElement("div");
+        empty.className = "chat-empty";
+        addText(empty, "span", "chat-orb", "A");
+        addText(empty, "h3", "", "Your workspace starts here.");
+        addText(empty, "p", "", "Send a task or question. AETHER will track it and show the result when its configured worker finishes.");
+        list.append(empty);
+        return;
+      }
+      for (const task of tasks) {
+        addChatMessage("user", task.title);
+        if (task.status === "succeeded") {
+          try {
+            const result = await api("/v1/tasks/" + encodeURIComponent(task.task_id) + "/result");
+            addChatMessage("assistant", result.content || result.result || "Task completed.");
+          } catch {
+            addChatMessage("assistant", "Task completed. Open Control to inspect its result.");
+          }
+        } else {
+          addChatMessage("assistant", "Task status: " + task.status.replaceAll("_", " ") + ". Open Control for execution details.");
+        }
+      }
+    } catch (error) {
+      addChatMessage("assistant", "Chat history could not be loaded: " + error.message);
+    }
+  }
+
+  async function followTask(taskId, responseNode) {
+    const terminal = new Set(["succeeded", "failed", "cancelled", "waiting_for_approval", "waiting_for_resource", "paused"]);
+    for (let attempt = 0; attempt < 90; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 2000));
+      const task = await api("/v1/tasks/" + encodeURIComponent(taskId));
+      if (task.status === "succeeded") {
+        const result = await api("/v1/tasks/" + encodeURIComponent(taskId) + "/result");
+        responseNode.textContent = result.content || result.result || "Task completed.";
+        responseNode.parentElement.classList.remove("message-pending");
+        await refreshTasks();
+        return;
+      }
+      if (terminal.has(task.status)) {
+        responseNode.textContent = task.status === "waiting_for_approval"
+          ? "This task needs your approval. Open Control → Tasks to review the exact requested action."
+          : "Task stopped with status: " + task.status.replaceAll("_", " ") + ". Open Control to inspect it.";
+        responseNode.parentElement.classList.remove("message-pending");
+        await refreshTasks();
+        return;
+      }
+    }
+    responseNode.textContent = "Still processing. The task remains saved; open Control and refresh its status.";
+    responseNode.parentElement.classList.remove("message-pending");
+    await refreshTasks();
+  }
+
+  $("#chat-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const message = String(form.get("message") || "").trim();
+    if (!message || !token) return;
+    const sendButton = $("#chat-send");
+    sendButton.disabled = true;
+    addChatMessage("user", message);
+    const pending = addChatMessage("assistant", "Submitting your task…", "message-pending");
+    $("#chat-message").value = "";
+    try {
+      const task = await api("/v1/tasks", {
+        method: "POST",
+        body: JSON.stringify({
+          title: message.slice(0, 200),
+          instruction: message,
+          data_class: String(form.get("data_class") || "confidential"),
+        }),
+      });
+      pending.body.textContent = "Task saved securely. Waiting for the configured worker…";
+      await refreshTasks();
+      await followTask(task.task_id, pending.body);
+    } catch (error) {
+      pending.body.textContent = error.message;
+      pending.item.classList.remove("message-pending");
+    } finally {
+      sendButton.disabled = false;
+      $("#chat-message").focus();
+    }
+  });
+
+  $("#chat-message").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      $("#chat-form").requestSubmit();
+    }
+  });
 
   $("#task-form").addEventListener("submit", async (event) => {
     event.preventDefault();
