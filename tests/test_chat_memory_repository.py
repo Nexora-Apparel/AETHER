@@ -22,6 +22,14 @@ class FakeDatabase:
             return {"total": 12}
         return None
 
+    async def batch(self, statements):
+        self.calls.append(("batch", statements, ()))
+        return [
+            {"success": True, "meta": {"changes": 0}},
+            {"success": True, "meta": {"changes": 0}},
+            {"success": True, "meta": {"changes": 1 if self.owner_exists else 0}},
+        ]
+
     async def execute(self, sql, params=()):
         self.calls.append(("execute", sql, tuple(params)))
         if sql.lstrip().upper().startswith("DELETE"):
@@ -82,6 +90,25 @@ class ConversationMemoryRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(deleted)
         self.assertIn("conversation_id = ? AND owner_id = ?", self.db.calls[-1][1])
         self.assertEqual(self.db.calls[-1][2], ("chat-1", "owner-1"))
+
+    async def test_delete_conversation_removes_only_owner_scoped_chat_data_atomically(self):
+        deleted = await self.repository.delete_for_owner("chat-1", "owner-1")
+        self.assertTrue(deleted)
+        kind, statements, _ = self.db.calls[-1]
+        self.assertEqual(kind, "batch")
+        self.assertEqual(len(statements), 3)
+        self.assertIn("DELETE FROM conversation_messages", statements[0][0])
+        self.assertIn("DELETE FROM conversation_memory", statements[1][0])
+        self.assertIn("DELETE FROM conversations", statements[2][0])
+        for sql, params in statements:
+            self.assertIn("conversation_id = ? AND owner_id = ?", sql)
+            self.assertEqual(params, ("chat-1", "owner-1"))
+
+    async def test_delete_conversation_does_not_delete_another_owners_chat(self):
+        self.db.owner_exists = False
+        deleted = await self.repository.delete_for_owner("chat-1", "other-owner")
+        self.assertFalse(deleted)
+        self.assertEqual(self.db.calls[-1][1][-1][1], ("chat-1", "other-owner"))
 
     async def test_user_turn_count_is_owner_scoped(self):
         count = await self.repository.user_turn_count_for_owner("chat-1", "owner-1")
