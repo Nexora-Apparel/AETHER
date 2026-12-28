@@ -207,6 +207,36 @@
     $("#voice-button").hidden = !!field.value.trim();
   }
 
+  async function openMemorySettings() {
+    const dialog = $("#memory-dialog");
+    const content = $("#memory-content");
+    content.textContent = "Loading your saved memory…";
+    $("#memory-delete").disabled = true;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else { toast("Memory settings aren’t supported in this browser."); return; }
+    try {
+      const data = await api("/v1/memory");
+      content.textContent = data.memory || "AETHER hasn’t saved any cross-chat details yet. As you use it, it can remember durable projects, preferences and goals.";
+      $("#memory-delete").disabled = !data.memory;
+    } catch {
+      content.textContent = "Your saved memory couldn’t be loaded. Please try again.";
+    }
+  }
+
+  async function clearPersonalMemory() {
+    if (!window.confirm("Clear AETHER’s saved memory across chats? Your chat history will not be deleted.")) return;
+    const button = $("#memory-delete");
+    button.disabled = true;
+    try {
+      await api("/v1/memory", { method: "DELETE" });
+      $("#memory-content").textContent = "Your cross-chat memory has been cleared. Your chat history is unchanged.";
+      toast("Saved memory cleared.");
+    } catch {
+      toast("Memory couldn’t be cleared. Please try again.");
+      button.disabled = false;
+    }
+  }
+
   async function start() {
     try {
       const identity = await api("/v1/me");
@@ -239,6 +269,13 @@
   $("#drawer-scrim").addEventListener("click", closeDrawer);
   $("#header-new-chat").addEventListener("click", clearToNewChat);
   $("#drawer-new-chat").addEventListener("click", clearToNewChat);
+  $("#memory-settings").addEventListener("click", openMemorySettings);
+  $("#memory-close").addEventListener("click", () => $("#memory-dialog").close());
+  $("#memory-done").addEventListener("click", () => $("#memory-dialog").close());
+  $("#memory-delete").addEventListener("click", clearPersonalMemory);
+  $("#memory-dialog").addEventListener("click", event => {
+    if (event.target === $("#memory-dialog")) $("#memory-dialog").close();
+  });
   $("#history-search").addEventListener("input", () => renderHistory(conversations));
   $("#chat-form").addEventListener("submit", event => {
     event.preventDefault();
