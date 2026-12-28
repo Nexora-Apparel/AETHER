@@ -846,9 +846,17 @@ async def assistant_context(
             ],
             "plugins": plugins,
             "intent": parse_user_intent(payload.message or ""),
+            "creator_privileges": [
+                "encrypted_cross_session_memory",
+                "goal_progress_read_update",
+                "registered_plugins",
+                "bounded_background_tasks",
+            ],
             "capabilities": {
                 "background_task_output": "encrypted_text_artifact_only",
                 "repository_code_execution": False,
+                "github_pull_request_review": False,
+                "goals_catalog_file_write": False,
                 "external_side_effects": False,
                 "scheduled_task_starts_per_utc_day": 5,
             },
