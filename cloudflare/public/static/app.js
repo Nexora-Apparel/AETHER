@@ -34,6 +34,7 @@
   function showWorkspace(email) {
     ownerEmail = email || "";
     $("#user-email").textContent = ownerEmail;
+    $("#sidebar-owner").textContent = ownerEmail;
     $("#auth-view").classList.add("hidden");
     $("#app-view").classList.remove("hidden");
     $("#connection").textContent = "PRIVATE · CLOUDFLARE ACCESS";
@@ -84,6 +85,7 @@
         addText(list, "p", "muted", "No tasks yet. Send a message to create the first one.");
         return;
       }
+      renderConversationList(data.items);
       data.items.forEach((task) => {
         const item = document.createElement("article");
         item.className = "list-item";
@@ -107,6 +109,24 @@
     } catch (error) {
       addText(list, "p", "error", error.message);
     }
+  }
+
+
+  function renderConversationList(tasks) {
+    const list = $("#conversation-list");
+    if (!list) return;
+    list.replaceChildren();
+    if (!tasks.length) { addText(list, "p", "sidebar-empty", "Your conversations will appear here."); return; }
+    tasks.slice(0,30).forEach((task) => {
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "conversation-entry";
+      button.textContent = task.title; button.title = task.title;
+      button.addEventListener("click", () => {
+        document.querySelectorAll(".conversation-entry").forEach((item) => item.classList.remove("selected"));
+        button.classList.add("selected"); openTask(task.task_id);
+      });
+      list.append(button);
+    });
   }
 
   async function loadChatHistory() {
@@ -227,6 +247,17 @@
   }
 
   $("#refresh-tasks").addEventListener("click", refreshTasks);
+  $("#new-chat").addEventListener("click", () => {
+    $("#chat-messages").replaceChildren();
+    const empty = document.createElement("div"); empty.className = "chat-empty";
+    addText(empty, "span", "chat-orb", "A"); addText(empty, "h3", "", "What can I help with?");
+    addText(empty, "p", "", "Messages are saved as private encrypted tasks. Execution is not enabled yet.");
+    $("#chat-messages").append(empty); $("#chat-message").focus();
+  });
+  $("#open-controls").addEventListener("click", () => {
+    document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item.dataset.tab === "tasks"));
+    $("#chat-tab").classList.add("hidden"); $("#tasks-tab").classList.remove("hidden"); refreshTasks();
+  });
   document.querySelectorAll("[data-tab]").forEach((button) => {
     button.addEventListener("click", () => {
       document.querySelectorAll("[data-tab]").forEach((item) => item.classList.toggle("active", item === button));
