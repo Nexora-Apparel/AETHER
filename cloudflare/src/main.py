@@ -20,7 +20,7 @@ async def health():
     try:
         migration = await D1Database(env.AETHER_DB).fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0001_initial",),
+            ("0003_schema_migration_tracking",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
