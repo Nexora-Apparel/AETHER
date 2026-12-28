@@ -97,7 +97,8 @@
     label.textContent = "";
     const body = document.createElement("div");
     body.className = "message-body";
-    body.textContent = escapeText(content);
+    if (role === "assistant" && !pending && content !== "Thinking…") renderMarkdownInto(body, content);
+    else body.textContent = escapeText(content);
     if (role !== "user") article.append(label);
     article.append(body);
     if (role === "assistant" && !pending && content !== "Thinking…") addResponseActions(article, content);
