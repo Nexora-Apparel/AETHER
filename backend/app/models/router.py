@@ -166,7 +166,16 @@ class ModelRouter:
                     # Serialize quota refresh, reservation, and dispatch per router
                     # so concurrent calls cannot reuse a stale provider snapshot.
                     async with self._quota_lock:
-                        live_remaining = await quota_source()
+                        try:
+                            live_remaining = await quota_source()
+                        except Exception:
+                            if fallback_allowed:
+                                continue
+                            raise ModelProviderError(
+                                ProviderErrorKind.UNAVAILABLE,
+                                "live free-model quota could not be verified; dispatch blocked",
+                                retryable=True,
+                            ) from None
                         self._registry.refresh_free_quota(
                             record.provider, record.model_id, live_remaining
                         )
@@ -188,10 +197,6 @@ class ModelRouter:
                 delay = min(max(exc.retry_after_seconds or 0.0, 0.0), 1.5)
                 if delay:
                     await asyncio.sleep(delay)
-                continue
-            except Exception:
-                if not fallback_allowed:
-                    raise
                 continue
 
         raise ModelProviderError(
