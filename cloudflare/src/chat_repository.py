@@ -180,3 +180,45 @@ class D1ChatRepository:
         )
         meta = result.get("meta", {}) if isinstance(result, dict) else {}
         return bool(meta.get("changes", 0))
+
+    async def get_personal_memory_for_owner(self, owner_id: str) -> str | None:
+        """Load cross-conversation memory for its authenticated owner."""
+        row = await self._db.fetch_one(
+            "SELECT nonce, memory_ciphertext FROM personal_memory WHERE owner_id = ?",
+            (owner_id,),
+        )
+        if row is None:
+            return None
+        return await decrypt_chat_message(
+            _blob(row["nonce"]), _blob(row["memory_ciphertext"]),
+            key_b64=self._key, owner_id=owner_id,
+            conversation_id="__aether_personal_memory__", message_id="personal-memory-v1",
+        )
+
+    async def save_personal_memory_for_owner(self, owner_id: str, memory: str) -> None:
+        """Encrypt a bounded owner-level memory; no conversation can overwrite another owner."""
+        if not isinstance(memory, str) or not memory.strip() or len(memory) > 6000:
+            raise ValueError("personal memory must contain 1..6000 characters")
+        nonce, ciphertext = await encrypt_chat_message(
+            memory.strip(), key_b64=self._key, owner_id=owner_id,
+            conversation_id="__aether_personal_memory__", message_id="personal-memory-v1",
+        )
+        await self._db.execute(
+            """INSERT INTO personal_memory
+               (owner_id, nonce, memory_ciphertext, version, updated_at)
+               VALUES (?, ?, ?, 1, ?)
+               ON CONFLICT(owner_id) DO UPDATE SET
+                 nonce = excluded.nonce,
+                 memory_ciphertext = excluded.memory_ciphertext,
+                 version = personal_memory.version + 1,
+                 updated_at = excluded.updated_at""",
+            (owner_id, nonce, ciphertext, self._now()),
+        )
+
+    async def delete_personal_memory_for_owner(self, owner_id: str) -> bool:
+        result = await self._db.execute(
+            "DELETE FROM personal_memory WHERE owner_id = ?",
+            (owner_id,),
+        )
+        meta = result.get("meta", {}) if isinstance(result, dict) else {}
+        return bool(meta.get("changes", 0))
