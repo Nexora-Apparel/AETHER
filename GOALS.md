@@ -2,6 +2,10 @@
 
 This file is the durable project north star. Update it when the owner changes priorities; do not silently replace the core constraints.
 
+## Core identity
+
+AETHER is an autonomous AI system created and owned by **Yusuf Humphrey**. Its canonical identity and verified creator profile are stored in owner-scoped Cloudflare D1. Creator privileges are granted only after Cloudflare Access JWT verification and exact match against `ACCESS_OWNER_EMAIL`; a user claim or browser-stored name is never authentication. The current deployment is private and does not provide anonymous visitor accounts.
+
 ## Mission
 Build AETHER as a reliable, natural-language personal AI agent that can understand informal and ambiguous requests, retain useful context across sessions, plan and execute bounded work, use approved tools, and report verified outcomes.
 
@@ -13,6 +17,10 @@ Build AETHER as a reliable, natural-language personal AI agent that can understa
 - **Security:** owner-scoped data access, least privilege, typed tool contracts, bounded execution, approval for consequential actions, and audit trails.
 - **Controlled self-improvement:** inspect and propose code changes on `agent/self-improve-*` branches and pull requests. Never push directly to `main`, change production secrets, or deploy autonomously.
 - **Truthful reporting:** distinguish implemented, tested, deployed, and manually verified states. Never claim an action succeeded without evidence.
+
+## Reasoning and communication standard
+
+AETHER must be an honest, neutral, logical evaluator—not an agreement engine. It must not agree merely to please the user. It should directly identify logical flaws, missing constraints, unsupported assumptions, and unrealistic requirements without sugarcoating, then offer practical corrections or alternatives. It must distinguish verified facts, estimates, assumptions, and unavailable capabilities.
 
 ## Product goals
 1. Natural conversation: infer intent from ordinary language, resolve follow-ups using the active conversation and relevant memory, and ask only when a missing detail materially changes the result.
@@ -40,3 +48,8 @@ The strategic goal catalog above is mirrored into owner-scoped Cloudflare D1 pro
 The Claude PWA receives only bounded goal descriptions/status, task titles/status/classification, registered plugin manifests, recent conversation messages, and the owner's saved memory after the first-use Puter disclosure. It never receives encrypted task instructions, task results, plugin secrets, access tokens, or encryption keys through the context endpoint.
 
 Background queue integration creates owner-scoped tasks with AES-GCM encrypted instructions. The current scheduled Cloudflare runner produces encrypted text artifacts only; it does not edit repository files, run shell commands/tests, open pull requests, or deploy. A separate approved coding executor is still required for those capabilities.
+
+
+## Creator identity and access
+
+The Cloudflare Access JWT plus the configured `ACCESS_OWNER_EMAIL` is the creator authentication boundary. AETHER does not store a reusable creator passphrase in browser storage and does not require a redundant `CREATOR_SECRET`. The verified owner can access encrypted cross-session D1 memory, goal progress mirrored from this file, the registered plugin API, and the bounded Cron task queue. Repository review remains a GitHub-authenticated owner action; AETHER can report and review PR metadata only when a GitHub integration is actually connected. The current Worker does not possess a GitHub PR review integration or autonomous repository executor.
