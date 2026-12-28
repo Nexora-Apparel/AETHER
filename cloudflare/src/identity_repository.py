@@ -9,8 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from .access import AccessIdentity, AccessIdentityError
-from .d1 import D1Database
+try:
+    from .access import AccessIdentity, AccessIdentityError
+    from .d1 import D1Database
+except ImportError:  # Cloudflare Worker loads src modules from the entrypoint directory.
+    from access import AccessIdentity, AccessIdentityError
+    from d1 import D1Database
 
 
 @dataclass(frozen=True, slots=True)
