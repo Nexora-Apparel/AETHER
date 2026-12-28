@@ -62,11 +62,38 @@
         <span id="user-email" class="user-chip"></span>
       </div>
       <nav class="tabs" aria-label="Workspace sections">
-        <button class="tab active" data-tab="tasks" type="button">Tasks</button>
+        <button class="tab active" data-tab="chat" type="button">Chat</button>
+        <button class="tab" data-tab="tasks" type="button">Control</button>
         <button class="tab" data-tab="memory" type="button">Memory</button>
       </nav>
 
-      <section id="tasks-tab" class="tab-panel">
+      <section id="chat-tab" class="tab-panel chat-workspace">
+        <div class="chat-heading">
+          <div><p class="eyebrow">AETHER ASSISTANT</p><h2>What are we working on?</h2></div>
+          <span class="mode-chip">LOCAL WORKER</span>
+        </div>
+        <div id="chat-messages" class="chat-messages" aria-live="polite">
+          <div class="chat-empty"><span class="chat-orb">A</span><h3>Your workspace starts here.</h3><p>Send a task or question. AETHER will track it and show the result when its configured worker finishes.</p></div>
+        </div>
+        <form id="chat-form" class="chat-composer">
+          <label class="sr-only" for="chat-message">Message AETHER</label>
+          <textarea id="chat-message" name="message" rows="2" maxlength="16000" placeholder="Message AETHER…" required></textarea>
+          <div class="composer-bottom">
+            <label class="classification-label">Data
+              <select name="data_class">
+                <option value="confidential" selected>Confidential</option>
+                <option value="internal">Internal</option>
+                <option value="public">Public</option>
+              </select>
+            </label>
+            <span class="composer-hint">Enter to send · Shift+Enter for a new line</span>
+            <button id="chat-send" class="send-button" type="submit" aria-label="Send message">↑</button>
+          </div>
+        </form>
+        <p class="chat-disclaimer">AETHER's current mock worker is deterministic and does not provide real AI reasoning. Remote free-model routing is optional and restricted to public data.</p>
+      </section>
+
+      <section id="tasks-tab" class="tab-panel hidden">
         <div class="section-head"><div><p class="eyebrow">EXECUTION QUEUE</p><h2>New task</h2></div><span class="muted small">Max 200 characters</span></div>
         <form id="task-form" class="panel task-form">
           <label>Task title<input name="title" required maxlength="200" placeholder="Prepare a research summary"></label>
