@@ -1,8 +1,7 @@
 """OpenRouter free-model quota probe and zero-budget router factory.
 
-Only explicitly pinned model IDs ending in ':free' are accepted. The quota
-probe is read-only and fails closed when the provider's current daily quota
-cannot be verified.
+Only pinned :free model variants are accepted. The factory configures the
+operator-requested coding/reasoning models and keeps all remote data public-only.
 """
 from __future__ import annotations
 
@@ -32,9 +31,7 @@ class UrllibOpenRouterQuotaTransport:
     async def get_json(
         self, url: str, headers: Mapping[str, str], timeout_seconds: float
     ) -> Mapping[str, Any]:
-        return await asyncio.to_thread(
-            self._get_json_sync, url, headers, timeout_seconds
-        )
+        return await asyncio.to_thread(self._get_json_sync, url, headers, timeout_seconds)
 
     @staticmethod
     def _get_json_sync(
@@ -45,9 +42,7 @@ class UrllibOpenRouterQuotaTransport:
             with urlopen(request, timeout=timeout_seconds) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (HTTPError, URLError, TimeoutError, OSError, ValueError):
-            raise OpenRouterQuotaError(
-                "OpenRouter quota endpoint could not be read"
-            ) from None
+            raise OpenRouterQuotaError("OpenRouter quota endpoint could not be read") from None
         if not isinstance(payload, dict):
             raise OpenRouterQuotaError("OpenRouter quota response is malformed")
         return payload
@@ -87,26 +82,37 @@ class OpenRouterFreeQuotaClient:
                 raise ValueError("invalid remaining quota")
             return remaining
         except Exception:
-            # Never expose provider payloads, transport details, or credentials.
             raise OpenRouterQuotaError(
                 "OpenRouter free-model quota could not be verified"
             ) from None
 
 
+OPENROUTER_REQUESTED_FREE_MODELS = (
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "particle-ai/particle-1:free",
+)
+
+
 def build_openrouter_free_router(
     api_key: str,
     *,
-    model_id: str = "nvidia/nemotron-3.5-super-vl:free",
+    model_id: str = "z-ai/glm-5.3:free",
+    fallback_model_ids: tuple[str, ...] = (
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "particle-ai/particle-1:free",
+    ),
     timeout_seconds: float = 45.0,
 ) -> ModelRouter:
-    """Build a public-data-only OpenRouter route with live quota checks.
+    """Build a public-data-only router with bounded model failover.
 
-    This function does not make network requests at construction time. The
-    provider key is held in memory only; callers should load it from a secret
-    environment variable and never persist it in task records or source code.
+    This does not perform a request during construction. Load api_key from a
+    secret environment variable; never persist it in task records or source.
+    Model requests must set allow_free_fallback=True to enable failover.
     """
-    if not model_id.endswith(":free"):
-        raise ValueError("zero-budget OpenRouter model IDs must end in ':free'")
+    model_ids = tuple(dict.fromkeys((model_id, *fallback_model_ids)))
+    if not model_ids or any(not item.endswith(":free") for item in model_ids):
+        raise ValueError("every OpenRouter model must be an explicitly free ':free' variant")
     quota_client = OpenRouterFreeQuotaClient(api_key)
     provider = OpenAICompatibleChatProvider(
         base_url="https://openrouter.ai/api/v1",
@@ -114,24 +120,28 @@ def build_openrouter_free_router(
         timeout_seconds=timeout_seconds,
         accepted_data_classes=frozenset({"public"}),
     )
-    record = ModelRecord(
-        provider="openrouter",
-        model_id=model_id,
-        capabilities=ModelCapabilities(
-            text=True, vision=True, tool_calling=True, structured_output=True
-        ),
-        cost_class=CostClass.FREE,
-        free_tier_verified=True,
-        remaining_free_requests=None,
-        context_window_tokens=1_000_000,
-        max_output_tokens=131_072,
-        accepted_data_classes=frozenset({DataClass.PUBLIC}),
-        quota_refresh_required=True,
-        notes="Pinned OpenRouter free variant; public data only; live daily quota probe required.",
-    )
-    registry = ModelRegistry([record])
+    records = [
+        ModelRecord(
+            provider="openrouter",
+            model_id=identifier,
+            capabilities=ModelCapabilities(
+                text=True, vision=False, tool_calling=True, structured_output=False
+            ),
+            cost_class=CostClass.FREE,
+            free_tier_verified=True,
+            remaining_free_requests=None,
+            context_window_tokens=1_000_000,
+            accepted_data_classes=frozenset({DataClass.PUBLIC}),
+            quota_refresh_required=True,
+            notes="Pinned OpenRouter :free variant; public data only; live shared daily quota probe required.",
+        )
+        for identifier in model_ids
+    ]
+    registry = ModelRegistry(records)
+    providers = {("openrouter", identifier): provider for identifier in model_ids}
     return ModelRouter(
         registry,
-        {("openrouter", model_id): provider},
+        providers,
         quota_sources={"openrouter": quota_client.remaining_free_requests},
+        max_fallbacks=len(model_ids) - 1,
     )
