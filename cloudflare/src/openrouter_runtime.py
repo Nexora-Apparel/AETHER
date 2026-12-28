@@ -24,6 +24,24 @@ OPENROUTER_MODELS = (
 OPENROUTER_DAILY_CAP = 48
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
+# Diagnostics are deliberately allowlisted. Never log prompts, headers, keys,
+# provider response bodies, exception strings, or account identifiers.
+def emit_provider_diagnostic(provider: str, stage: str, code: str) -> None:
+    allowed_providers = {"openrouter", "cloudflare", "pollinations"}
+    allowed_stages = {"quota", "transport", "response", "inference", "configuration"}
+    allowed_codes = {
+        "quota_database_error", "daily_cap_exhausted", "network_error",
+        "http_401", "http_402", "http_429", "http_4xx", "http_5xx",
+        "invalid_response", "empty_choices", "runtime_error", "not_configured",
+    }
+    if provider not in allowed_providers or stage not in allowed_stages or code not in allowed_codes:
+        return
+    print("AETHER_PROVIDER_DIAGNOSTIC " + json.dumps({
+        "provider": provider, "stage": stage, "code": code,
+    }, separators=(",", ":")))
+
+
+
 
 def _native(value: Any) -> Any:
     try:
@@ -105,13 +123,14 @@ class OpenRouterLiveProvider:
 
     def __init__(
         self, api_key: str, ledger: D1OpenRouterQuotaLedger,
-        *, transport: Any | None = None,
+        *, transport: Any | None = None, diagnostic: Any | None = None,
     ) -> None:
         if not isinstance(api_key, str) or not api_key.strip():
             raise ValueError("OpenRouter key is required")
         self._key = api_key.strip()
         self._ledger = ledger
         self._transport = transport or FetchTransport()
+        self._diagnostic = diagnostic or emit_provider_diagnostic
 
     async def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
@@ -119,19 +138,26 @@ class OpenRouterLiveProvider:
     ) -> ProviderResult | None:
         for model in OPENROUTER_MODELS:
             try:
-                if not await self._ledger.reserve_request():
-                    return None
-                body: dict[str, Any] = {
-                    "model": model,
-                    "messages": messages,
-                    "max_tokens": max_tokens,
-                    "temperature": temperature,
-                    "stream": False,
-                }
-                if tools:
-                    body["tools"] = tools
-                    body["tool_choice"] = "auto"
-                    body["parallel_tool_calls"] = False
+                reserved = await self._ledger.reserve_request()
+            except Exception:
+                self._diagnostic("openrouter", "quota", "quota_database_error")
+                return None
+            if not reserved:
+                self._diagnostic("openrouter", "quota", "daily_cap_exhausted")
+                return None
+
+            body: dict[str, Any] = {
+                "model": model,
+                "messages": messages,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "stream": False,
+            }
+            if tools:
+                body["tools"] = tools
+                body["tool_choice"] = "auto"
+                body["parallel_tool_calls"] = False
+            try:
                 status, payload = await self._transport.post_json(
                     OPENROUTER_ENDPOINT,
                     {
@@ -144,20 +170,29 @@ class OpenRouterLiveProvider:
                     body,
                 )
             except Exception:
-                # Reservation is intentionally not refunded: the provider may
-                # have received the request before the transport failed.
+                # Do not refund: the provider may have received the request.
+                self._diagnostic("openrouter", "transport", "network_error")
                 continue
-            if status == 429 or status in (401, 402):
-                # A rate-limit, invalid-key or billing response is an immediate
-                # signal to use the independent Cloudflare path.
+
+            if status == 429:
+                self._diagnostic("openrouter", "response", "http_429")
+                return None
+            if status == 401:
+                self._diagnostic("openrouter", "response", "http_401")
+                return None
+            if status == 402:
+                self._diagnostic("openrouter", "response", "http_402")
                 return None
             if status >= 500:
+                self._diagnostic("openrouter", "response", "http_5xx")
                 continue
             if status < 200 or status >= 300:
+                self._diagnostic("openrouter", "response", "http_4xx")
                 continue
-            choices = payload.get("choices")
+            choices = payload.get("choices") if isinstance(payload, dict) else None
             if isinstance(choices, list) and choices:
                 return ProviderResult(payload=payload, model=model, provider="openrouter")
+            self._diagnostic("openrouter", "response", "empty_choices")
         return None
 
 

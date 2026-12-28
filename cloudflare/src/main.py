@@ -22,7 +22,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from intent_parser import parse_user_intent
 from context_window import build_bounded_context
-from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider
+from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 
 app = FastAPI(
     title="AETHER",
@@ -362,7 +362,9 @@ async def _complete_live_chat(
     if openrouter_key:
         try:
             provider = OpenRouterLiveProvider(
-                openrouter_key, D1OpenRouterQuotaLedger(database)
+                openrouter_key,
+                D1OpenRouterQuotaLedger(database),
+                diagnostic=emit_provider_diagnostic,
             )
             result = await provider.complete(
                 messages, tools, max_tokens=max_tokens, temperature=temperature
@@ -370,8 +372,9 @@ async def _complete_live_chat(
             if result is not None:
                 return result.payload, result.model, result.provider
         except Exception:
-            # Quota/database/transport faults fail closed to the independent CF path.
-            pass
+            emit_provider_diagnostic("openrouter", "inference", "runtime_error")
+    else:
+        emit_provider_diagnostic("openrouter", "configuration", "not_configured")
 
     if ai_binding is not None:
         try:
@@ -396,8 +399,11 @@ async def _complete_live_chat(
             response = _plain_ai_value(await ai_binding.run(model, params))
             if isinstance(response, dict) and response.get("choices"):
                 return response, model, "cloudflare"
+            emit_provider_diagnostic("cloudflare", "response", "empty_choices")
         except Exception:
-            pass
+            emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
+    else:
+        emit_provider_diagnostic("cloudflare", "configuration", "not_configured")
 
     # Pollinations requires a user-created secret key and a positive eligible
     # account/key budget. It is never called unless that secret is configured.
@@ -408,8 +414,11 @@ async def _complete_live_chat(
             )
             if result is not None:
                 return result.payload, result.model, result.provider
+            emit_provider_diagnostic("pollinations", "response", "invalid_response")
         except Exception:
-            pass
+            emit_provider_diagnostic("pollinations", "inference", "runtime_error")
+    else:
+        emit_provider_diagnostic("pollinations", "configuration", "not_configured")
     raise RuntimeError("All configured interactive inference providers are unavailable")
 
 
@@ -429,6 +438,7 @@ async def chat(
 
     repository = D1ChatRepository(D1Database(env.AETHER_DB), encryption_key)
     conversation_id = payload.conversation_id
+    failure_stage = "context"
     try:
         history = []
         conversation_memory = None
@@ -521,6 +531,7 @@ async def chat(
             },
         }]
         selected_model = _cloudflare_model_for_message(payload.message)
+        failure_stage = "inference"
         result, selected_model, selected_provider = await _complete_live_chat(
             bounded,
             model_tools,
@@ -590,6 +601,7 @@ async def chat(
         answer = message.get("content")
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("The assistant returned an empty answer")
+        failure_stage = "persistence"
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=conversation_id,
@@ -667,6 +679,7 @@ async def chat(
     except HTTPException:
         raise
     except Exception:
+        print("AETHER_CHAT_FAILURE " + json.dumps({"stage": failure_stage, "code": "runtime_error"}, separators=(",", ":")))
         raise HTTPException(
             status_code=503,
             detail="AETHER couldn’t answer just now. Please try again shortly.",
