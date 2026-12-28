@@ -59,7 +59,7 @@ async def health():
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": creator_migration["version"],
+        "schema": openrouter_migration["version"],
     }
 
 
