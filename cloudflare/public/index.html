@@ -35,7 +35,12 @@
       <button id="open-drawer" class="icon-button menu-button" type="button" aria-label="Open chat history">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/></svg>
       </button>
-      <button id="model-selector" class="model-selector" type="button" aria-label="Selected assistant">AETHER · Cloudflare <span aria-hidden="true">⌄</span></button>
+      <label class="sr-only" for="model-selector">Choose assistant model</label>
+      <select id="model-selector" class="model-selector" aria-label="Choose assistant model">
+        <option value="opus" selected>Claude Opus 5.5</option>
+        <option value="sonnet">Claude Sonnet 5.5 · Fast</option>
+        <option value="cloudflare">Cloudflare AI · Fallback</option>
+      </select>
     </div>
     <button id="header-new-chat" class="icon-button compose-button" type="button" aria-label="New chat">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9M16 3l5 5-10 10-5 1 1-5L17 4z"/></svg>
@@ -82,7 +87,7 @@
           </div>
         </form>
         <p class="chat-disclaimer">AETHER can make mistakes. Check important info.</p>
-        <p class="chat-disclaimer"><a href="https://puter.com" target="_blank" rel="noopener noreferrer">Powered by Puter</a> when using the optional Puter model driver.</p>
+        <p class="chat-disclaimer"><a href="https://puter.com" target="_blank" rel="noopener noreferrer">Powered by Puter</a> Claude runs through Puter.js. Cloudflare Workers AI is the automatic fallback and headless background engine.</p>
       </div>
     </section>
   </main>
