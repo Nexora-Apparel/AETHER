@@ -6,10 +6,10 @@ Status values: `DONE`, `IN PROGRESS`, `BLOCKED`, `PLANNED`. Update this register
 
 | ID | Priority | Status | Work | Acceptance evidence |
 |---|---|---|---|---|
-| AET-001 | P0 | IN PROGRESS | Secure chat deletion: owner-scoped API, atomic deletion, confirmation, five-second press-and-hold reveal | PR #1 CI pass; owner isolation tests; manual Android/browser interaction still required |
-| AET-002 | P0 | PLANNED | Audit and improve natural-language intent/context resolution using conversation state and model reasoning, not brittle keyword triggers | Follow-up tests cover pronouns, ellipsis, corrections, ambiguous requests, and topic continuity |
+| AET-001 | P0 | IN PROGRESS | Secure chat deletion: owner-scoped API, atomic deletion, confirmation, five-second press-and-hold reveal | PR #1 CI passed on current code revision; owner-isolation tests passed; manual Android/browser interaction still required |
+| AET-002 | P0 | IN PROGRESS | Improve natural-language context retention without brittle keyword triggers | New context-window helper preserves both memory layers and current request while evicting oldest turns; focused tests added; broader intent-resolution tests remain |
 | AET-003 | P0 | PLANNED | Formalize structured planning around existing dependency-aware plan and agent-loop modules | Validated plan schema, deterministic scheduling, bounded retries, explicit stop conditions |
-| AET-004 | P1 | PLANNED | Durable goals, decisions, progress, and task reports | GOALS.md and TASKS.md maintained; session report format and tests/documentation |
+| AET-004 | P1 | IN PROGRESS | Durable goals, decisions, progress, and task reports | GOALS.md and TASKS.md created; session report template added; ongoing status updates required |
 | AET-005 | P1 | PLANNED | Connect background execution to existing durable queue/worker with conservative scheduled/event triggers | Idempotency, concurrency limits, timeouts, safe permissions, no uncontrolled always-on claim |
 | AET-006 | P1 | PLANNED | Wire plugin manifests and owner approvals into runtime | Schema validation, trusted adapter boundary, permission checks, approval/audit tests |
 | AET-007 | P1 | PLANNED | Audit provider registry and free-tier routing | Provider eligibility verified; confidential data blocked from public-only endpoints; no paid fallback |

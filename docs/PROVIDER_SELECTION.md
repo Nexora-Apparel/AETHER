@@ -1,42 +1,68 @@
 # Zero-budget inference provider assessment
 
-**Reviewed:** 2026-12-24  
-**Policy:** no payment method, no prepaid credits, no automatic paid fallback.
+**Reviewed:** 2026-12-28  
+**Policy:** no payment method, paid credits, paid fallback, or recurring cost. Recheck provider terms and quotas before enabling any route.
 
-## Finding: OpenRouter free model variants are the strongest current hosted candidate
+## Executive decision
 
-OpenRouter documents free model variants whose model IDs end in `:free`. For an account that has purchased fewer than $10 in credits, the published platform cap is 20 requests per minute and 50 requests per UTC day. The account's actual daily remaining count is available from `GET /api/v1/key` in `data.free_model_daily_requests.remaining`. The same endpoint reports the current limit and used count. Free variants do not require buying credits, but provider-side capacity and availability can still vary.
+Keep AETHER's existing Cloudflare Workers AI runtime as the cloud chat engine and the local mock/local inference path for development. Keep OpenRouter as an optional, explicitly enabled **public-data-only** route. Do not add Gemini API, Groq, or NVIDIA NIM to the default route at this stage.
+
+## OpenRouter — optional public-only route
+
+OpenRouter's free variants end in `:free`. Current platform limits are 20 requests/minute and 50 requests/day when the account has purchased less than $10 in credits. Failed attempts count against the daily allowance. The daily remaining count can be read from `GET /api/v1/key` in `data.free_model_daily_requests.remaining`; this endpoint does not expose the per-minute counter. Do not purchase credits to increase the allowance.
+
+AETHER already has:
+- A pinned `:free` model ID rather than a changing alias.
+- A live daily quota probe before each dispatch.
+- A serialized quota reservation/dispatch path.
+- No automatic paid fallback.
+- A public-only data-classification gate.
+
+The current selected free model is `nvidia/nemotron-3.5-super-vl:free`. Keep confidential conversation history, personal memory, credentials, recovery material, and private files off this route. Free model capacity and upstream availability may change.
 
 Sources:
 - [OpenRouter free-model collection](https://openrouter.ai/collections/free-models/)
-- [OpenRouter limits and quota endpoint](https://openrouter.ai/docs/api_reference/limits)
+- [OpenRouter rate limits and quota endpoint](https://openrouter.ai/docs/api_reference/limits)
+- [Nemotron 3.5 Super VL free model page](https://openrouter.ai/nvidia/nemotron-3.5-super-vl:free)
 
-## Candidate model for public-only work
+## Google AI Studio / Gemini API — excluded for AETHER's personal data
 
-`nvidia/nemotron-3.5-super-vl:free` is currently listed at $0 input/output pricing. Its model page documents tool calling, structured output, text/image/video input, and a 1M-token context window. Its provider availability is not guaranteed.
+Google currently offers a free Gemini API tier for selected models, but the free tier has limited model availability and project/model-specific quotas; some projects or models may have zero usable quota. More importantly, Google's current Additional Terms say content submitted under unpaid services, including prompts and generated responses, may be used to improve Google products and may be read or annotated by human reviewers. Google explicitly says not to submit sensitive, confidential, or personal information to unpaid services.
 
-**Critical data restriction:** the model page explicitly warns users not to submit confidential information or personal data to this free endpoint. It also states that requests are logged for security and service improvement. AETHER must not send personal task history, account credentials, private files, recovery data, or other confidential content to it.
+The same Additional Terms describe the API as intended for developers building for professional or business purposes, not consumer use. AETHER is being built as a personal assistant, so this is not an appropriate default provider for its private conversation context. Do not enable this route for personal memory or user chat history.
 
-Source: [Nemotron 3.5 Super VL free model page](https://openrouter.ai/nvidia/nemotron-3.5-super-vl:free)
+Sources:
+- [Gemini API pricing and free-tier description](https://ai.google.dev/gemini-api/docs/pricing)
+- [Gemini API Additional Terms — unpaid services and data use](https://ai.google.dev/gemini-api/terms)
 
-## Other candidates excluded from the default zero-budget path
+## Groq — not integrated yet
 
-- Cerebras currently describes its $5 trial as time-limited and conditional on adding a verified payment method; it is not a permanent free tier.
-  - [Cerebras free-trial and billing terms](https://inference-docs.cerebras.ai/console/account-billing)
-- Hugging Face's current pricing documentation says free users receive no included Inference Provider credits.
-  - [Hugging Face Inference Provider pricing](https://huggingface.co/docs/inference-providers/main/pricing)
+Groq publishes per-model limits across requests/minute, requests/day, tokens/minute, and tokens/day. Exact limits are account/organization-specific and must be checked in the Groq console. Response headers can report remaining request and token quotas after a request, but the reviewed documentation does not establish a universal pre-dispatch quota endpoint suitable for AETHER's strict fail-closed routing.
 
-## AETHER integration requirements
+Groq's Developer tier requires a valid payment method and bills token usage. Do not upgrade to it. The free tier may be useful for public-only experiments after AETHER has verified the current account limits, terms, data handling, and no-billing configuration. Until those checks are automated and tested, do not register Groq as an eligible production route.
 
-1. Keep local inference and deterministic mock execution available without network access.
-2. Keep hosted free models disabled until the user supplies a provider API key and explicitly enables the provider.
-3. Pin a specific `:free` model ID rather than silently relying on a changing model alias.
-4. Query the provider's actual remaining daily quota before dispatch. Fail closed if quota cannot be checked; do not trust a manually typed or stale quota.
-5. Serialize dispatch within one router instance and handle provider-side 429 responses; OpenRouter enforces its published 20-requests-per-minute cap for the low-credit free tier.
-6. Never route confidential or secret data to public-only free endpoints.
+Sources:
+- [Groq rate limits](https://console.groq.com/docs/rate-limits)
+- [Groq billing FAQs](https://console.groq.com/docs/billing-faqs)
 
-AETHER task classification is persisted and defaults to `confidential`; users can explicitly set `data_class: "public"` when creating a task. The model loop propagates this classification through normal runs and approval recovery. Both the router and remote OpenAI-compatible adapter reject confidential requests for public-only free endpoints. `OpenRouterFreeQuotaClient` reads `free_model_daily_requests.remaining` from `GET /api/v1/key` before every dispatch; the router serializes quota refresh, reservation, and dispatch, and fails closed if the quota cannot be verified. `build_openrouter_free_router` and `build_openrouter_worker` provide the composition path. Automatic content classification is not implemented, so the user must correctly label public tasks.
+## NVIDIA NIM — evaluation only, not production
+
+NVIDIA's Developer Program provides access to hosted NIM API endpoints and downloadable NIM microservices for prototyping, research, development, and experimentation. NVIDIA's documentation states that production use requires an NVIDIA AI Enterprise license. Self-hosting also requires suitable GPU infrastructure, which is not a zero-cost assumption.
+
+Therefore NIM is not a production or unattended personal-assistant route under AETHER's current zero-budget constraint.
+
+Source:
+- [NVIDIA NIM product FAQ and Developer Program terms](https://docs.api.nvidia.com/nim/docs/product)
+
+## Integration rules
+
+1. Local inference is preferred for confidential data when a suitable local runtime is available.
+2. Hosted free endpoints must be explicitly enabled and assigned an accepted data class before use.
+3. A provider with unknown cost, unverifiable quota, or unclear data handling is ineligible.
+4. Never send private memory, secrets, account recovery data, or confidential files to a public-only endpoint.
+5. Never automatically fall back to a paid model or a provider that has not passed the same privacy and quota checks.
+6. On quota exhaustion or provider uncertainty, stop or defer the task and report the reason.
 
 ## Decision
 
-OpenRouter is a viable *optional public-data inference route*, not the default brain for AETHER's personal assistant. Local execution remains the default for private data. No paid fallback, credit purchase, or billing method is required or permitted by this operating policy.
+OpenRouter remains the only currently implemented optional hosted free-model route, restricted to explicitly public tasks. Gemini, Groq, and NVIDIA NIM remain excluded from AETHER's default routing policy. No billing method or credit purchase is required or permitted by this operating policy.

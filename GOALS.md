@@ -26,7 +26,7 @@ Build AETHER as a reliable, natural-language personal AI agent that can understa
 ## Current implementation baseline
 - Local FastAPI/SQLite modular monolith with durable task state, leases, checkpoints, encrypted memory, approval records, typed tools, model routing, and bounded agent loop.
 - Cloudflare Worker/PWA chat adapter with encrypted chat history, rolling conversation summaries, owner-scoped personal memory, and typed plugin foundation.
-- Chat deletion is implemented on PR #1 branch and its latest CI run passed; it is not merged or production-deployed.
+- Chat deletion and the context-window preservation fix are implemented on PR #1; CI passed on the prior tested revision, and the newest documentation update will be rechecked. The PR is not merged or production-deployed.
 - The local agent runtime and Cloudflare chat runtime remain separate adapters. Keep them separate while sharing documented contracts where appropriate.
 
 ## Definition of done
