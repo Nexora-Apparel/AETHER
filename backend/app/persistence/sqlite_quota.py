@@ -9,6 +9,7 @@ must replace this adapter with a shared transactional store.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
+from typing import Mapping
 
 
 class QuotaUnavailable(RuntimeError):
@@ -39,6 +41,7 @@ class QuotaState:
     observed_at: datetime
     reset_at: datetime | None
     cooldown_until: datetime | None
+    observed_headers: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +110,7 @@ class SQLiteQuotaLedger:
                     observed_at REAL NOT NULL,
                     reset_at REAL,
                     cooldown_until REAL,
+                    observed_headers_json TEXT NOT NULL DEFAULT '{}',
                     PRIMARY KEY(provider, model)
                 );
                 CREATE TABLE IF NOT EXISTS provider_quota_reservations (
@@ -122,6 +126,15 @@ class SQLiteQuotaLedger:
                 CREATE INDEX IF NOT EXISTS idx_quota_reservations_active
                     ON provider_quota_reservations(provider, model, created_at, status);
             """)
+            columns = {
+                row["name"] for row in connection.execute(
+                    "PRAGMA table_info(provider_quota_state)"
+                )
+            }
+            if "observed_headers_json" not in columns:
+                connection.execute(
+                    "ALTER TABLE provider_quota_state ADD COLUMN observed_headers_json TEXT NOT NULL DEFAULT '{}'"
+                )
 
     def observe(
         self,
@@ -131,6 +144,7 @@ class SQLiteQuotaLedger:
         *,
         observed_at: datetime | None = None,
         reset_at: datetime | None = None,
+        observed_headers: Mapping[str, str] | None = None,
     ) -> QuotaState:
         """Persist an authoritative provider snapshot and reconcile older attempts.
 
@@ -144,6 +158,21 @@ class SQLiteQuotaLedger:
         current = observed_at or datetime.now(timezone.utc)
         observed_epoch = _epoch(current, "observed_at")
         reset_epoch = _epoch(reset_at, "reset_at") if reset_at is not None else None
+        allowed_headers = {
+            "x-ratelimit-limit-requests",
+            "x-ratelimit-remaining-requests",
+            "x-ratelimit-reset-requests",
+            "retry-after",
+            "ratelimit-limit",
+            "ratelimit-remaining",
+            "ratelimit-reset",
+        }
+        safe_headers: dict[str, str] = {}
+        for key, value in (observed_headers or {}).items():
+            normalized_key = str(key).strip().casefold()
+            if normalized_key in allowed_headers and isinstance(value, str) and len(value) <= 256:
+                safe_headers[normalized_key] = value
+        headers_json = json.dumps(safe_headers, sort_keys=True, separators=(",", ":"))
         if reset_epoch is not None and reset_epoch <= observed_epoch:
             raise ValueError("reset_at must be later than observed_at")
         with self._connection() as connection:
@@ -175,16 +204,21 @@ class SQLiteQuotaLedger:
                     effective_remaining = min(remaining, conservative_ceiling)
             connection.execute(
                 """INSERT INTO provider_quota_state
-                   (provider, model, provider_remaining, observed_at, reset_at, cooldown_until)
-                   VALUES (?, ?, ?, ?, ?, NULL)
+                   (provider, model, provider_remaining, observed_at, reset_at, cooldown_until, observed_headers_json)
+                   VALUES (?, ?, ?, ?, ?, NULL, ?)
                    ON CONFLICT(provider, model) DO UPDATE SET
                      provider_remaining = excluded.provider_remaining,
                      observed_at = excluded.observed_at,
-                     reset_at = excluded.reset_at,
+                     reset_at = CASE
+                       WHEN provider_quota_state.reset_at IS NOT NULL
+                            AND provider_quota_state.reset_at <= excluded.observed_at
+                         THEN excluded.reset_at
+                       ELSE COALESCE(excluded.reset_at, provider_quota_state.reset_at) END,
+                     observed_headers_json = excluded.observed_headers_json,
                      cooldown_until = CASE
                        WHEN provider_quota_state.cooldown_until <= excluded.observed_at THEN NULL
                        ELSE provider_quota_state.cooldown_until END""",
-                (provider, model, effective_remaining, observed_epoch, reset_epoch),
+                (provider, model, effective_remaining, observed_epoch, reset_epoch, headers_json),
             )
             connection.execute(
                 """UPDATE provider_quota_reservations SET status = 'reconciled', updated_at = ?
@@ -328,4 +362,5 @@ class SQLiteQuotaLedger:
             max(0, row["provider_remaining"] - reserved),
             datetime.fromtimestamp(row["observed_at"], timezone.utc),
             _utc(row["reset_at"]), _utc(row["cooldown_until"]),
+            tuple(sorted(json.loads(row["observed_headers_json"]).items())),
         )
