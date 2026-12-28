@@ -263,6 +263,37 @@ class D1TaskRepository:
             records.append(self._record(row, event_rows))
         return tuple(records)
 
+    async def cancel_obvious_conversational_tasks(self, owner_id: str) -> int:
+        """Cancel only exact casual-chat titles accidentally queued by the old client."""
+        if not isinstance(owner_id, str) or not owner_id.strip():
+            raise ValueError("owner_id must not be empty")
+        junk_titles = (
+            "hi", "hello", "hey", "hey there", "hello there",
+            "are you active?", "what can you do", "what can you do?",
+            "good morning", "good afternoon", "good evening", "thanks",
+            "thank you", "ping", "test",
+        )
+        placeholders = ", ".join("?" for _ in junk_titles)
+        rows = await self._db.fetch_all(
+            f"""SELECT task_id, version FROM tasks
+                WHERE owner_id = ? AND status = ? AND lower(trim(title)) IN ({placeholders})
+                ORDER BY created_at LIMIT 50""",
+            (owner_id, TaskStatus.QUEUED.value, *junk_titles),
+        )
+        cancelled = 0
+        for row in rows:
+            try:
+                updated = await self.transition(
+                    str(row["task_id"]), TaskStatus.CANCELLED,
+                    owner_id=owner_id, expected_version=int(row["version"]),
+                    reason="cleanup: casual conversation was incorrectly queued as a task",
+                )
+                cancelled += int(updated is not None)
+            except TaskVersionConflict:
+                # A concurrent worker claimed or changed it; never override that state.
+                continue
+        return cancelled
+
     async def transition(
         self, task_id: str, target: TaskStatus, *, owner_id: str,
         expected_version: int, reason: str | None = None,
