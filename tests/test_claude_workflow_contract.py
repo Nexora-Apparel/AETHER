@@ -49,7 +49,7 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         source = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn("encrypted text artifact", source)
         self.assertIn("MODEL_ID = \"@cf/zai-org/glm-4.7-flash\"", source)
-        self.assertIn("does not have access to external websites", source)
+        self.assertIn("You do not have access to external websites", source)
 
 
 if __name__ == "__main__":
