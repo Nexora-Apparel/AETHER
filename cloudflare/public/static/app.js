@@ -325,6 +325,9 @@
 
   async function dispatchAetherTool(name, args, context, state) {
     if (!args || typeof args !== "object" || Array.isArray(args)) return { ok: false, error: "Tool arguments must be an object." };
+    if (name === "aether_queue_task" && !(context.intent && context.intent.kind === "queue_task" && context.intent.explicit === true)) {
+      return { ok: false, queued: false, error: "Background tasks require an explicit /task command or a clear request to run work in the background. Ordinary conversation is never queued." };
+    }
     if (name === "aether_get_context") {
       const refreshed = await api("/v1/assistant/context", { method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null }) });
       Object.assign(context, refreshed);
