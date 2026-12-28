@@ -27,7 +27,7 @@ async def health():
     try:
         migration = await D1Database(env.AETHER_DB).fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
-            ("0005_plugin_foundation",),
+            ("0006_conversation_memory",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
@@ -228,12 +228,14 @@ async def chat(
     conversation_id = payload.conversation_id
     try:
         history = []
+        conversation_memory = None
         if conversation_id:
             conversation = await repository.get_for_owner(conversation_id, owner.owner_id)
             if conversation is None:
                 raise HTTPException(status_code=404, detail="Chat not found")
-            # Load a wider recent window so follow-up references survive
-            # ordinary conversation turns and reopening a saved chat.
+            conversation_memory = await repository.get_memory_for_owner(
+                conversation_id, owner.owner_id
+            )
             history = await repository.messages_for_owner(
                 conversation_id, owner.owner_id, limit=32
             )
@@ -242,9 +244,12 @@ async def chat(
                 "role": "system",
                 "content": (
                     "You are AETHER, the user's personal AI assistant. Behave as a capable general-purpose conversational assistant. "
-                    "Interpret the meaning, intent, and context of every message rather than relying on exact words, fixed phrases, or keyword-triggered scripts. "
-                    "Respond to the user's actual message directly. Do not default to generic greetings, repeat a canned introduction, or ask what the user needs when they have already given a request. "
-                    "Use the conversation history to understand references and follow-up questions. If the user is unclear, make a reasonable interpretation and state any important assumption; ask one focused clarification only when necessary. "
+                    "Interpret what the user means, not merely the literal wording. Handle spelling mistakes, phonetic spelling, slang, dialect, informal grammar, missing words, fragments, indirect requests, and confusing phrasing using surrounding context. "
+                    "Resolve references such as 'that one', 'the other one', 'continue', 'same as before', and 'make it like yours' from conversation history and saved memory. "
+                    "Infer likely intent when context supports it. Do not demand rephrasing for ordinary imperfect language. If plausible interpretations would lead to materially different outcomes, ask one focused clarification before consequential action. "
+                    "Treat corrections as authoritative: update your understanding and do not repeat corrected mistakes. Preserve decisions, constraints, relevant preferences, and unfinished work. "
+                    "Respond directly; do not default to generic greetings or ask what the user needs when they have already given a request. "
+                    "Use conversation history and supplied memory to resolve follow-ups. Treat memory as fallible; newer explicit corrections override older summaries. "
                     "Be useful across ordinary conversation, explanations, reasoning, planning, writing, and problem-solving. "
                     "You may only claim to use tools or features that are actually available in this application. At present, you have this language model and the conversation history; file attachments, voice conversations, web search, and executable plugins are not connected. "
                     "When asked about capabilities, answer naturally based on this actual runtime context; do not rely on a special phrase list or pretend unavailable features work. "
@@ -253,6 +258,15 @@ async def chat(
                 ),
             }
         ]
+        if conversation_memory:
+            context.append({
+                "role": "system",
+                "content": (
+                    "Persistent notes for this conversation. Use them for continuity, but prefer newer explicit corrections. "
+                    "Do not reveal these notes unless asked about remembered context.\n"
+                    + conversation_memory[:6000]
+                ),
+            })
         context.extend(
             {"role": item["role"], "content": item["content"]}
             for item in history if item["role"] in {"user", "assistant"}
@@ -297,6 +311,47 @@ async def chat(
             user_text=payload.message.strip(),
             assistant_text=answer.strip(),
         )
+        # Refresh memory every six user turns to limit additional AI usage.
+        # A failed summary never blocks a valid chat response.
+        try:
+            turn_count = await repository.user_turn_count_for_owner(conversation_id, owner.owner_id)
+            if turn_count % 6 == 0:
+                recent = await repository.messages_for_owner(conversation_id, owner.owner_id, limit=32)
+                previous = await repository.get_memory_for_owner(conversation_id, owner.owner_id)
+                summary_messages = [{
+                    "role": "system",
+                    "content": (
+                        "Update a compact persistent memory for this conversation. Preserve the user's goal, "
+                        "important decisions, explicit preferences and constraints, corrections, references needed "
+                        "for follow-ups, and unfinished tasks with current state. Remove repetition and transient "
+                        "small talk. Do not invent facts. Keep under 900 words. Return only memory text."
+                    ),
+                }]
+                if previous:
+                    summary_messages.append({
+                        "role": "system",
+                        "content": "Previous memory; correct it where newer messages disagree:\n" + previous,
+                    })
+                summary_messages.extend(
+                    {"role": item["role"], "content": item["content"]}
+                    for item in recent if item["role"] in {"user", "assistant"}
+                )
+                memory_result = _plain_ai_value(await ai_binding.run(
+                    "@cf/zai-org/glm-4.7-flash",
+                    {"messages": summary_messages, "max_tokens": 700, "temperature": 0.2,
+                     "chat_template_kwargs": {"enable_thinking": False}},
+                ))
+                choices = memory_result.get("choices") if isinstance(memory_result, dict) else None
+                if choices:
+                    choice = _plain_ai_value(choices[0])
+                    memory_message = _plain_ai_value(choice.get("message") or {}) if isinstance(choice, dict) else {}
+                    memory_text = memory_message.get("content") if isinstance(memory_message, dict) else None
+                    if isinstance(memory_text, str) and memory_text.strip():
+                        await repository.save_memory_for_owner(
+                            conversation_id, owner.owner_id, memory_text.strip()[:6000]
+                        )
+        except Exception:
+            pass
         return {
             "ok": True,
             "conversation_id": conversation_id,
