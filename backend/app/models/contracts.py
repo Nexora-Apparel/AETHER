@@ -106,6 +106,9 @@ class ModelRequest:
     # External model providers default to confidential data; public routing
     # must be an explicit caller decision.
     data_class: str = "confidential"
+    # Permit bounded failover to other registered, verified-free models only.
+    # Provider continuation state disables failover because it may be model-specific.
+    allow_free_fallback: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -31,6 +31,7 @@ def build_agent_worker(
     model: str,
     worker_id: str = "local-agent-worker",
     register_tools: Callable[[ModelToolRegistry], None] | None = None,
+    allow_free_fallback: bool = False,
 ) -> TaskWorker:
     """Compose a bounded agent worker around an explicitly supplied provider.
 
@@ -58,6 +59,7 @@ def build_agent_worker(
         model=model,
         approval_repository=approvals,
         operation_repository=operations,
+        allow_free_fallback=allow_free_fallback,
     )
     handler = AgentTaskHandler(
         loop, checkpoints, model=model, memory_repository=memory,
@@ -90,7 +92,7 @@ def build_openrouter_worker(
     checkpoint_key: bytes,
     api_key: str,
     *,
-    model_id: str = "nvidia/nemotron-3.5-super-vl:free",
+    model_id: str = "z-ai/glm-5.3:free",
     worker_id: str = "openrouter-free-worker",
     register_tools: Callable[[ModelToolRegistry], None] | None = None,
 ) -> TaskWorker:
@@ -109,4 +111,5 @@ def build_openrouter_worker(
         model=model_id,
         worker_id=worker_id,
         register_tools=register_openrouter_tools,
+        allow_free_fallback=True,
     )

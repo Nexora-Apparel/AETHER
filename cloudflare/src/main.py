@@ -14,6 +14,7 @@ from identity_repository import D1AccessIdentityRepository
 from task_repository import D1TaskRepository
 from chat_repository import D1ChatRepository
 from builtin_plugins import build_builtin_registry, calculator_context
+from context_window import build_bounded_context
 
 app = FastAPI(
     title="AETHER",
@@ -284,14 +285,16 @@ async def chat(
             for item in history if item["role"] in {"user", "assistant"}
         )
         context.append({"role": "user", "content": payload.message.strip()})
-        # Bound total context sent to the model while retaining the newest turns.
-        bounded = [context[0]]
-        for item in context[1:]:
-            bounded.append(item)
-        while len(bounded) > 33 or sum(len(str(item["content"])) for item in bounded) > 32000:
-            if len(bounded) <= 2:
-                break
-            bounded.pop(1)
+        # Keep durable memory and the newest user message while trimming only
+        # the oldest conversation turns when the context budget is exceeded.
+        protected_prefix_count = 1 + int(bool(personal_memory)) + int(bool(conversation_memory))
+        bounded = build_bounded_context(
+            context,
+            protected_prefix_count=protected_prefix_count,
+            max_messages=36,
+            max_chars=32000,
+            memory_chars=2500,
+        )
 
         # The model may request a registered tool. Only explicitly registered,
         # schema-validated handlers are executable; arbitrary names are ignored.
@@ -509,6 +512,29 @@ async def get_conversation(
     except Exception:
         raise HTTPException(status_code=503, detail="This chat couldn’t be opened") from None
 
+
+
+@app.delete("/v1/conversations/{conversation_id}")
+async def delete_conversation(
+    conversation_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Permanently delete one chat without clearing cross-conversation memory."""
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+        if not key:
+            raise RuntimeError("Chat storage is not configured")
+        deleted = await D1ChatRepository(D1Database(env.AETHER_DB), key).delete_for_owner(
+            conversation_id, owner.owner_id
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Chat not found")
+        return {"ok": True, "deleted": True, "conversation_id": conversation_id}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="This chat couldn’t be deleted") from None
 
 
 @app.get("/v1/conversations/{conversation_id}/memory")

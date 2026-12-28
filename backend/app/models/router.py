@@ -38,7 +38,11 @@ class ModelRouter:
         *,
         policy: RoutingPolicy | None = None,
         quota_sources: Mapping[str, Callable[[], Awaitable[int]]] | None = None,
+        max_fallbacks: int = 3,
     ) -> None:
+        if isinstance(max_fallbacks, bool) or not isinstance(max_fallbacks, int) or max_fallbacks < 0:
+            raise ValueError("max_fallbacks must be a non-negative integer")
+        self._max_fallbacks = max_fallbacks
         self._registry = registry
         self._providers = {
             (provider.casefold(), model_id.casefold()): adapter
@@ -70,8 +74,8 @@ class ModelRouter:
     async def _dispatch(
         self, record: ModelRecord, adapter: ModelProvider, request: ModelRequest
     ) -> ModelResponse:
-        # No automatic provider/model fallback: continuation state, privacy,
-        # and quota semantics must remain explicit and auditable.
+        # The caller explicitly opts into free-only fallback. Provider state is
+        # never carried across model boundaries.
         routed_request = replace(request, model=record.model_id)
         response = await adapter.generate(routed_request)
         if response.model.casefold() != record.model_id.casefold():
@@ -109,51 +113,91 @@ class ModelRouter:
             require_tool_calling=bool(request.tools),
             require_vision=image_required,
         )
-        # The caller-selected model ID is deliberately pinned across turns.
+        # The selected model remains primary. Fallback is opt-in, limited to
+        # registered models that pass the same data/capability/free-tier filters.
         selected_model = request.model.casefold()
         selected_provider = self._provider_by_model.get(selected_model)
-        candidates = tuple(
+        if selected_provider is None:
+            raise ModelProviderError(
+                ProviderErrorKind.UNAVAILABLE,
+                "requested model is not registered",
+                retryable=False,
+            )
+        fallback_allowed = request.allow_free_fallback and request.provider_state is None
+        ordered = tuple(
             record for record in candidates
-            if record.model_id.casefold() == selected_model
-            and record.provider.casefold() == selected_provider
+            if (record.provider.casefold(), record.model_id.casefold()) in self._providers
         )
-        for record in candidates:
+        ordered = tuple(sorted(
+            ordered,
+            key=lambda record: (
+                record.model_id.casefold() != selected_model
+                or record.provider.casefold() != selected_provider,
+                record.provider.casefold(),
+                record.model_id.casefold(),
+            ),
+        ))
+        if not fallback_allowed:
+            ordered = tuple(
+                record for record in ordered
+                if record.model_id.casefold() == selected_model
+                and record.provider.casefold() == selected_provider
+            )
+        attempts = 0
+        for record in ordered:
+            is_primary = (
+                record.model_id.casefold() == selected_model
+                and record.provider.casefold() == selected_provider
+            )
+            if not is_primary:
+                if not fallback_allowed or attempts >= self._max_fallbacks:
+                    continue
+                attempts += 1
             adapter = self._providers.get(
                 (record.provider.casefold(), record.model_id.casefold())
             )
             if adapter is None:
                 continue
-            if record.quota_refresh_required:
-                quota_source = self._quota_sources.get(record.provider.casefold())
-                if quota_source is None:
-                    continue
-                # Keep refresh, local reservation, and dispatch serialized so a
-                # stale quota snapshot cannot be reused by concurrent requests.
-                async with self._quota_lock:
-                    try:
-                        live_remaining = await quota_source()
+            try:
+                if record.quota_refresh_required:
+                    quota_source = self._quota_sources.get(record.provider.casefold())
+                    if quota_source is None:
+                        continue
+                    # Serialize quota refresh, reservation, and dispatch per router
+                    # so concurrent calls cannot reuse a stale provider snapshot.
+                    async with self._quota_lock:
+                        try:
+                            live_remaining = await quota_source()
+                        except Exception:
+                            if fallback_allowed:
+                                continue
+                            raise ModelProviderError(
+                                ProviderErrorKind.UNAVAILABLE,
+                                "live free-model quota could not be verified; dispatch blocked",
+                                retryable=True,
+                            ) from None
                         self._registry.refresh_free_quota(
                             record.provider, record.model_id, live_remaining
                         )
-                    except Exception:
-                        raise ModelProviderError(
-                            ProviderErrorKind.UNAVAILABLE,
-                            "live free-model quota could not be verified; dispatch blocked",
-                            retryable=True,
-                        ) from None
-                    reserved = self._registry.reserve_request(
-                        record.provider, record.model_id
-                    )
-                    if reserved is None:
-                        continue
-                    return await self._dispatch(record, adapter, request)
-
-            reserved = self._registry.reserve_request(
-                record.provider, record.model_id
-            )
-            if reserved is None:
+                        reserved = self._registry.reserve_request(
+                            record.provider, record.model_id
+                        )
+                        if reserved is None:
+                            continue
+                        return await self._dispatch(record, adapter, request)
+                reserved = self._registry.reserve_request(
+                    record.provider, record.model_id
+                )
+                if reserved is None:
+                    continue
+                return await self._dispatch(record, adapter, request)
+            except ModelProviderError as exc:
+                if not fallback_allowed or not exc.retryable:
+                    raise
+                delay = min(max(exc.retry_after_seconds or 0.0, 0.0), 1.5)
+                if delay:
+                    await asyncio.sleep(delay)
                 continue
-            return await self._dispatch(record, adapter, request)
 
         raise ModelProviderError(
             ProviderErrorKind.UNAVAILABLE,

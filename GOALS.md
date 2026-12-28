@@ -1,0 +1,33 @@
+# AETHER — Persistent Goals
+
+This file is the durable project north star. Update it when the owner changes priorities; do not silently replace the core constraints.
+
+## Mission
+Build AETHER as a reliable, natural-language personal AI agent that can understand informal and ambiguous requests, retain useful context across sessions, plan and execute bounded work, use approved tools, and report verified outcomes.
+
+## Non-negotiable constraints
+- **Zero recurring budget:** no paid APIs, paid hosting, paid storage, or automatic paid fallback. Treat free quotas as variable and fail closed when exhausted.
+- **Phone-first:** the owner primarily operates from an Android phone; workflows must not require a desktop.
+- **Modular monolith:** extend existing modules and adapters; do not split services without a demonstrated need.
+- **Privacy:** private conversations, credentials, recovery material, and confidential files must not be sent to untrusted providers or community proxies.
+- **Security:** owner-scoped data access, least privilege, typed tool contracts, bounded execution, approval for consequential actions, and audit trails.
+- **Controlled self-improvement:** inspect and propose code changes on `agent/self-improve-*` branches and pull requests. Never push directly to `main`, change production secrets, or deploy autonomously.
+- **Truthful reporting:** distinguish implemented, tested, deployed, and manually verified states. Never claim an action succeeded without evidence.
+
+## Product goals
+1. Natural conversation: infer intent from ordinary language, resolve follow-ups using the active conversation and relevant memory, and ask only when a missing detail materially changes the result.
+2. Structured execution: create validated, dependency-aware plans for multi-step tasks; enforce budgets, permissions, deadlines, and bounded recovery.
+3. Durable memory: retain useful preferences, decisions, goals, and project progress across sessions with owner controls, sensitivity filtering, and deletion semantics.
+4. Reliable background work: use the existing durable task queue and worker; allow scheduled or event-triggered processing only within explicit GitHub Actions limits.
+5. Safe tools and plugins: expose typed capabilities through a registry, validate manifests and arguments, isolate trust boundaries, and require approval for high-impact operations.
+6. Continuous project tracking: keep goals, task status, blockers, decisions, and verification evidence current.
+7. User control: provide clear controls for chat history, memory, task cancellation, approvals, and account recovery.
+
+## Current implementation baseline
+- Local FastAPI/SQLite modular monolith with durable task state, leases, checkpoints, encrypted memory, approval records, typed tools, model routing, and bounded agent loop.
+- Cloudflare Worker/PWA chat adapter with encrypted chat history, rolling conversation summaries, owner-scoped personal memory, and typed plugin foundation.
+- Chat deletion, context-window preservation, owner-scoped task-input decryption, and the first OpenRouter free-model failover integration are implemented on PR #1. The current tested code revision passed CI run 52348362003 (270 backend tests plus Cloudflare adapter and asset checks). The PR is not merged or production-deployed.
+- The local agent runtime and Cloudflare chat runtime remain separate adapters. Keep them separate while sharing documented contracts where appropriate.
+
+## Definition of done
+A capability is not complete until its implementation, tests, security boundaries, failure behavior, documentation, and user-facing status are all consistent. CI passing is not proof of production deployment or physical-device behavior.

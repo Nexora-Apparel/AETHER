@@ -6,6 +6,7 @@ from backend.app.models.contracts import (
     ModelMessage,
     ModelProviderError,
     ModelRequest,
+    ProviderErrorKind,
     MessageRole,
     TextPart,
     ToolDefinition,
@@ -62,6 +63,118 @@ class ModelRouterTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ModelProviderError):
             await router.generate(request())
         self.assertEqual(len(provider.requests), 1)
+
+
+    async def test_explicit_free_fallback_uses_next_eligible_model_on_retryable_error(self):
+        first_record = verified_free_record(model_id="primary")
+        second_record = verified_free_record(
+            model_id="backup", provider="backup-provider", remaining=2
+        )
+
+        class FailingProvider:
+            provider_name = "mock"
+
+            async def health_check(self):
+                return True
+
+            async def generate(self, model_request):
+                raise ModelProviderError(
+                    ProviderErrorKind.RATE_LIMIT, "rate limited", retryable=True
+                )
+
+        backup = MockModelProvider("Backup response.")
+        router = ModelRouter(
+            ModelRegistry([first_record, second_record]),
+            {
+                ("mock", "primary"): FailingProvider(),
+                ("backup-provider", "backup"): backup,
+            },
+            max_fallbacks=1,
+        )
+        response = await router.generate(ModelRequest(
+            model="primary",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("test"),)),),
+            data_class="public",
+            allow_free_fallback=True,
+        ))
+        self.assertEqual(response.message.content[0].text, "Backup response.")
+        self.assertEqual(len(backup.requests), 1)
+
+    async def test_fallback_is_disabled_by_default_and_for_provider_state(self):
+        first = verified_free_record(model_id="primary")
+        second = verified_free_record(
+            model_id="backup", provider="backup-provider", remaining=2
+        )
+
+        class FailingProvider:
+            provider_name = "mock"
+
+            async def health_check(self):
+                return True
+
+            async def generate(self, model_request):
+                raise ModelProviderError(
+                    ProviderErrorKind.RATE_LIMIT, "rate limited", retryable=True
+                )
+
+        backup = MockModelProvider()
+        router = ModelRouter(
+            ModelRegistry([first, second]),
+            {
+                ("mock", "primary"): FailingProvider(),
+                ("backup-provider", "backup"): backup,
+            },
+            max_fallbacks=1,
+        )
+        base = dict(
+            model="primary",
+            messages=(ModelMessage(MessageRole.USER, (TextPart("test"),)),),
+            data_class="public",
+        )
+        with self.assertRaises(ModelProviderError):
+            await router.generate(ModelRequest(**base))
+        with self.assertRaises(ModelProviderError):
+            await router.generate(ModelRequest(
+                **base, allow_free_fallback=True, provider_state={"opaque": "state"}
+            ))
+        self.assertEqual(backup.requests, [])
+
+    async def test_non_retryable_provider_error_never_falls_back(self):
+        first = verified_free_record(model_id="primary")
+        second = verified_free_record(
+            model_id="backup", provider="backup-provider", remaining=2
+        )
+
+        class AuthFailingProvider:
+            provider_name = "mock"
+
+            async def health_check(self):
+                return True
+
+            async def generate(self, model_request):
+                raise ModelProviderError(
+                    ProviderErrorKind.AUTHENTICATION,
+                    "authentication failed",
+                    retryable=False,
+                )
+
+        backup = MockModelProvider()
+        router = ModelRouter(
+            ModelRegistry([first, second]),
+            {
+                ("mock", "primary"): AuthFailingProvider(),
+                ("backup-provider", "backup"): backup,
+            },
+            max_fallbacks=1,
+        )
+        with self.assertRaises(ModelProviderError):
+            await router.generate(ModelRequest(
+                model="primary",
+                messages=(ModelMessage(MessageRole.USER, (TextPart("test"),)),),
+                data_class="public",
+                allow_free_fallback=True,
+            ))
+        self.assertEqual(backup.requests, [])
 
     async def test_paid_or_unverified_model_never_reaches_provider(self):
         registry = ModelRegistry([
