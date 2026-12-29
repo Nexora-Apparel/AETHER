@@ -683,8 +683,8 @@ class SelfImprovementEngine:
         )
         if any(fragment not in candidate for fragment in required_safety_contract):
             raise RuntimeError("model_patch_safety_contract_rejected")
-        existing_tests = set(re.findall(r"^\\s*def (test_[A-Za-z0-9_]+)\\(", existing_test_source, re.MULTILINE))
-        proposed_tests = set(re.findall(r"^\\s*def (test_[A-Za-z0-9_]+)\\(", test_content, re.MULTILINE))
+        existing_tests = set(re.findall(r"^\s*def (test_[A-Za-z0-9_]+)\(", existing_test_source, re.MULTILINE))
+        proposed_tests = set(re.findall(r"^\s*def (test_[A-Za-z0-9_]+)\(", test_content, re.MULTILINE))
         if not existing_tests.issubset(proposed_tests):
             raise RuntimeError("model_patch_existing_tests_removed")
         if candidate == source:
