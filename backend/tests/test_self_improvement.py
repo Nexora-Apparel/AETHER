@@ -246,3 +246,28 @@ class DiagnosticGuardrailRegressionTests(unittest.TestCase):
         result = evaluate_ci_gate(candidate, exact_baseline, "expected-base-commit")
         self.assertEqual(result["status"], "eligible_for_human_review")
         self.assertTrue(result["accepted"])
+
+
+class ExperienceLessonRetrievalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recent_lessons_returns_bounded_sanitized_context(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            def __init__(self):
+                self.limit = None
+            async def fetch_all(self, sql, params):
+                self.limit = params[0]
+                return [{
+                    "category": "reliability",
+                    "lesson": "Verify current source before proposing a correction.",
+                    "evidence_count": 3,
+                    "confidence": 1.4,
+                    "updated_at": "2026-12-30T00:00:00Z",
+                }]
+
+        database = FakeDatabase()
+        lessons = await D1ImprovementRepository(database).recent_lessons(100)
+        self.assertEqual(database.limit, 20)
+        self.assertEqual(len(lessons), 1)
+        self.assertEqual(lessons[0]["evidence_count"], 3)
+        self.assertEqual(lessons[0]["confidence"], 0.99)
