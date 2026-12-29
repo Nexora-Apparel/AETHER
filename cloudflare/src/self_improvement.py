@@ -148,7 +148,7 @@ def apply_unified_hunks(source: str, patch_text: str) -> str:
     applied_hunks = 0
     while patch_cursor < len(patch_lines):
         header = patch_lines[patch_cursor].rstrip("\r\n")
-        match = re.fullmatch(r"@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(?:.*)", header)
+        match = re.fullmatch(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)", header)
         if not match:
             raise ValueError("patch_hunk_header_invalid")
         old_start = int(match.group(1))
