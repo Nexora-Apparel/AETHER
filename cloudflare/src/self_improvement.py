@@ -67,10 +67,10 @@ def _safe_github_response_diagnostics(response: Any, raw: str = "") -> list[str]
                                 re.IGNORECASE | re.DOTALL)
         if title_match:
             title = re.sub(r"<[^>]*>", " ", title_match.group(1))
-            title = re.sub(r"[\\r\\n\\t]+", " ", title).strip()
-            title = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", title)
+            title = re.sub(r"[\r\n\t]+", " ", title).strip()
+            title = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", title)
             title = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", title)
-            title = re.sub(r"[^\\w .,:()/-]", "", title)[:100].strip()
+            title = re.sub(r"[^\w .,:()/-]", "", title)[:100].strip()
             if title:
                 diagnostics.append("html_title=" + title)
     return diagnostics
