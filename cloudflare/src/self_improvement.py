@@ -144,7 +144,7 @@ def validate_patch_path(path: str) -> bool:
         return False
     # Test writes are limited to conventional Python test modules; never arbitrary
     # files or configuration beneath the tests directory.
-    if normalized.startswith("tests/") and not re.fullmatch(r"tests/test_[a-z0-9_]+\\.py", normalized):
+    if normalized.startswith("tests/") and not re.fullmatch(r"tests/test_[a-z0-9_]+\.py", normalized):
         return False
     return True
 
