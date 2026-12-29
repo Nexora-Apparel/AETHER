@@ -74,7 +74,7 @@ class D1ImprovementRepository:
                    budget_day = ?, last_run_at = ?, next_run_at = ?,
                    updated_at = ?
                WHERE scheduler_key = 'self-improvement' AND enabled = 1
-                 AND next_run_at <= ?
+                 AND julianday(next_run_at) <= julianday(?)
                  AND (budget_day <> ? OR runs_today < ?)""",
             (day, day, stamp, (current + timedelta(days=1)).isoformat(),
              stamp, stamp, day, MAX_DAILY_CYCLES))
@@ -90,7 +90,12 @@ class D1ImprovementRepository:
             """INSERT INTO improvement_runs
                (run_id,status,trigger,started_at,finished_at,score,summary,
                 branch_name,pr_number,error_code)
-               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(run_id) DO UPDATE SET
+                 status = excluded.status, finished_at = excluded.finished_at,
+                 score = excluded.score, summary = excluded.summary,
+                 branch_name = excluded.branch_name, pr_number = excluded.pr_number,
+                 error_code = excluded.error_code""",
             (run_id,status,trigger,now,now if status in ("completed","failed","skipped") else None,
              score,summary[:2000],branch,pr_number,error_code))
         await self.audit(run_id, "cycle", status, summary[:500])
