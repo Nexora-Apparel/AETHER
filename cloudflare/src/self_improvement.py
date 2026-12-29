@@ -36,6 +36,31 @@ def evaluate_improvement(baseline: float, candidate: float, regression: float = 
             "regression": regression, "accepted": accepted}
 
 
+def evaluate_ci_gate(candidate: dict[str, Any], baseline: dict[str, Any] | None) -> dict[str, Any]:
+    """A candidate is review-eligible only when its CI passes and main has a passing
+    run for the same workflow. This is a gate, not an automatic merge decision.
+    """
+    candidate_done = candidate.get("status") == "completed"
+    baseline_done = bool(baseline and baseline.get("status") == "completed")
+    candidate_passed = candidate_done and candidate.get("conclusion") == "success"
+    baseline_passed = baseline_done and baseline.get("conclusion") == "success"
+    if not candidate_done or not baseline_done:
+        status = "pending"
+    elif not candidate_passed:
+        status = "rejected"
+    elif not baseline_passed:
+        status = "inconclusive"
+    else:
+        status = "eligible_for_human_review"
+    return {
+        "status": status,
+        "accepted": status == "eligible_for_human_review",
+        "candidate_run_id": candidate.get("id"),
+        "baseline_run_id": baseline.get("id") if baseline else None,
+        "workflow_id": candidate.get("workflow_id"),
+    }
+
+
 def validate_patch_path(path: str) -> bool:
     if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
         return False
@@ -141,6 +166,37 @@ class D1ImprovementRepository:
         return {str(row["outcome"]): int(row["count"]) for row in rows}
 
 
+    async def has_ci_observation(self, run_id: int) -> bool:
+        return await self.db.fetch_one(
+            "SELECT run_id FROM ci_observations WHERE run_id = ?", (str(run_id),)
+        ) is not None
+
+    async def record_ci_observation(self, *, run_id: int, pr_number: int,
+                                    head_sha: str, baseline_run_id: int | None,
+                                    outcome: str, conclusion: str) -> bool:
+        if outcome not in {"success", "failure", "deferred"}:
+            raise ValueError("invalid CI observation outcome")
+        result = await self.db.execute(
+            """INSERT OR IGNORE INTO ci_observations
+               (run_id,pr_number,head_sha,baseline_run_id,outcome,conclusion,created_at)
+               VALUES (?,?,?,?,?,?,?)""",
+            (str(run_id), pr_number, head_sha[:64],
+             str(baseline_run_id) if baseline_run_id is not None else None,
+             outcome, conclusion[:40], utc_now().isoformat()),
+        )
+        meta = result.get("meta", {}) if isinstance(result, dict) else {}
+        inserted = int(meta.get("changes", 0)) == 1
+        if inserted:
+            detail = f"PR #{pr_number} CI {conclusion}; baseline workflow run {baseline_run_id or 'unavailable'}"
+            await self.record_performance("repository_ci", outcome, detail)
+            if outcome == "success":
+                await self.learn("repository_ci", "Only treat a self-improvement proposal as review-eligible after its CI passes and a same-workflow main-branch baseline also passes.", 0.95)
+            elif outcome == "failure":
+                await self.learn("repository_ci", "A failed candidate CI run is regression evidence; do not recommend the patch for release.", 0.95)
+            await self.audit(None, "repository_ci", outcome, detail)
+        return inserted
+
+
 class GitHubWorkspace:
     """Minimal GitHub REST client. Token is memory-only and never logged."""
     def __init__(self, token: str, repository: str = REPOSITORY, transport: Any = None):
@@ -176,6 +232,53 @@ class GitHubWorkspace:
         paths = [item.get("path","") for item in tree.get("tree",[])
                  if item.get("type") == "blob" and item.get("path","").endswith((".py",".md",".sql"))]
         return {"default_branch": metadata["default_branch"], "paths": paths[:300]}
+
+    async def collect_ci_observations(self, repository: D1ImprovementRepository) -> dict[str, int]:
+        """Ingest completed CI for at most five open self-improvement PRs, idempotently."""
+        prs = await self.request("GET", f"/repos/{self.repository}/pulls?state=open&per_page=20")
+        if not isinstance(prs, list):
+            return {"observed": 0, "skipped": 0}
+        main_runs = await self.request("GET", f"/repos/{self.repository}/actions/runs?branch=main&per_page=20")
+        baseline_runs = main_runs.get("workflow_runs", []) if isinstance(main_runs, dict) else []
+        observed = skipped = 0
+        for pr in prs[:20]:
+            head = pr.get("head", {}) if isinstance(pr, dict) else {}
+            branch = str(head.get("ref", ""))
+            if not branch.startswith(BRANCH_PREFIX):
+                continue
+            sha = str(head.get("sha", ""))
+            number = int(pr.get("number", 0))
+            if not sha or not number:
+                continue
+            candidate_data = await self.request(
+                "GET", f"/repos/{self.repository}/actions/runs?head_sha={sha}&per_page=20"
+            )
+            candidate_runs = candidate_data.get("workflow_runs", []) if isinstance(candidate_data, dict) else []
+            for candidate in candidate_runs[:10]:
+                run_id = int(candidate.get("id", 0))
+                if not run_id or await repository.has_ci_observation(run_id):
+                    continue
+                if candidate.get("status") != "completed":
+                    skipped += 1
+                    continue
+                workflow_id = candidate.get("workflow_id")
+                baseline = next((item for item in baseline_runs
+                                 if item.get("workflow_id") == workflow_id
+                                 and item.get("status") == "completed"), None)
+                gate = evaluate_ci_gate(candidate, baseline)
+                if gate["status"] == "pending":
+                    skipped += 1
+                    continue
+                outcome = "success" if gate["accepted"] else (
+                    "failure" if gate["status"] == "rejected" else "deferred"
+                )
+                await repository.record_ci_observation(
+                    run_id=run_id, pr_number=number, head_sha=sha,
+                    baseline_run_id=gate["baseline_run_id"], outcome=outcome,
+                    conclusion=str(candidate.get("conclusion", "unknown")),
+                )
+                observed += 1
+        return {"observed": observed, "skipped": skipped}
 
     async def create_improvement_pr(self, path: str, content: str, rationale: str) -> dict:
         if not validate_patch_path(path):
