@@ -223,7 +223,7 @@ class GitHubWorkspace:
         if not response.ok:
             raise RuntimeError("github_http_" + str(response.status))
         data = json.loads(raw) if raw else {}
-        return data if isinstance(data, dict) else {}
+        return data if isinstance(data, (dict, list)) else {}
 
     async def inspect_repository(self) -> dict:
         repo = self.repository
@@ -241,7 +241,7 @@ class GitHubWorkspace:
         main_runs = await self.request("GET", f"/repos/{self.repository}/actions/runs?branch=main&per_page=20")
         baseline_runs = main_runs.get("workflow_runs", []) if isinstance(main_runs, dict) else []
         observed = skipped = 0
-        for pr in prs[:20]:
+        for pr in prs[:5]:
             head = pr.get("head", {}) if isinstance(pr, dict) else {}
             branch = str(head.get("ref", ""))
             if not branch.startswith(BRANCH_PREFIX):
@@ -254,7 +254,7 @@ class GitHubWorkspace:
                 "GET", f"/repos/{self.repository}/actions/runs?head_sha={sha}&per_page=20"
             )
             candidate_runs = candidate_data.get("workflow_runs", []) if isinstance(candidate_data, dict) else []
-            for candidate in candidate_runs[:10]:
+            for candidate in candidate_runs[:5]:
                 run_id = int(candidate.get("id", 0))
                 if not run_id or await repository.has_ci_observation(run_id):
                     continue
