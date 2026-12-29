@@ -221,7 +221,7 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
             "Both authenticated requests and anonymous public-read fallback must identify AETHER",
         )
         self.assertIn('"Authorization": "Bearer " + self.token', source)
-        self.assertIn('"User-Agent": "AETHER-Cloudflare-Worker",\\n                "X-GitHub-Api-Version"', source)
+        self.assertIn('"User-Agent": "AETHER-Cloudflare-Worker",\n                "X-GitHub-Api-Version"', source)
 
 if __name__ == "__main__":
     unittest.main()
