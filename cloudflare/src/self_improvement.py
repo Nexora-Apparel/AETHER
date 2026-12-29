@@ -289,6 +289,7 @@ class GitHubWorkspace:
         from pyodide.ffi import to_js
         headers = {
             "Accept": "application/vnd.github+json",
+            "User-Agent": "AETHER-Cloudflare-Worker",
             "X-GitHub-Api-Version": "2022-11-28",
         }
         if self.token:
@@ -307,6 +308,7 @@ class GitHubWorkspace:
                 and "rate limit" not in str(await response.clone().text()).casefold()):
             public_options = {"method": "GET", "headers": {
                 "Accept": "application/vnd.github+json",
+                "User-Agent": "AETHER-Cloudflare-Worker",
                 "X-GitHub-Api-Version": "2022-11-28",
             }}
             response = await fetch(
