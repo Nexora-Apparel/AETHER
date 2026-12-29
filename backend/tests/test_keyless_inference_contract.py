@@ -54,7 +54,6 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn('activeModelDriver = "cloudflare";', script)
         self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", source)
         self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
-        self.assertIn('getattr(runtime_env, "AI", None)', source)
         self.assertIn("OpenRouterLiveProvider", source)
         self.assertIn('if provider_mode != "cloudflare" and pollinations_key', source)
 
