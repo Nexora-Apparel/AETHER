@@ -666,7 +666,7 @@ class GitHubWorkspace:
                 or not isinstance(test_content, str) or not test_content.strip()
                 or len(test_content) > 24000):
             raise ValueError("regression test proposal is invalid")
-        if not isinstance(content, str) or not content.strip() or len(content) > 48000:
+        if not isinstance(content, str) or not content.strip() or len(content) > 60000:
             raise ValueError("source proposal is invalid")
         repo = self.repository
         metadata = await self.request("GET", f"/repos/{repo}")
@@ -777,7 +777,7 @@ class SelfImprovementEngine:
             source = base64.b64decode(file_record["content"]).decode("utf-8")
         except Exception:
             raise RuntimeError("research_source_unreadable") from None
-        if len(source) > 48000:
+        if len(source) > 60000:
             raise RuntimeError("research_source_exceeds_limit")
         test_path = "backend/tests/test_self_improvement.py"
         test_record = await workspace.request(
@@ -872,7 +872,7 @@ class SelfImprovementEngine:
         except ValueError:
             raise RuntimeError("model_patch_context_or_hunk_validation_failed") from None
         rationale = proposal.get("rationale")
-        if len(candidate) > 48000 or len(test_content) > 24000:
+        if len(candidate) > 60000 or len(test_content) > 24000:
             raise RuntimeError("model_patch_content_rejected")
         required_safety_contract = (
             'BRANCH_PREFIX = "agent/self-improve-"',
