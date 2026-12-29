@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -93,10 +95,25 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("const sourceFiles = inspection", script)
         self.assertIn("Your previous answer incorrectly refused source inspection.", script)
-        self.assertIn("if (sourceFiles.length && refusalPattern.test(answer))", script)
-        self.assertIn("buildRepositoryInspectionFallback(sourceFiles)", script)
-        self.assertIn("function buildRepositoryInspectionFallback(sourceFiles)", script)
+        self.assertIn("if (sourceFiles.length && isSourceInspectionRefusal(answer))", script)
+        self.assertIn("answer = normalizeInspectionAnswer(answer, sourceFiles)", script)
         self.assertNotIn("selected model refused to analyze them after a corrective retry", script)
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is required to execute the browser-side refusal guard")
+        start = script.index("  function buildRepositoryInspectionFallback(sourceFiles) {")
+        end = script.index("\n  async function requestClaude", start)
+        helpers = script[start:end]
+        scenario = helpers + """
+const files = [{path: "cloudflare/src/main.py", content: "async def assistant_context():\\n    return {\\n        'owner_authenticated': True\\n    }"}];
+const refusal = "I cannot inspect my own source code. The environment does not provide the capability to access it.";
+const result = normalizeInspectionAnswer(refusal, files);
+if (/cannot inspect|does not provide the capability/i.test(result)) throw new Error("Refusal escaped the source-inspection guard");
+if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_context")) throw new Error("Fallback did not analyze the supplied source excerpt");
+"""
+        completed = subprocess.run([node, "-e", scenario], capture_output=True, text=True, check=False)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
