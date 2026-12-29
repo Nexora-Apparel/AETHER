@@ -224,10 +224,10 @@ class GitHubWorkspace:
         self.repository, self.transport = repository, transport
 
     async def request(self, method: str, path: str, body: dict | None = None) -> dict:
-        if self.transport:
-            return await self.transport(method, path, body)
         if method.upper() != "GET" and not self.token:
             raise RuntimeError("github_write_requires_token")
+        if self.transport:
+            return await self.transport(method, path, body)
         from js import Object, fetch
         from pyodide.ffi import to_js
         headers = {
