@@ -1311,6 +1311,15 @@ class Default(WorkerEntrypoint):
                 runner = D1TaskRunner(repository, ai_binding, encryption_key)
                 outcome = await runner.run_once()
                 print("AETHER scheduled worker outcome:", outcome.value)
+                try:
+                    await D1ImprovementRepository(database).record_performance(
+                        "scheduled_task",
+                        "success" if outcome.value == "succeeded" else
+                        "deferred" if outcome.value in {"idle", "waiting_for_resource"} else "failure",
+                        "Bounded scheduled task outcome: " + outcome.value
+                    )
+                except Exception:
+                    print("AETHER performance event persistence deferred")
                 return
 
             # Pure D1 scheduler query: no GitHub request or AI call occurs unless due.
