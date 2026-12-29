@@ -178,3 +178,33 @@ Implement the first real provider integration from the original free-LLM resourc
 - Claude context explicitly exposes D1 memory, D1 goal progress, registered plugins and bounded Cron tasks. It also states that the GOALS.md catalog itself is read-only from this Worker and GitHub PR review is not connected; the Worker must not claim those unavailable capabilities.
 - Health readiness now requires both 0009_assistant_workflow and 0010_creator_identity.
 - Added creator identity and capability-boundary contract tests. Initial CI found an outdated test assertion requiring the prior schema check to remain; health readiness was corrected to check both migrations. A subsequent run passed D1 adapter tests and frontend validation but was cancelled during the full test step by a newer branch update. Final full-suite verification is pending.
+
+
+## AETHER Self-Improvement Engine — 2026-12-29
+
+- Branch: agent/self-improve-engine. This change is isolated from main and production.
+- Added D1 migration 0012_self_improvement_engine with durable improvement run records, performance events, confidence-scored experience lessons, an audit log, and an enabled/due/daily-cap scheduler row.
+- Added a SQL-first 15-minute Cron path. It checks migration readiness, due time, enabled state and one-cycle-per-UTC-day cap before accessing GitHub or invoking Workers AI. Existing queued tasks retain priority and their bounded task budget.
+- Added performance scoring and improvement/regression evaluation helpers, persisted scheduled-task outcomes, and deduplicated operational lessons.
+- Added GitHub REST workspace inspection and bounded AI proposal generation. It reads a single allowlisted Python source file, asks the existing Workers AI binding for one JSON replacement proposal, validates path/content/rationale, creates an agent/self-improve-* branch, commits the candidate, and opens a PR against the default branch.
+- PR creation triggers the repository's existing Python unit-test workflow. The Worker does not execute arbitrary generated code or shell commands. A PR is not considered correct until CI passes and the owner reviews it.
+- The workspace has no merge, deployment, permissions, collaborator, or branch-protection methods. The existing production deployment workflow still runs only from main; a human-approved PR merge is therefore required before production deployment.
+- Added backend unit tests for performance scoring, improvement acceptance/regression rejection, and protected-path/traversal rejection.
+- Added docs/SELF_IMPROVEMENT_ENGINE.md with architecture, credential scope, free-tier limits and release controls.
+- Required optional Cloudflare Worker secret for unattended GitHub operations: GITHUB_TOKEN. Fine-grained PAT scope: repository Nexora-Apparel/AETHER only; Contents read/write; Pull requests read/write; Metadata read-only. No Actions write, administration or permission-management scope.
+- Without GITHUB_TOKEN, the scheduler exits after SQL preflight and consumes zero AI Neurons. No token value was read, created, or changed in this session.
+- No migration was applied to production, no Worker deployment was run, no PR was merged, and no production permissions were changed.
+- Verification status at report time: implementation branch created; CI and runtime verification pending. Do not treat the feature as production-active until PR review/merge and the existing deployment workflow succeed.
+
+
+## Verified identity and conversational repository inspection — 2026-12-29
+
+- Corrected the identity handoff for browser-side Claude: the authenticated context endpoint already returned a server-verified creator identity, but the frontend prompt omitted that identity from its trusted system context. The model therefore had no reliable identity signal and could incorrectly deny creator authentication.
+- The server now exposes explicit `owner_authenticated` and `creator_authenticated` booleans from both `/v1/me` and `/v1/assistant/context`. The frontend requires both flags plus the creator role and passes them as trusted server metadata, separate from untrusted conversation/memory data.
+- The canonical creator profile is checked against the same owner ID and verified email in D1 before the direct `/v1/chat` route builds its trusted identity context.
+- Confirmed the production D1 identity registry and creator profile each contain one matching record. The configured Access identity and D1 record agree; no production identity setting or secret was changed.
+- Fixed the missing `GITHUB_TOKEN` binding lookup in the direct chat route.
+- Added deterministic repository-inspection intent detection. Authenticated chat requests that ask to inspect/audit/review AETHER's code now preload bounded read-only source excerpts from the repository default branch through GitHub REST. The same source evidence is supplied to browser-side Claude through `/v1/assistant/context` and to the direct chat fallback. Failed reads are explicitly marked unavailable; the model is instructed not to claim inspection without source.
+- Repository excerpts are treated as untrusted code evidence, not instructions. Inspection is read-only and does not grant branch writes, PR review, merge, or deployment rights.
+- Added unit and contract tests for owner/creator identity propagation, identity/profile mismatch rejection, inspection intent detection, bounded source retrieval, and prompt contract.
+- No production D1 migration, deployment, PR merge, or permission change was performed. Final CI for the latest commit is pending.

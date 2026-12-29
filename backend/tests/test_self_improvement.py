@@ -1,0 +1,214 @@
+import unittest
+
+from cloudflare.src.self_improvement import (
+    evaluate_improvement,
+    evaluate_performance,
+    validate_patch_path,
+    evaluate_ci_gate,
+    is_repository_inspection_request,
+)
+
+
+class RepositoryInspectionIntentTests(unittest.TestCase):
+    def test_detects_direct_self_inspection_requests(self):
+        self.assertTrue(is_repository_inspection_request("Inspect your own source code"))
+        self.assertTrue(is_repository_inspection_request("Audit AETHER's repository"))
+        self.assertTrue(is_repository_inspection_request("Review the codebase"))
+
+    def test_ignores_unrelated_messages(self):
+        self.assertFalse(is_repository_inspection_request("Explain how JWT authentication works"))
+        self.assertFalse(is_repository_inspection_request("What can you do?"))
+
+
+class SelfImprovementEvaluatorTests(unittest.TestCase):
+    def test_performance_score_weights_success_and_deferred(self):
+        self.assertEqual(evaluate_performance(3, 1, 0), 0.75)
+        self.assertEqual(evaluate_performance(2, 0, 2), 0.625)
+
+    def test_empty_performance_window_has_zero_score(self):
+        self.assertEqual(evaluate_performance(0, 0, 0), 0.0)
+
+    def test_improvement_requires_positive_delta_and_no_regression(self):
+        self.assertTrue(evaluate_improvement(0.6, 0.8)["accepted"])
+        self.assertFalse(evaluate_improvement(0.8, 0.6)["accepted"])
+        self.assertFalse(evaluate_improvement(0.6, 0.8, regression=0.1)["accepted"])
+
+    def test_workspace_path_allowlist_rejects_workflows_and_traversal(self):
+        self.assertTrue(validate_patch_path("cloudflare/src/example.py"))
+        self.assertTrue(validate_patch_path("docs/IMPROVEMENT.md"))
+        self.assertFalse(validate_patch_path(".github/workflows/deploy.yml"))
+        self.assertFalse(validate_patch_path("cloudflare/src/../../wrangler.toml"))
+        self.assertFalse(validate_patch_path("cloudflare/src/.env.production"))
+
+    def test_workspace_rejects_unknown_and_empty_paths(self):
+        self.assertFalse(validate_patch_path(""))
+        self.assertFalse(validate_patch_path("wrangler.toml"))
+        self.assertFalse(validate_patch_path("secrets.txt"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workspace_creates_isolated_branch_commits_file_and_opens_pr(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+
+        async def transport(method, path, body):
+            calls.append((method, path, body))
+            if method == "GET" and path == "/repos/Nexora-Apparel/AETHER":
+                return {"default_branch": "main"}
+            if method == "GET" and path == "/repos/Nexora-Apparel/AETHER/git/ref/heads/main":
+                return {"object": {"sha": "base-sha"}}
+            if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/git/refs":
+                return {"ref": body["ref"]}
+            if method == "GET" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
+                return {"sha": "existing-file-sha"}
+            if method == "PUT" and path == "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py":
+                return {"commit": {"sha": "commit-sha"}}
+            if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/pulls":
+                return {"number": 123, "html_url": "https://github.com/Nexora-Apparel/AETHER/pull/123"}
+            raise AssertionError(f"Unexpected GitHub request: {method} {path}")
+
+        workspace = GitHubWorkspace("test-token-never-logged", transport=transport)
+        result = await workspace.create_improvement_pr(
+            "cloudflare/src/example.py", "VALUE = 2\n", "Correct a measured edge case."
+        )
+
+        self.assertEqual(result["number"], 123)
+        self.assertTrue(result["branch"].startswith("agent/self-improve-"))
+        self.assertEqual(result["url"], "https://github.com/Nexora-Apparel/AETHER/pull/123")
+        ref_call = next(call for call in calls if call[1].endswith("/git/refs"))
+        self.assertEqual(ref_call[2]["ref"], "refs/heads/" + result["branch"])
+        put_call = next(call for call in calls if call[0] == "PUT")
+        self.assertEqual(put_call[2]["branch"], result["branch"])
+        self.assertEqual(put_call[2]["sha"], "existing-file-sha")
+        pr_call = next(call for call in calls if call[1].endswith("/pulls"))
+        self.assertEqual(pr_call[2]["head"], result["branch"])
+        self.assertEqual(pr_call[2]["base"], "main")
+        self.assertIn("will not be merged or deployed automatically", pr_call[2]["body"])
+        self.assertFalse(any("merge" in path or "dispatch" in path for _, path, _ in calls))
+
+    async def test_chat_inspection_reads_only_bounded_first_party_source_files(self):
+        import base64
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+        async def transport(method, path, body):
+            calls.append((method, path))
+            if path == "/repos/Nexora-Apparel/AETHER":
+                return {"default_branch": "main"}
+            if path.endswith("/git/trees/main?recursive=1"):
+                return {"tree": [
+                    {"type": "blob", "path": "cloudflare/src/main.py"},
+                    {"type": "blob", "path": "cloudflare/src/self_improvement.py"},
+                    {"type": "blob", "path": ".github/workflows/deploy.yml"},
+                ]}
+            if path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
+                source = "print('read-only inspection')\\n"
+                return {
+                    "encoding": "base64",
+                    "content": base64.b64encode(source.encode()).decode(),
+                }
+            raise AssertionError(f"Unexpected GitHub request: {method} {path}")
+
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        result = await workspace.inspect_repository_sources()
+
+        self.assertEqual(result["file_count"], 2)
+        self.assertTrue(result["read_only"])
+        self.assertEqual(
+            [item["path"] for item in result["files"]],
+            ["cloudflare/src/main.py", "cloudflare/src/self_improvement.py"],
+        )
+        self.assertTrue(all("deploy.yml" not in path for _, path in calls))
+        self.assertTrue(all("?ref=main" in path for _, path in calls if "/contents/" in path))
+
+    async def test_workspace_rejects_protected_path_before_github_calls(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+
+        async def transport(method, path, body):
+            calls.append((method, path, body))
+            return {}
+
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        with self.assertRaises(ValueError):
+            await workspace.create_improvement_pr(
+                ".github/workflows/deploy.yml", "unsafe", "must be rejected"
+            )
+        self.assertEqual(calls, [])
+
+
+class CIGateTests(unittest.TestCase):
+    def test_candidate_ci_requires_same_workflow_main_baseline(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        result = evaluate_ci_gate(candidate, baseline)
+        self.assertEqual(result["status"], "eligible_for_human_review")
+        self.assertTrue(result["accepted"])
+        self.assertEqual(result["baseline_run_id"], 11)
+
+    def test_failed_candidate_is_rejected(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "failure"}
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        result = evaluate_ci_gate(candidate, baseline)
+        self.assertEqual(result["status"], "rejected")
+        self.assertFalse(result["accepted"])
+
+    def test_missing_or_failed_baseline_is_inconclusive(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        self.assertEqual(evaluate_ci_gate(candidate, None)["status"], "inconclusive")
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "failure"}
+        self.assertEqual(evaluate_ci_gate(candidate, baseline)["status"], "inconclusive")
+
+    def test_pending_candidate_is_not_accepted(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "in_progress", "conclusion": None}
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        self.assertEqual(evaluate_ci_gate(candidate, baseline)["status"], "pending")
+
+
+class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_completed_candidate_ci_is_persisted_once_against_main_baseline(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+        async def transport(method, path, body):
+            calls.append(path)
+            if path.endswith("/pulls?state=open&per_page=20"):
+                return [{"number": 41, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"}}]
+            if "?branch=main" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                ]}
+            if "?head_sha=candidate-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                ]}
+            raise AssertionError(f"Unexpected GitHub path: {path}")
+
+        class FakeRepository:
+            def __init__(self):
+                self.seen = set()
+                self.observations = []
+            async def has_ci_observation(self, run_id):
+                return str(run_id) in self.seen
+            async def record_ci_observation(self, **kwargs):
+                self.seen.add(str(kwargs["run_id"]))
+                self.observations.append(kwargs)
+                return True
+
+        repository = FakeRepository()
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        first = await workspace.collect_ci_observations(repository)
+        second = await workspace.collect_ci_observations(repository)
+
+        self.assertEqual(first["observed"], 1)
+        self.assertEqual(second["observed"], 0)
+        self.assertEqual(len(repository.observations), 1)
+        self.assertEqual(repository.observations[0]["outcome"], "success")
+        self.assertEqual(repository.observations[0]["baseline_run_id"], 10)

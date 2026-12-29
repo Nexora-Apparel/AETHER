@@ -90,7 +90,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_d1_cap_exhaustion_makes_no_provider_request(self):
         database = FakeD1()
-        database.used["2026-12-28"] = 48
+        database.used[datetime.now(timezone.utc).date().isoformat()] = 48
         transport = FakeTransport([(200, {"choices": [{"message": {"content": "no"}}]})])
         provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
         result = await provider.complete([{"role": "user", "content": "hi"}], [])
@@ -106,7 +106,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         provider = OpenRouterLiveProvider("secret", D1OpenRouterQuotaLedger(database), transport=transport)
         result = await provider.complete([{"role": "user", "content": "build"}], [])
         self.assertEqual(result.model, OPENROUTER_MODELS[1])
-        self.assertEqual(database.used["2026-12-28"], 2)
+        self.assertEqual(database.used[datetime.now(timezone.utc).date().isoformat()], 2)
 
     async def test_provider_failures_emit_only_allowlisted_diagnostic_codes(self):
         cases = [
@@ -165,7 +165,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
     async def test_quota_exhaustion_emits_diagnostic_without_transport(self):
         events = []
         database = FakeD1()
-        database.used["2026-12-28"] = 48
+        database.used[datetime.now(timezone.utc).date().isoformat()] = 48
         transport = FakeTransport([])
         provider = OpenRouterLiveProvider(
             "secret", D1OpenRouterQuotaLedger(database),
