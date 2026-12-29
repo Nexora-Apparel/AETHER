@@ -233,6 +233,46 @@ class GitHubWorkspace:
                  if item.get("type") == "blob" and item.get("path","").endswith((".py",".md",".sql"))]
         return {"default_branch": metadata["default_branch"], "paths": paths[:300]}
 
+    async def inspect_repository_sources(self, max_files: int = 6) -> dict[str, Any]:
+        """Read a bounded set of first-party source files for an authenticated chat inspection."""
+        inventory = await self.inspect_repository()
+        preferred = [
+            "cloudflare/src/main.py",
+            "cloudflare/src/self_improvement.py",
+            "cloudflare/src/provider_routing.py",
+            "cloudflare/src/openrouter_runtime.py",
+            "cloudflare/src/builtin_plugins.py",
+            "docs/SELF_IMPROVEMENT_ENGINE.md",
+        ]
+        available = set(inventory.get("paths", []))
+        selected = [path for path in preferred if path in available][:max(1, min(max_files, 6))]
+        sources = []
+        total_chars = 0
+        for path in selected:
+            record = await self.request(
+                "GET", f"/repos/{self.repository}/contents/{path}?ref={inventory['default_branch']}"
+            )
+            if not isinstance(record, dict) or record.get("encoding") != "base64":
+                continue
+            try:
+                source = base64.b64decode(record.get("content", "")).decode("utf-8")
+            except Exception:
+                continue
+            remaining = 36000 - total_chars
+            if remaining <= 0:
+                break
+            source = source[:min(10000, remaining)]
+            sources.append({"path": path, "content": source})
+            total_chars += len(source)
+        return {
+            "repository": self.repository,
+            "default_branch": inventory.get("default_branch"),
+            "file_count": len(sources),
+            "files": sources,
+            "read_only": True,
+            "note": "Source excerpts from the current default branch; no files were changed.",
+        }
+
     async def collect_ci_observations(self, repository: D1ImprovementRepository) -> dict[str, int]:
         """Ingest completed CI for at most five open self-improvement PRs, idempotently."""
         prs = await self.request("GET", f"/repos/{self.repository}/pulls?state=open&per_page=20")
