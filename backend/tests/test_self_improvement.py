@@ -395,3 +395,14 @@ class UnifiedPatchApplicationTests(unittest.TestCase):
                 "actual = 1\n",
                 "@@ -1,1 +1,1 @@\n-wrong = 1\n+actual = 2\n",
             )
+
+    def test_applies_zero_context_insertion_after_existing_line(self):
+        from cloudflare.src.self_improvement import apply_unified_hunks
+
+        self.assertEqual(
+            apply_unified_hunks(
+                "first\nthird\n",
+                "@@ -1,0 +2,1 @@\n+second\n",
+            ),
+            "first\nsecond\nthird\n",
+        )
