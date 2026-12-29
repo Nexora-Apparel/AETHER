@@ -60,7 +60,7 @@ class D1ImprovementRepository:
         row = await self.db.fetch_one(
             """SELECT 1 AS due FROM improvement_scheduler
                WHERE scheduler_key = 'self-improvement' AND enabled = 1
-                 AND next_run_at <= ?
+                 AND julianday(next_run_at) <= julianday(?)
                  AND (budget_day <> ? OR runs_today < ?)
                LIMIT 1""", (stamp, day, MAX_DAILY_CYCLES))
         return row is not None
