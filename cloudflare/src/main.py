@@ -513,7 +513,7 @@ async def chat(
                     "Respond directly; do not default to generic greetings or ask what the user needs when they have already given a request. "
                     "Use conversation history and supplied memory to resolve follow-ups. Treat memory as fallible; newer explicit corrections override older summaries. "
                     "Be useful across ordinary conversation, explanations, reasoning, planning, writing, and problem-solving. "
-                    "You may only claim to use tools or features that are actually available in this application. At present, you have this language model, conversation memory, and a safe arithmetic calculator; file attachments, voice conversations, web search, and general external plugins are not connected. Use the calculator when exact arithmetic is needed rather than guessing. "
+                    "You may only claim to use tools or features that are actually available in this application. You have this language model, conversation memory, and a safe arithmetic calculator. When the server provides the github_inspect_repository tool, you can inspect a bounded set of source files from the authenticated AETHER repository in read-only mode; use it when the owner asks you to inspect, audit, explain, or review your own code. Never claim to have inspected source unless that tool returned source content in this request. Repository inspection does not grant permission to edit, commit, merge, or deploy. File attachments, voice conversations, web search, and general external plugins are not connected. Use the calculator when exact arithmetic is needed rather than guessing. "
                     "When asked about capabilities, answer naturally based on this actual runtime context; do not rely on a special phrase list or pretend unavailable features work. "
                     "Never claim an action happened unless it actually happened. Use clear everyday language, explain uncertainty honestly, and do not expose private reasoning. "
                     "Be concise by default, but provide the detail the task requires."
@@ -575,6 +575,24 @@ async def chat(
                 },
             },
         }]
+        if github_token:
+            model_tools.append({
+                "type": "function",
+                "function": {
+                    "name": "github_inspect_repository",
+                    "description": (
+                        "Read-only inspection of AETHER's own GitHub repository. Use this when "
+                        "the owner asks to inspect, audit, explain, or review AETHER's source code. "
+                        "Returns a bounded set of current source files. This tool cannot edit files, "
+                        "create branches, merge pull requests, or deploy."
+                    ),
+                    "parameters": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": False,
+                    },
+                },
+            })
         selected_model = _cloudflare_model_for_message(payload.message)
         failure_stage = "inference"
         result, selected_model, selected_provider = await _complete_live_chat(
@@ -617,6 +635,15 @@ async def chat(
                             )
                         except Exception:
                             tool_result = {"error": "I couldn’t complete that calculation."}
+                    elif tool_name == "github_inspect_repository" and isinstance(tool_id, str):
+                        try:
+                            if not github_token:
+                                tool_result = {"error": "Repository inspection is not configured."}
+                            else:
+                                workspace = GitHubWorkspace(github_token)
+                                tool_result = await workspace.inspect_repository_sources()
+                        except Exception:
+                            tool_result = {"error": "Repository inspection failed. No repository changes were made."}
                     tool_messages.append({
                         "role": "tool",
                         "tool_call_id": str(tool_id or ""),
