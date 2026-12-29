@@ -580,7 +580,9 @@ async def chat(
         repository_inspection_failure = "GitHub did not return readable source excerpts."
         if repository_inspection_requested:
             inspection_context = "Repository inspection was requested, but no source was inspected."
-            repository_reader = GitHubWorkspace()
+            github_token = (read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
+                                 or read_runtime_binding(env, "GITHUB_TOKEN"))
+            repository_reader = GitHubWorkspace(github_token)
             if repository_reader:
                 try:
                     inspection = await repository_reader.inspect_repository_sources()
@@ -1105,7 +1107,9 @@ async def assistant_context(
         ]
         repository_inspection = None
         if is_repository_inspection_request(payload.message or ""):
-            repository_reader = GitHubWorkspace()
+            github_token = (read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
+                                 or read_runtime_binding(env, "GITHUB_TOKEN"))
+            repository_reader = GitHubWorkspace(github_token)
             if repository_reader:
                 try:
                     repository_inspection = await repository_reader.inspect_repository_sources()
