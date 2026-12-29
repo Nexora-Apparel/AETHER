@@ -477,7 +477,9 @@ async def _complete_live_chat(
 def _is_source_inspection_refusal(answer: str) -> bool:
     pattern = (
         r"(?:cannot|can't|unable to|don't|do not)\s+(?:inspect|access|view|read|analy[sz]e)|"
-        r"(?:infrastructure|environment).{0,120}(?:does not|doesn't|do not).{0,120}(?:provide|allow|permit).{0,120}(?:access|inspect|view|read)"
+        r"(?:don't|do not)\s+have\s+(?:direct\s+)?access.{0,80}\b(?:to\s+)?(?:inspect|access|view|read|analy[sz]e)|"
+        r"(?:designed|configured|built|set up).{0,100}(?:prevent|restrict|block).{0,100}(?:access|inspect|view|read)|"
+        r"(?:infrastructure|environment|platform|system).{0,120}(?:does not|doesn't|do not).{0,120}(?:provide|allow|permit).{0,120}(?:access|inspect|view|read)"
     )
     return bool(__import__("re").search(pattern, str(answer or ""), __import__("re").IGNORECASE))
 
