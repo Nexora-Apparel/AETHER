@@ -114,6 +114,17 @@ class PublicReadFallbackTests(unittest.TestCase):
                     sys.modules[name] = module
         self.assertEqual(calls, [])
 
+    def test_anonymous_write_is_rejected_before_custom_transport(self):
+        calls = []
+        async def transport(method, path, body):
+            calls.append((method, path, body))
+            return {}
+        with self.assertRaisesRegex(RuntimeError, "github_write_requires_token"):
+            asyncio.run(GitHubWorkspace(transport=transport).request(
+                "POST", "/repos/Nexora-Apparel/AETHER/git/refs", {}
+            ))
+        self.assertEqual(calls, [])
+
     def test_write_requests_do_not_retry_anonymously(self):
         calls = []
         async def fake_fetch(url, options):
