@@ -258,18 +258,33 @@ class GitHubWorkspace:
             )
         raw = await response.text()
         if not response.ok:
-            # Surface only GitHub's safe diagnostic; never expose credentials.
+            # Preserve safe GitHub diagnostics without exposing credentials or response bodies.
             try:
                 payload = json.loads(raw) if raw else {}
                 reason = str(payload.get("message") or "GitHub rejected the request")
             except Exception:
-                reason = "GitHub rejected the request"
-            reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
+                reason = "GitHub returned a non-JSON error response"
+            headers = getattr(response, "headers", None)
+            request_id = str(headers.get("x-github-request-id") or "")[:80] if headers else ""
+            rate_resource = str(headers.get("x-ratelimit-resource") or "")[:40] if headers else ""
+            accepted_permissions = str(headers.get("x-accepted-github-permissions") or "")[:120] if headers else ""
+            content_type = str(headers.get("content-type") or "")[:80] if headers else ""
+            reason = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", reason)
             reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
             if self.token:
                 reason = reason.replace(self.token, "[redacted-token]")
-            reason = re.sub(r"[\r\n\t]+", " ", reason).strip()[:180]
-            raise RuntimeError("github_http_" + str(response.status) + ":" + reason)
+            reason = re.sub(r"[\\r\\n\\t]+", " ", reason).strip()[:140]
+            diagnostics = []
+            if request_id:
+                diagnostics.append("request_id=" + request_id)
+            if rate_resource:
+                diagnostics.append("rate_resource=" + rate_resource)
+            if accepted_permissions:
+                diagnostics.append("accepted_permissions=" + accepted_permissions)
+            if content_type:
+                diagnostics.append("content_type=" + content_type)
+            suffix = ("; " + "; ".join(diagnostics)) if diagnostics else ""
+            raise RuntimeError("github_http_" + str(response.status) + ":" + reason + suffix)
         data = json.loads(raw) if raw else {}
         return data if isinstance(data, (dict, list)) else {}
 
