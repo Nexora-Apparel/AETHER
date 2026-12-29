@@ -1327,6 +1327,7 @@ class Default(WorkerEntrypoint):
                     print("AETHER performance event persistence deferred")
                 return
 
+            print("AETHER scheduled worker idle: no runnable queued task; checking improvement scheduler")
             # Pure D1 scheduler query: no GitHub request or AI call occurs unless due.
             improvements = D1ImprovementRepository(database)
             engine = SelfImprovementEngine(improvements)
