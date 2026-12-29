@@ -165,6 +165,25 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
         self.assertIn("assistant_context", report)
         self.assertNotIn("cannot inspect", report.casefold())
 
+    def test_owner_startup_preserves_safe_auth_failure_diagnostics(self):
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        start = script.index("async function start()")
+        self.assertIn("catch (error)", script[start:])
+        self.assertIn('"AETHER sign-in failed (HTTP " + status', script)
+        self.assertIn('"Request reference: " + requestId', script)
+
+    def test_access_jwks_cache_refreshes_after_signing_key_rotation(self):
+        source = (ROOT / "cloudflare/src/access.py").read_text()
+        self.assertIn("force_refresh: bool = False", source)
+        self.assertIn("_load_jwks(issuer, force_refresh=True)", source)
+        self.assertIn("Access signing key was not found after JWKS refresh", source)
+
+    def test_self_improvement_failure_records_stage_and_safe_reason(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn('failure_code = "cycle_" + cycle_stage[:32] + "_" + error_type', source)
+        self.assertIn('improvements.audit(run_id, "cycle_failure", "failed", failure_detail)', source)
+        self.assertIn('safe_reason = safe_reason.replace(github_token, "[redacted]")', source)
+
     def test_headless_worker_still_uses_cloudflare_text_artifact_runner(self):
         source = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn("encrypted text artifact", source)
