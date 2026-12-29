@@ -4,7 +4,7 @@
 
 - Performance evaluator: records scheduled-task outcomes in D1 and calculates a 30-day success/deferred/failure score.
 - Experience learning: stores deduplicated, confidence-scored operational lessons in D1. Credential-like text is rejected.
-- Self-coding workspace: inspects the repository through GitHub REST, asks Workers AI for one bounded source-file proposal, validates the path and content size, then creates an isolated agent/self-improve-* branch and pull request. Authenticated chat also exposes a separate read-only repository-inspection tool that returns bounded source excerpts for code questions; it cannot write.
+- Self-coding workspace: inspects the repository through GitHub REST, asks Workers AI for one bounded source-file proposal, validates the path and content size, then creates an isolated agent/self-improve-* branch and pull request. When an authenticated chat request asks to inspect AETHER's code, the server deterministically reads a bounded set of current default-branch source files and supplies them to Claude or the direct chat fallback as untrusted code evidence. This inspection is read-only.
 - Knowledge research cycle: combines repository inventory with persisted performance evidence before asking the model to propose a change.
 - Improvement evaluator: exposes baseline/candidate/regression scoring; the first scheduled implementation uses the measured 30-day performance score as evidence and delegates actual regression validation to required PR CI.
 - Idle scheduler: runs from the existing 15-minute Cron. D1 migration, due-time, enabled-state and daily-cap checks run before GitHub or Workers AI is touched. It is capped at one improvement cycle per UTC day.
@@ -19,7 +19,7 @@ Set the Cloudflare Worker secret named GITHUB_TOKEN only if unattended PR creati
 
 No Actions write permission, administration permission, workflow permission, or repository permission-management scope is needed. Store it with wrangler secret put GITHUB_TOKEN from the cloudflare/ directory, or add it as a Worker secret in Cloudflare. Never place it in [vars], source control, logs, or chat.
 
-Without this secret, the scheduled improvement cycle stops after its SQL preflight and consumes zero AI Neurons. Ordinary chat and task execution do not require this secret; the GitHub repository-inspection chat tool is omitted unless the secret is configured.
+Without this secret, the scheduled improvement cycle stops after its SQL preflight and consumes zero AI Neurons. Ordinary chat and task execution do not require this secret; code-inspection requests explicitly report that source was not inspected when the secret is missing or GitHub read access fails.
 
 ## Safety boundary
 
