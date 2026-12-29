@@ -1463,7 +1463,7 @@ class Default(WorkerEntrypoint):
         stage = "database_binding"
         try:
             # D1-only preflight: idle 15-minute invocations consume zero AI Neurons.
-            database = D1Database(runtime_env.AETHER_DB)
+            database = D1Database(env.AETHER_DB)
             stage = "task_migration_preflight"
             migration = await database.fetch_one(
                 "SELECT version FROM schema_migrations WHERE version = ?",
@@ -1476,8 +1476,8 @@ class Default(WorkerEntrypoint):
             stage = "task_queue_preflight"
             if await repository.has_runnable_task():
                 # Existing task queue keeps priority and its own bounded daily cap.
-                encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
-                ai_binding = getattr(runtime_env, "AI", None)
+                encryption_key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+                ai_binding = getattr(env, "AI", None)
                 if not encryption_key or ai_binding is None:
                     print("AETHER scheduled worker deferred: required task binding unavailable")
                     return
@@ -1505,7 +1505,7 @@ class Default(WorkerEntrypoint):
                 return
 
             stage = "github_secret_binding"
-            github_token = read_runtime_binding(runtime_env, "AETHER-Cloudflare-GitHub")
+            github_token = read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
             if not github_token:
                 print("AETHER improvement scheduler deferred: AETHER-Cloudflare-GitHub is not bound")
                 return
@@ -1535,7 +1535,7 @@ class Default(WorkerEntrypoint):
 
             cycle_stage = "ai_binding"
             try:
-                ai_binding = getattr(runtime_env, "AI", None)
+                ai_binding = getattr(env, "AI", None)
                 if ai_binding is None:
                     await improvements.record_run(
                         run_id, "skipped", "cron", "Workers AI binding unavailable",

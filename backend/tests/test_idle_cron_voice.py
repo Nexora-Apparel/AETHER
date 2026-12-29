@@ -42,7 +42,7 @@ class IdleCronAndVoiceTests(unittest.IsolatedAsyncioTestCase):
         scheduled = source[source.index("async def scheduled"):]
 
         preflight = scheduled.index("repository.has_runnable_task()")
-        ai_binding = scheduled.index('getattr(runtime_env, "AI", None)')
+        ai_binding = scheduled.index('getattr(env, "AI", None)')
         runner = scheduled.index("D1TaskRunner(")
         self.assertLess(preflight, ai_binding)
         self.assertLess(ai_binding, runner)
