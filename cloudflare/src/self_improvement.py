@@ -88,10 +88,15 @@ class D1ImprovementRepository:
         self.db = database
 
     async def migration_ready(self) -> bool:
-        return await self.db.fetch_one(
+        engine_migration = await self.db.fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0012_self_improvement_engine",),
-        ) is not None
+        )
+        ci_feedback_migration = await self.db.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0013_self_improvement_ci_feedback",),
+        )
+        return engine_migration is not None and ci_feedback_migration is not None
 
     async def scheduler_due(self, now: datetime | None = None) -> bool:
         stamp = (now or utc_now()).astimezone(timezone.utc).isoformat()
