@@ -93,7 +93,7 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
 
     def test_chat_repository_inspection_preserves_safe_github_http_diagnostics(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
-        self.assertIn('match = __import__("re").fullmatch(r"github_http_(\\\\d{3}):(.{1,180})", safe_error)', source)
+        self.assertIn('match = __import__("re").fullmatch(r"github_http_(\\d{3}):(.{1,180})", safe_error)', source)
         self.assertIn('repository_inspection_failure = f"GitHub API {status_code} {detail}"', source)
         self.assertIn('"401": "Bad Credentials"', source)
         self.assertIn('"403": "Missing Repo Scope or Permission"', source)
