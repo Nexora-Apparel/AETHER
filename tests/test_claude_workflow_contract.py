@@ -94,6 +94,8 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
     def test_chat_repository_inspection_preserves_safe_github_http_diagnostics(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
         self.assertIn('diagnostic = safe_error.removeprefix("github_http_")', source)
+        self.assertIn('read_runtime_binding(env, "AETHER-Cloudflare-GitHub")', source)
+        self.assertIn("repository_reader = GitHubWorkspace(github_token)", source)
         self.assertIn('status_code, separator, reason = diagnostic.partition(":")', source)
         self.assertIn('repository_inspection_failure = f"GitHub API {status_code} {detail}"', source)
         self.assertIn('"401": "Bad Credentials"', source)
