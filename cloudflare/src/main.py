@@ -1587,9 +1587,9 @@ class Default(WorkerEntrypoint):
                 safe_reason = str(exc or "no exception detail")
                 if github_token:
                     safe_reason = safe_reason.replace(github_token, "[redacted]")
-                safe_reason = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", safe_reason)
-                safe_reason = re.sub(r"(?i)(?:gh[pousr]_|sk-|or-v1-)[A-Za-z0-9_\\-]+", "[redacted]", safe_reason)
-                safe_reason = re.sub(r"[\\r\\n\\t]+", " ", safe_reason).strip()[:360]
+                safe_reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", safe_reason)
+                safe_reason = re.sub(r"(?i)(?:gh[pousr]_|sk-|or-v1-)[A-Za-z0-9_\-]+", "[redacted]", safe_reason)
+                safe_reason = re.sub(r"[\r\n\t]+", " ", safe_reason).strip()[:360]
                 failure_code = "cycle_" + cycle_stage[:32] + "_" + error_type
                 failure_detail = f"stage={cycle_stage}; type={error_type}; reason={safe_reason or 'unavailable'}"
                 try:
