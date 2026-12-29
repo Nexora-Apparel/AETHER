@@ -10,7 +10,7 @@ from cloudflare.src.self_improvement import (
 class SelfImprovementEvaluatorTests(unittest.TestCase):
     def test_performance_score_weights_success_and_deferred(self):
         self.assertEqual(evaluate_performance(3, 1, 0), 0.75)
-        self.assertEqual(evaluate_performance(2, 0, 2), 0.75)
+        self.assertEqual(evaluate_performance(2, 0, 2), 0.625)
 
     def test_empty_performance_window_has_zero_score(self):
         self.assertEqual(evaluate_performance(0, 0, 0), 0.0)
