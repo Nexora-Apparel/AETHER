@@ -582,8 +582,14 @@ class SelfImprovementEngine:
         target = "cloudflare/src/self_improvement.py"
         if target not in inventory.get("paths", []):
             raise RuntimeError("research_target_unavailable")
+        source_ref = await workspace.request(
+            "GET", f"/repos/{REPOSITORY}/git/ref/heads/{inventory['default_branch']}"
+        )
+        source_commit_sha = str(source_ref.get("object", {}).get("sha", ""))
+        if not source_commit_sha:
+            raise RuntimeError("research_source_commit_unavailable")
         file_record = await workspace.request(
-            "GET", f"/repos/{REPOSITORY}/contents/{target}?ref={inventory['default_branch']}"
+            "GET", f"/repos/{REPOSITORY}/contents/{target}?ref={source_commit_sha}"
         )
         try:
             source = base64.b64decode(file_record["content"]).decode("utf-8")
@@ -601,10 +607,11 @@ class SelfImprovementEngine:
             "A finding is verified only when supplied evidence demonstrates the defect; "
             "otherwise label it suspected and do not claim it is confirmed. "
             "Do not change release controls, secrets, permissions, deployment, or billing. "
-            "Return ONLY valid JSON with keys path, content, rationale, no_change. "
-            "The path must remain exactly cloudflare/src/self_improvement.py. If there is "
-            "no defensible improvement, set no_change true and content to an empty string. "
-            "Otherwise provide the complete replacement file. Do not invent test results."
+            "Return ONLY JSON with keys files, rationale, no_change. For a change, files "
+            "must contain exactly two complete replacements: cloudflare/src/self_improvement.py "
+            "and backend/tests/test_self_improvement.py. The test replacement must include "
+            "a focused regression test for the proposed behavior. If no defensible improvement "
+            "exists, set no_change true and files to an empty list. Never claim tests ran."
         )
         response = await ai_binding.run(
             "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -630,17 +637,38 @@ class SelfImprovementEngine:
             raise RuntimeError("model_proposal_invalid") from None
         if proposal.get("no_change") is True:
             return {"changed":False,"rationale":str(proposal.get("rationale","No safe improvement identified"))[:1000]}
-        if proposal.get("path") != target or not validate_patch_path(target):
-            raise RuntimeError("model_patch_path_rejected")
-        candidate = proposal.get("content")
+        if proposal.get("no_change") is True:
+            return {"changed":False,"rationale":str(proposal.get("rationale","No safe improvement identified"))[:1000]}
+        files = proposal.get("files")
+        if not isinstance(files, list) or len(files) != 2:
+            raise RuntimeError("model_patch_requires_source_and_regression_test")
+        replacements = {}
+        for item in files:
+            if not isinstance(item, dict):
+                raise RuntimeError("model_patch_file_invalid")
+            path, content = item.get("path"), item.get("content")
+            if not isinstance(path, str) or not validate_patch_path(path):
+                raise RuntimeError("model_patch_path_rejected")
+            if not isinstance(content, str) or not content.strip():
+                raise RuntimeError("model_patch_content_rejected")
+            replacements[path] = content
+        test_path = "backend/tests/test_self_improvement.py"
+        if set(replacements) != {target, test_path}:
+            raise RuntimeError("model_patch_file_set_rejected")
+        candidate = replacements[target]
+        test_content = replacements[test_path]
         rationale = proposal.get("rationale")
-        if not isinstance(candidate,str) or not candidate or len(candidate) > 48000:
+        if len(candidate) > 48000 or len(test_content) > 24000:
             raise RuntimeError("model_patch_content_rejected")
         if candidate == source:
-            return {"changed":False,"rationale":"Candidate was identical to the current source"}
+            return {"changed":False,"rationale":"Candidate source was identical to the inspected revision"}
         if not isinstance(rationale,str) or not rationale.strip():
             raise RuntimeError("model_patch_rationale_missing")
-        pr = await workspace.create_improvement_pr(target,candidate,rationale)
+        pr = await workspace.create_improvement_pr(
+            target, candidate, rationale,
+            regression_test={"path":test_path,"content":test_content},
+            expected_base_sha=source_commit_sha,
+        )
         return {"changed":True,"rationale":rationale[:1000],**pr}
 
     async def evaluate(self) -> dict[str, Any]:
