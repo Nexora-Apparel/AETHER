@@ -35,3 +35,62 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workspace_creates_isolated_branch_commits_file_and_opens_pr(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+
+        async def transport(method, path, body):
+            calls.append((method, path, body))
+            if method == "GET" and path == "/repos/Nexora-Apparel/AETHER":
+                return {"default_branch": "main"}
+            if method == "GET" and path == "/repos/Nexora-Apparel/AETHER/git/ref/heads/main":
+                return {"object": {"sha": "base-sha"}}
+            if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/git/refs":
+                return {"ref": body["ref"]}
+            if method == "GET" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
+                return {"sha": "existing-file-sha"}
+            if method == "PUT" and path == "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py":
+                return {"commit": {"sha": "commit-sha"}}
+            if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/pulls":
+                return {"number": 123, "html_url": "https://github.com/Nexora-Apparel/AETHER/pull/123"}
+            raise AssertionError(f"Unexpected GitHub request: {method} {path}")
+
+        workspace = GitHubWorkspace("test-token-never-logged", transport=transport)
+        result = await workspace.create_improvement_pr(
+            "cloudflare/src/example.py", "VALUE = 2\n", "Correct a measured edge case."
+        )
+
+        self.assertEqual(result["number"], 123)
+        self.assertTrue(result["branch"].startswith("agent/self-improve-"))
+        self.assertEqual(result["url"], "https://github.com/Nexora-Apparel/AETHER/pull/123")
+        ref_call = next(call for call in calls if call[1].endswith("/git/refs"))
+        self.assertEqual(ref_call[2]["ref"], "refs/heads/" + result["branch"])
+        put_call = next(call for call in calls if call[0] == "PUT")
+        self.assertEqual(put_call[2]["branch"], result["branch"])
+        self.assertEqual(put_call[2]["sha"], "existing-file-sha")
+        pr_call = next(call for call in calls if call[1].endswith("/pulls"))
+        self.assertEqual(pr_call[2]["head"], result["branch"])
+        self.assertEqual(pr_call[2]["base"], "main")
+        self.assertIn("will not be merged or deployed automatically", pr_call[2]["body"])
+        self.assertFalse(any("merge" in path or "dispatch" in path for _, path, _ in calls))
+
+    async def test_workspace_rejects_protected_path_before_github_calls(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+
+        async def transport(method, path, body):
+            calls.append((method, path, body))
+            return {}
+
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        with self.assertRaises(ValueError):
+            await workspace.create_improvement_pr(
+                ".github/workflows/deploy.yml", "unsafe", "must be rejected"
+            )
+        self.assertEqual(calls, [])
