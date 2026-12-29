@@ -1513,7 +1513,7 @@ class Default(WorkerEntrypoint):
             stage = "github_credential_verification"
             workspace = GitHubWorkspace(github_token)
             try:
-                credential_status = await workspace.verify_credentials()
+                await workspace.verify_credentials()
             except Exception as exc:
                 await improvements.audit(
                     None, "github_credential", "failed",
@@ -1542,7 +1542,6 @@ class Default(WorkerEntrypoint):
                         error_code="ai_binding_unavailable"
                     )
                     return
-                cycle_stage = "github_ci_read"
                 cycle_stage = "github_ci_read"
                 ci_feedback = await workspace.collect_ci_observations(improvements)
                 await improvements.audit(
