@@ -212,3 +212,29 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(repository.observations), 1)
         self.assertEqual(repository.observations[0]["outcome"], "success")
         self.assertEqual(repository.observations[0]["baseline_run_id"], 10)
+
+
+class DiagnosticGuardrailRegressionTests(unittest.TestCase):
+    def test_test_write_allowlist_is_narrow(self):
+        self.assertTrue(validate_patch_path("tests/test_diagnostic_evidence.py"))
+        self.assertFalse(validate_patch_path("tests/diagnostic_evidence.py"))
+        self.assertFalse(validate_patch_path("tests/fixtures/payload.json"))
+        self.assertFalse(validate_patch_path("tests/test_secrets.py"))
+
+    def test_ci_baseline_must_match_exact_pr_base_sha(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        unrelated_baseline = {
+            "id": 11, "workflow_id": 7, "status": "completed",
+            "conclusion": "success", "head_sha": "different-commit",
+        }
+        result = evaluate_ci_gate(candidate, unrelated_baseline, "expected-base-commit")
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertFalse(result["accepted"])
+
+        exact_baseline = {
+            "id": 12, "workflow_id": 7, "status": "completed",
+            "conclusion": "success", "head_sha": "expected-base-commit",
+        }
+        result = evaluate_ci_gate(candidate, exact_baseline, "expected-base-commit")
+        self.assertEqual(result["status"], "eligible_for_human_review")
+        self.assertTrue(result["accepted"])
