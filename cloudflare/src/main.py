@@ -1,6 +1,7 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
 from typing import Literal
 import json
+import re
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -1515,11 +1516,17 @@ class Default(WorkerEntrypoint):
             try:
                 await workspace.verify_credentials()
             except Exception as exc:
+                safe_error = str(exc)
+                if isinstance(github_token, str) and github_token:
+                    safe_error = safe_error.replace(github_token, "[redacted-token]")
+                safe_error = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", safe_error)
+                safe_error = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", safe_error)
+                safe_error = re.sub(r"[\r\n\t]+", " ", safe_error).strip()[:180]
                 await improvements.audit(
                     None, "github_credential", "failed",
-                    "Dedicated credential verification failed: " + type(exc).__name__
+                    "Dedicated credential verification failed: " + safe_error
                 )
-                print("AETHER GitHub credential verification failed:", type(exc).__name__)
+                print("AETHER GitHub credential verification failed:", safe_error)
                 return
             await improvements.audit(
                 None, "github_credential", "verified",
