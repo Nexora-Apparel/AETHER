@@ -70,7 +70,7 @@ def _safe_github_response_diagnostics(response: Any, raw: str = "") -> list[str]
         if title_match:
             title = re.sub(r"<[^>]*>", " ", title_match.group(1))
             title = re.sub(r"[\r\n\t]+", " ", title).strip()
-            title = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", title)
+        r"(?i)bearer\s+\S+",
             title = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", title)
             title = re.sub(r"[^\w .,:()/-]", "", title)[:100].strip()
             if title:
@@ -169,12 +169,12 @@ def normalize_diagnostic_finding(finding: Any, source_commit: str,
             or not math.isfinite(float(confidence)) or not 0.0 <= float(confidence) <= 0.99):
         raise ValueError("diagnostic_confidence_invalid")
     sensitive_patterns = (
-        r"(?i)bearer\\s+\\S+",
+        r"(?i)bearer\s+\S+",
         r"(?i)gh[pousr]_[A-Za-z0-9_]{12,}",
         r"(?i)(?:sk-|or-v1-)[A-Za-z0-9_-]{12,}",
-        r"(?i)(?:api[_-]?key|password|client_secret)\\s*[:=]\\s*\\S+",
+        r"(?i)(?:api[_-]?key|password|client_secret)\s*[:=]\s*\S+",
     )
-    evidence_text = "\\n".join([observed, expected, *evidence])
+    evidence_text = "\n".join([observed, expected, *evidence])
     if any(re.search(pattern, evidence_text) for pattern in sensitive_patterns):
         raise ValueError("diagnostic_sensitive_content_rejected")
     normalized = {
@@ -464,7 +464,7 @@ class GitHubWorkspace:
                 reason = str(payload.get("message") or "GitHub rejected the request")
             except Exception:
                 reason = "GitHub returned a non-JSON error response"
-            reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
+        r"(?i)bearer\s+\S+",
             reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
             if self.token:
                 reason = reason.replace(self.token, "[redacted-token]")
