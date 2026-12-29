@@ -18,6 +18,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      PIP_NO_CACHE_DIR: "1"
+      UV_NO_CACHE: "1"
     steps:
       - name: Check out source
         uses: actions/checkout@v4
