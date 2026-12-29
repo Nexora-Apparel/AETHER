@@ -604,9 +604,9 @@ async def chat(
                     # diagnostic. Preserve the actionable status in the chat path too;
                     # never expose the token or an unsanitized transport exception.
                     safe_error = str(exc)
-                    match = __import__("re").fullmatch(r"github_http_(\\d{3}):(.{1,180})", safe_error)
-                    if match:
-                        status_code, reason = match.groups()
+                    diagnostic = safe_error.removeprefix("github_http_")
+                    status_code, separator, reason = diagnostic.partition(":")
+                    if separator and len(status_code) == 3 and status_code.isdigit() and len(reason) <= 180:
                         if status_code == "403" and "rate limit" in reason.casefold():
                             label = "Rate Limited"
                         elif status_code == "403":
