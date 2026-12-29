@@ -446,6 +446,13 @@ class GitHubWorkspace:
                 "GET", f"/repos/{self.repository}/actions/runs?head_sha={sha}&per_page=20"
             )
             candidate_runs = candidate_data.get("workflow_runs", []) if isinstance(candidate_data, dict) else []
+            if expected_base_sha:
+                baseline_data = await self.request(
+                    "GET", f"/repos/{self.repository}/actions/runs?head_sha={expected_base_sha}&per_page=20"
+                )
+                pr_baseline_runs = baseline_data.get("workflow_runs", []) if isinstance(baseline_data, dict) else []
+            else:
+                pr_baseline_runs = baseline_runs
             for candidate in candidate_runs[:5]:
                 run_id = int(candidate.get("id", 0))
                 if not run_id or await repository.has_ci_observation(run_id):
@@ -454,10 +461,11 @@ class GitHubWorkspace:
                     skipped += 1
                     continue
                 workflow_id = candidate.get("workflow_id")
-                baseline = next((item for item in baseline_runs
+                baseline = next((item for item in pr_baseline_runs
                                  if item.get("workflow_id") == workflow_id
                                  and item.get("status") == "completed"
-                                 and (not expected_base_sha or item.get("head_sha") == expected_base_sha)), None)
+                                 and (not expected_base_sha or item.get("head_sha") == expected_base_sha)
+                                 and (not expected_base_sha or item.get("head_branch") == "main")), None)
                 gate = evaluate_ci_gate(candidate, baseline, expected_base_sha)
                 if gate["status"] in {"pending", "inconclusive"}:
                     # Do not permanently mark an observation while its exact base
