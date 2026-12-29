@@ -149,6 +149,7 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
         raise HTTPException(status_code=503, detail="AETHER creator profile is unavailable") from None
     return {
         "authenticated": True,
+        "owner_authenticated": True,
         "creator_authenticated": True,
         "role": "creator",
         "assistant_name": profile["assistant_name"],
@@ -1044,6 +1045,7 @@ async def assistant_context(
             "identity": {
                 "assistant_name": profile["assistant_name"],
                 "creator_name": profile["creator_name"],
+                "owner_authenticated": True,
                 "creator_authenticated": True,
                 "role": "creator",
             },
