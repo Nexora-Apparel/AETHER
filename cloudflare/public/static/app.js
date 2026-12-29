@@ -684,6 +684,25 @@
     return [{ role: "system", content: system }, ...history, { role: "user", content: message }];
   }
 
+  function buildRepositoryInspectionFallback(sourceFiles) {
+    const sections = sourceFiles.map(file => {
+      const lines = String(file.content || "").split("\\n");
+      const declarations = lines
+        .filter(line => /^\\s*(?:async\\s+def|def|class|@app\\.|export\\s+(?:async\\s+)?function|function)\\b/.test(line))
+        .map(line => line.trim())
+        .slice(0, 8);
+      const markers = [];
+      if (/Authorization|Bearer\\s/.test(file.content)) markers.push("contains authenticated API request handling");
+      if (/except\\s+Exception|catch\\s*\\(/.test(file.content)) markers.push("contains broad exception handling that merits diagnostic review");
+      if (/requires_approval|approval|owner_authenticated|creator_authenticated/.test(file.content)) markers.push("contains an authorization or approval boundary");
+      return "- **" + file.path + "** — " + lines.length + " lines; " +
+        (declarations.length ? "key declarations: " + declarations.join("; ") : "no top-level declarations matched") +
+        (markers.length ? "; review markers: " + markers.join(", ") : "") + ".";
+    });
+    return "## Repository source inspection\\n\\nThe authenticated GitHub inspection returned real source excerpts. A deterministic fallback report was generated from those files because the model did not provide a usable analysis on retry.\\n\\n" +
+      sections.join("\\n");
+  }
+
   async function requestClaude(messages, context, state) {
     const options = { model: puterModel, tools: AETHER_TOOLS, toolChoice: "auto", parallelToolCalls: false, normalize: true };
     let response = await window.puter.ai.chat(messages, options);
@@ -726,7 +745,7 @@
       answer = extractPuterText(response).trim();
       if (refusalPattern.test(answer)) {
         const paths = sourceFiles.map(file => file.path).join(", ");
-        answer = "Source excerpts were successfully retrieved from GitHub (" + paths + "), but the selected model refused to analyze them after a corrective retry. The inspection data is available; this is a model-response failure, not a GitHub access failure.";
+        answer = buildRepositoryInspectionFallback(sourceFiles);
       }
     }
     if (inspection && inspection.status === "unavailable") {
