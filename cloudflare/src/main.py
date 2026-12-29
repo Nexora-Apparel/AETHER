@@ -1328,20 +1328,32 @@ class Default(WorkerEntrypoint):
                 print("AETHER improvement scheduler deferred: daily cycle already reserved")
                 return
             try:
-                workspace = GitHubWorkspace(github_token)
-                inventory = await workspace.inspect_repository()
+                ai_binding = getattr(runtime_env, "AI", None)
+                if ai_binding is None:
+                    await improvements.record_run(
+                        run_id, "skipped", "cron", "Workers AI binding unavailable",
+                        error_code="ai_binding_unavailable"
+                    )
+                    return
                 evaluation = await engine.evaluate()
+                proposal = await engine.research_and_propose(
+                    ai_binding, github_token, evaluation
+                )
                 summary = (
-                    f"Repository inventory inspected: {len(inventory.get('paths', []))} "
-                    f"source/document files; 30-day performance score "
-                    f"{evaluation['score']:.4f}. No release action is permitted."
+                    f"30-day performance score {evaluation['score']:.4f}; "
+                    + ("opened PR #" + str(proposal["number"]) if proposal.get("changed")
+                       else "no safe code change identified")
                 )
                 await improvements.record_run(
-                    run_id, "completed", "cron", summary, evaluation["score"]
+                    run_id, "completed", "cron", summary, evaluation["score"],
+                    branch=proposal.get("branch"), pr_number=proposal.get("number")
                 )
-                await improvements.audit(run_id, "repository_research", "completed",
-                                         "GitHub repository inventory and D1 performance metrics inspected")
-                print("AETHER improvement cycle completed: research/evaluation only")
+                await improvements.audit(
+                    run_id, "github_pr" if proposal.get("changed") else "research",
+                    "opened" if proposal.get("changed") else "no_change",
+                    str(proposal.get("rationale", "Research and evaluation completed"))[:500]
+                )
+                print("AETHER improvement cycle completed; release remains owner-controlled")
             except Exception:
                 await improvements.record_run(
                     run_id, "failed", "cron", "Self-improvement cycle failed safely",
