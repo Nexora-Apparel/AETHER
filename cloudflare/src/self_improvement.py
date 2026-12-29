@@ -70,7 +70,7 @@ def _safe_github_response_diagnostics(response: Any, raw: str = "") -> list[str]
         if title_match:
             title = re.sub(r"<[^>]*>", " ", title_match.group(1))
             title = re.sub(r"[\r\n\t]+", " ", title).strip()
-        r"(?i)bearer\s+\S+",
+            title = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", title)
             title = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", title)
             title = re.sub(r"[^\w .,:()/-]", "", title)[:100].strip()
             if title:
@@ -464,7 +464,7 @@ class GitHubWorkspace:
                 reason = str(payload.get("message") or "GitHub rejected the request")
             except Exception:
                 reason = "GitHub returned a non-JSON error response"
-        r"(?i)bearer\s+\S+",
+            reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
             reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
             if self.token:
                 reason = reason.replace(self.token, "[redacted-token]")
