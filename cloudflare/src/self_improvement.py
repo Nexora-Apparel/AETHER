@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -240,7 +241,17 @@ class GitHubWorkspace:
                                to_js(options, dict_converter=Object.fromEntries))
         raw = await response.text()
         if not response.ok:
-            raise RuntimeError("github_http_" + str(response.status))
+            # Surface only GitHub's safe diagnostic; never expose credentials.
+            try:
+                payload = json.loads(raw) if raw else {}
+                reason = str(payload.get("message") or "GitHub rejected the request")
+            except Exception:
+                reason = "GitHub rejected the request"
+            reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
+            reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
+            reason = reason.replace(self.token, "[redacted-token]")
+            reason = re.sub(r"[\r\n\t]+", " ", reason).strip()[:180]
+            raise RuntimeError("github_http_" + str(response.status) + ":" + reason)
         data = json.loads(raw) if raw else {}
         return data if isinstance(data, (dict, list)) else {}
 

@@ -1033,11 +1033,32 @@ async def assistant_context(
                         }
                     else:
                         repository_inspection["status"] = "success"
-                except Exception:
-                    repository_inspection = {
-                        "status": "unavailable",
-                        "reason": "Authenticated GitHub source inspection failed.",
-                    }
+                except Exception as exc:
+                    # Only expose sanitized HTTP diagnostics emitted by GitHubWorkspace.
+                    safe_error = str(exc)
+                    match = __import__("re").fullmatch(r"github_http_(\d{3}):(.{1,180})", safe_error)
+                    if match:
+                        status_code, reason = match.groups()
+                        if status_code == "403" and "rate limit" in reason.casefold():
+                            label = "Rate Limited"
+                        elif status_code == "403":
+                            label = "Missing Repo Scope or Permission"
+                        else:
+                            label = {
+                                "401": "Bad Credentials",
+                                "404": "Repository or requested source path not found",
+                                "429": "Rate Limited",
+                                "500": "GitHub Server Error",
+                                "502": "GitHub Gateway Error",
+                                "503": "GitHub Temporarily Unavailable",
+                            }.get(status_code, "GitHub API request failed")
+                        detail = label
+                        if reason and reason.casefold() not in {"not found", "bad credentials"}:
+                            detail += f": {reason}"
+                        safe_reason = f"GitHub API {status_code} {detail}"
+                    else:
+                        safe_reason = "GitHub inspection failed before a safe HTTP diagnostic was available."
+                    repository_inspection = {"status": "unavailable", "reason": safe_reason}
             else:
                 repository_inspection = {
                     "status": "unavailable",
