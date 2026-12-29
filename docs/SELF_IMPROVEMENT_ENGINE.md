@@ -1,0 +1,34 @@
+# AETHER Self-Improvement Engine
+
+## Runtime components
+
+- Performance evaluator: records scheduled-task outcomes in D1 and calculates a 30-day success/deferred/failure score.
+- Experience learning: stores deduplicated, confidence-scored operational lessons in D1. Credential-like text is rejected.
+- Self-coding workspace: inspects the repository through GitHub REST, asks Workers AI for one bounded source-file proposal, validates the path and content size, then creates an isolated agent/self-improve-* branch and pull request.
+- Knowledge research cycle: combines repository inventory with persisted performance evidence before asking the model to propose a change.
+- Improvement evaluator: exposes baseline/candidate/regression scoring; the first scheduled implementation uses the measured 30-day performance score as evidence and delegates actual regression validation to required PR CI.
+- Idle scheduler: runs from the existing 15-minute Cron. D1 migration, due-time, enabled-state and daily-cap checks run before GitHub or Workers AI is touched. It is capped at one improvement cycle per UTC day.
+- Versioned history: D1 run/audit rows persist status, score, branch and PR number. SESSION_REPORT.md records repository-level implementation and verification history.
+
+## GitHub credential
+
+Set the Cloudflare Worker secret named GITHUB_TOKEN only if unattended PR creation is wanted. Use a fine-grained GitHub personal access token restricted to Nexora-Apparel/AETHER with:
+- Contents: Read and write
+- Pull requests: Read and write
+- Metadata: Read-only (mandatory)
+
+No Actions write permission, administration permission, workflow permission, or repository permission-management scope is needed. Store it with wrangler secret put GITHUB_TOKEN from the cloudflare/ directory, or add it as a Worker secret in Cloudflare. Never place it in [vars], source control, logs, or chat.
+
+Without this secret, the scheduled improvement cycle stops after its SQL preflight and consumes zero AI Neurons. Existing chat/task runtime does not require this secret.
+
+## Safety boundary
+
+The GitHub workspace has no merge, deployment, branch-protection, collaborator, or permission-changing method. Its write path is restricted to source/document allowlisted paths and the agent/self-improve-* branch prefix. It creates a PR targeting the repository default branch; CI runs from the repository's existing pull-request workflow. AETHER never merges that PR. Production deployment remains the existing main-branch workflow, so a human-approved merge is required before deployment.
+
+## Budget and limits
+
+No new paid service, model provider, Worker, D1 database, or storage product is introduced. The scheduled improvement cycle is capped at one per UTC day and uses the existing Workers AI binding. Workers AI free allocation is shared with the rest of AETHER; the cap reduces risk but cannot guarantee the account never exceeds its free allocation if other workloads consume it. No paid fallback is configured.
+
+## Validation boundary
+
+Repository CI validates the generated PR using the existing unit-test workflow. The Worker does not run arbitrary shell commands or execute generated code itself. A PR is a proposal, not proof of correctness; CI must pass and the owner must review it before merge.
