@@ -1,0 +1,95 @@
+from __future__ import annotations
+
+import asyncio
+import sys
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "cloudflare/src"))
+
+from self_improvement import GitHubWorkspace
+
+
+class _Response:
+    def __init__(self, status: int, payload: str):
+        self.status = status
+        self.ok = 200 <= status < 300
+        self.payload = payload
+
+    async def text(self):
+        return self.payload
+
+    def clone(self):
+        return self
+
+
+class PublicReadFallbackTests(unittest.TestCase):
+    def test_get_retries_without_pat_after_permission_403(self):
+        calls = []
+        responses = [
+            _Response(403, '{"message":"Resource not accessible by personal access token"}'),
+            _Response(200, '{"default_branch":"main"}'),
+        ]
+
+        async def fake_fetch(url, options):
+            calls.append(options)
+            return responses.pop(0)
+
+        js = types.ModuleType("js")
+        js.Object = types.SimpleNamespace(fromEntries=lambda value: value)
+        js.fetch = fake_fetch
+        pyodide = types.ModuleType("pyodide")
+        ffi = types.ModuleType("pyodide.ffi")
+        ffi.to_js = lambda value, **kwargs: value
+        pyodide.ffi = ffi
+
+        previous = {name: sys.modules.get(name) for name in ("js", "pyodide", "pyodide.ffi")}
+        sys.modules["js"] = js
+        sys.modules["pyodide"] = pyodide
+        sys.modules["pyodide.ffi"] = ffi
+        try:
+            result = asyncio.run(GitHubWorkspace("invalid-read-scope-token").request("GET", "/repos/Nexora-Apparel/AETHER"))
+        finally:
+            for name, module in previous.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+
+        self.assertEqual(result["default_branch"], "main")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("Authorization", calls[0]["headers"])
+        self.assertNotIn("Authorization", calls[1]["headers"])
+
+    def test_write_requests_do_not_retry_anonymously(self):
+        calls = []
+        async def fake_fetch(url, options):
+            calls.append(options)
+            return _Response(403, '{"message":"Resource not accessible"}')
+
+        js = types.ModuleType("js")
+        js.Object = types.SimpleNamespace(fromEntries=lambda value: value)
+        js.fetch = fake_fetch
+        pyodide = types.ModuleType("pyodide")
+        ffi = types.ModuleType("pyodide.ffi")
+        ffi.to_js = lambda value, **kwargs: value
+        pyodide.ffi = ffi
+        previous = {name: sys.modules.get(name) for name in ("js", "pyodide", "pyodide.ffi")}
+        sys.modules.update({"js": js, "pyodide": pyodide, "pyodide.ffi": ffi})
+        try:
+            with self.assertRaisesRegex(RuntimeError, "github_http_403"):
+                asyncio.run(GitHubWorkspace("test-token").request("POST", "/repos/Nexora-Apparel/AETHER/pulls", {}))
+        finally:
+            for name, module in previous.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+        self.assertEqual(len(calls), 1)
+        self.assertIn("Authorization", calls[0]["headers"])
+
+
+if __name__ == "__main__":
+    unittest.main()
