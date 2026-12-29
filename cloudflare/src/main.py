@@ -1012,6 +1012,31 @@ async def assistant_context(
             _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
             for manifest in plugin_registry.manifests()
         ]
+        repository_inspection = None
+        if is_repository_inspection_request(payload.message or ""):
+            github_token = getattr(env, "GITHUB_TOKEN", None)
+            if github_token:
+                try:
+                    repository_inspection = await GitHubWorkspace(
+                        github_token
+                    ).inspect_repository_sources()
+                    if not repository_inspection.get("file_count", 0):
+                        repository_inspection = {
+                            "status": "unavailable",
+                            "reason": "GitHub returned no readable source files.",
+                        }
+                    else:
+                        repository_inspection["status"] = "success"
+                except Exception:
+                    repository_inspection = {
+                        "status": "unavailable",
+                        "reason": "Authenticated GitHub source inspection failed.",
+                    }
+            else:
+                repository_inspection = {
+                    "status": "unavailable",
+                    "reason": "GitHub repository access is not configured.",
+                }
         profile = await D1CreatorProfileRepository(database).get_or_create(
             owner.owner_id, owner.email
         )
@@ -1022,6 +1047,7 @@ async def assistant_context(
                 "creator_authenticated": True,
                 "role": "creator",
             },
+            "repository_inspection": repository_inspection,
             "conversation_id": payload.conversation_id,
             "messages": messages,
             "conversation_memory": conversation_memory,
