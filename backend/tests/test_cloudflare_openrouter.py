@@ -165,7 +165,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
     async def test_quota_exhaustion_emits_diagnostic_without_transport(self):
         events = []
         database = FakeD1()
-        database.used["2026-12-28"] = 48
+        database.used[datetime.now(timezone.utc).date().isoformat()] = 48
         transport = FakeTransport([])
         provider = OpenRouterLiveProvider(
             "secret", D1OpenRouterQuotaLedger(database),
