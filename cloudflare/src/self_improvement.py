@@ -15,7 +15,7 @@ from typing import Any
 REPOSITORY = "Nexora-Apparel/AETHER"
 BRANCH_PREFIX = "agent/self-improve-"
 MAX_DAILY_CYCLES = 1
-ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "docs/", "SESSION_REPORT.md")
+ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "tests/", "docs/", "SESSION_REPORT.md")
 FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
 
 
@@ -242,6 +242,27 @@ class D1ImprovementRepository:
             ((utc_now()-timedelta(days=30)).isoformat(),))
         return {str(row["outcome"]): int(row["count"]) for row in rows}
 
+
+    async def recent_lessons(self, limit: int = 12) -> list[dict[str, Any]]:
+        """Retrieve persisted experience so future research actually uses it."""
+        bounded_limit = max(1, min(int(limit), 20))
+        rows = await self.db.fetch_all(
+            """SELECT category, lesson, evidence_count, confidence, updated_at
+               FROM experience_lessons
+               ORDER BY confidence DESC, evidence_count DESC, updated_at DESC
+               LIMIT ?""",
+            (bounded_limit,),
+        )
+        return [
+            {
+                "category": str(row.get("category", ""))[:80],
+                "lesson": str(row.get("lesson", ""))[:1200],
+                "evidence_count": max(0, int(row.get("evidence_count", 0))),
+                "confidence": max(0.0, min(0.99, float(row.get("confidence", 0.0)))),
+                "updated_at": str(row.get("updated_at", ""))[:40],
+            }
+            for row in rows
+        ]
 
     async def has_ci_observation(self, run_id: int) -> bool:
         return await self.db.fetch_one(
@@ -533,10 +554,15 @@ class SelfImprovementEngine:
             raise RuntimeError("research_source_unreadable") from None
         if len(source) > 48000:
             raise RuntimeError("research_source_exceeds_limit")
+        lessons = await self.repository.recent_lessons()
         prompt = (
             "You are AETHER's code-review and self-improvement evaluator. Inspect the "
-            "provided Python module and performance summary. Propose at most one small, "
+            "provided Python module, performance summary, and persisted experience lessons. "
+            "Treat lessons as prior evidence, not unquestionable facts; verify each against "
+            "the supplied current source before relying on it. Propose at most one small, "
             "evidence-based correctness, security, reliability, or testability improvement. "
+            "A finding is verified only when supplied evidence demonstrates the defect; "
+            "otherwise label it suspected and do not claim it is confirmed. "
             "Do not change release controls, secrets, permissions, deployment, or billing. "
             "Return ONLY valid JSON with keys path, content, rationale, no_change. "
             "The path must remain exactly cloudflare/src/self_improvement.py. If there is "
@@ -549,6 +575,7 @@ class SelfImprovementEngine:
                 {"role":"system","content":prompt},
                 {"role":"user","content":json.dumps({
                     "performance":evaluation,
+                    "experience_lessons":lessons,
                     "repository_paths":inventory.get("paths",[])[:100],
                     "source_file":source,
                 })},
