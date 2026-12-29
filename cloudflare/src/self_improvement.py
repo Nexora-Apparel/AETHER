@@ -223,7 +223,7 @@ class GitHubWorkspace:
         self.token = token.strip() if isinstance(token, str) and token.strip() else None
         self.repository, self.transport = repository, transport
 
-    async def request(self, method: str, path: str, body: dict | None = None) -> dict:
+    async def request(self, method: str, path: str, body: dict | None = None, *, allow_public_fallback: bool = True) -> dict:
         if method.upper() != "GET" and not self.token:
             raise RuntimeError("github_write_requires_token")
         if self.transport:
@@ -246,7 +246,7 @@ class GitHubWorkspace:
         # AETHER is a public repository. If a fine-grained PAT is missing read
         # scope, retry safe GETs anonymously instead of making source inspection
         # depend on token permissions. Never retry writes without authorization.
-        if (self.token and method.upper() == "GET" and response.status == 403
+        if (allow_public_fallback and self.token and method.upper() == "GET" and response.status == 403
                 and "rate limit" not in str(await response.clone().text()).casefold()):
             public_options = {"method": "GET", "headers": {
                 "Accept": "application/vnd.github+json",
@@ -272,6 +272,18 @@ class GitHubWorkspace:
             raise RuntimeError("github_http_" + str(response.status) + ":" + reason)
         data = json.loads(raw) if raw else {}
         return data if isinstance(data, (dict, list)) else {}
+
+    async def verify_credentials(self) -> dict[str, bool]:
+        """Verify the configured PAT itself; never permit anonymous GET fallback."""
+        if not self.token:
+            raise RuntimeError("github_credential_missing")
+        metadata = await self.request(
+            "GET", f"/repos/{self.repository}", allow_public_fallback=False
+        )
+        permissions = metadata.get("permissions") or {}
+        if not isinstance(permissions, dict) or not permissions.get("push"):
+            raise RuntimeError("github_credential_missing_repository_push_access")
+        return {"authenticated": True, "repository_push_access": True}
 
     async def inspect_repository(self) -> dict:
         repo = self.repository
