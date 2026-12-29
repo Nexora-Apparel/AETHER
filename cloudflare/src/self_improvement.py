@@ -222,6 +222,69 @@ class SelfImprovementEngine:
         await self.repository.record_run(run_id,"running","cron","Scheduled self-improvement research started")
         return run_id
 
+    async def research_and_propose(self, ai_binding: Any, github_token: str,
+                                   evaluation: dict[str, Any]) -> dict[str, Any]:
+        """Inspect one bounded source file, ask AI for a testable patch, and open a PR."""
+        workspace = GitHubWorkspace(github_token)
+        inventory = await workspace.inspect_repository()
+        target = "cloudflare/src/self_improvement.py"
+        if target not in inventory.get("paths", []):
+            raise RuntimeError("research_target_unavailable")
+        file_record = await workspace.request(
+            "GET", f"/repos/{REPOSITORY}/contents/{target}?ref={inventory['default_branch']}"
+        )
+        try:
+            source = base64.b64decode(file_record["content"]).decode("utf-8")
+        except Exception:
+            raise RuntimeError("research_source_unreadable") from None
+        if len(source) > 48000:
+            raise RuntimeError("research_source_exceeds_limit")
+        prompt = (
+            "You are AETHER's code-review and self-improvement evaluator. Inspect the "
+            "provided Python module and performance summary. Propose at most one small, "
+            "evidence-based correctness, security, reliability, or testability improvement. "
+            "Do not change release controls, secrets, permissions, deployment, or billing. "
+            "Return ONLY valid JSON with keys path, content, rationale, no_change. "
+            "The path must remain exactly cloudflare/src/self_improvement.py. If there is "
+            "no defensible improvement, set no_change true and content to an empty string. "
+            "Otherwise provide the complete replacement file. Do not invent test results."
+        )
+        response = await ai_binding.run(
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            {"messages":[
+                {"role":"system","content":prompt},
+                {"role":"user","content":json.dumps({
+                    "performance":evaluation,
+                    "repository_paths":inventory.get("paths",[])[:100],
+                    "source_file":source,
+                })},
+            ],"max_tokens":4096,"temperature":0.1},
+        )
+        try:
+            from pyodide.ffi import to_py
+            response = to_py(response)
+        except (ImportError, TypeError, ValueError):
+            pass
+        try:
+            content = response["choices"][0]["message"]["content"]
+            proposal = json.loads(content)
+        except Exception:
+            raise RuntimeError("model_proposal_invalid") from None
+        if proposal.get("no_change") is True:
+            return {"changed":False,"rationale":str(proposal.get("rationale","No safe improvement identified"))[:1000]}
+        if proposal.get("path") != target or not validate_patch_path(target):
+            raise RuntimeError("model_patch_path_rejected")
+        candidate = proposal.get("content")
+        rationale = proposal.get("rationale")
+        if not isinstance(candidate,str) or not candidate or len(candidate) > 48000:
+            raise RuntimeError("model_patch_content_rejected")
+        if candidate == source:
+            return {"changed":False,"rationale":"Candidate was identical to the current source"}
+        if not isinstance(rationale,str) or not rationale.strip():
+            raise RuntimeError("model_patch_rationale_missing")
+        pr = await workspace.create_improvement_pr(target,candidate,rationale)
+        return {"changed":True,"rationale":rationale[:1000],**pr}
+
     async def evaluate(self) -> dict[str, Any]:
         counts = await self.repository.performance_summary()
         score = evaluate_performance(counts.get("success",0),counts.get("failure",0),
