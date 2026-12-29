@@ -1582,13 +1582,22 @@ class Default(WorkerEntrypoint):
                 )
                 print("AETHER improvement cycle completed; release remains owner-controlled")
             except Exception as exc:
+                # Persist stage-specific, bounded diagnostics without credentials or bodies.
+                error_type = type(exc).__name__.lower()[:32]
+                safe_reason = str(exc or "no exception detail")
+                if github_token:
+                    safe_reason = safe_reason.replace(github_token, "[redacted]")
+                safe_reason = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", safe_reason)
+                safe_reason = re.sub(r"(?i)(?:gh[pousr]_|sk-|or-v1-)[A-Za-z0-9_\\-]+", "[redacted]", safe_reason)
+                safe_reason = re.sub(r"[\\r\\n\\t]+", " ", safe_reason).strip()[:360]
+                failure_code = "cycle_" + cycle_stage[:32] + "_" + error_type
+                failure_detail = f"stage={cycle_stage}; type={error_type}; reason={safe_reason or 'unavailable'}"
                 try:
-                    await improvements.record_run(
-                        run_id, "failed", "cron", "Self-improvement cycle failed safely",
-                        error_code="cycle_" + type(exc).__name__.lower()[:48]
-                    )
+                    await improvements.audit(run_id, "cycle_failure", "failed", failure_detail)
+                    await improvements.record_run(run_id, "failed", "cron", failure_detail,
+                                                   error_code=failure_code[:96])
                 except Exception as record_exc:
                     print("AETHER improvement failure record could not be saved:", type(record_exc).__name__)
-                print(f"AETHER improvement cycle failed safely at {cycle_stage}: {type(exc).__name__}")
+                print(f"AETHER improvement cycle failed safely: {failure_detail}")
         except Exception as exc:
             print(f"AETHER scheduled worker failed safely at {stage}: {type(exc).__name__}")
