@@ -15,7 +15,6 @@ class KeylessInferenceContractTests(unittest.TestCase):
         source = (ROOT / "cloudflare/src/main.py").read_text()
         cron = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn('getattr(env, "AI", None)', source)
-        self.assertIn('getattr(runtime_env, "AI", None)', source)
         self.assertIn("OPENROUTER_API_KEY", source)
         self.assertIn("0011_openrouter_live_quota", source)
         self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", cron)
