@@ -348,8 +348,13 @@ class D1ImprovementRepository:
         meta = result.get("meta", {}) if isinstance(result, dict) else {}
         inserted = int(meta.get("changes", 0)) == 1
         if inserted:
-            await self.audit(None, "diagnostic_finding", "unverified",
-                             f"{finding['finding_type']} at {finding['file_path']}:{finding['line_start']}-{finding['line_end']}")
+            try:
+                await self.audit(None, "diagnostic_finding", "unverified",
+                                 f"{finding['finding_type']} at {finding['file_path']}:{finding['line_start']}-{finding['line_end']}")
+            except Exception:
+                # Evidence persistence is primary; an audit-log outage must not
+                # turn a saved finding into a permanently blocked proposal.
+                pass
         return inserted
 
     async def recent_diagnostic_findings(self, limit: int = 8) -> list[dict[str, Any]]:
@@ -773,9 +778,9 @@ class SelfImprovementEngine:
             finding = normalize_diagnostic_finding(proposal.get("finding"), source_commit_sha, target)
         except (TypeError, ValueError):
             raise RuntimeError("model_diagnostic_evidence_rejected") from None
-        inserted_finding = await self.repository.record_diagnostic_finding(finding)
-        if not inserted_finding:
-            return {"changed":False,"rationale":"This source finding was already recorded; duplicate proposal suppressed"}
+        await self.repository.record_diagnostic_finding(finding)
+        # The PR-level duplicate guard below is authoritative. A previously
+        # recorded finding may still need a proposal if an earlier attempt failed.
         files = proposal.get("files")
         if not isinstance(files, list) or len(files) != 2:
             raise RuntimeError("model_patch_requires_source_and_regression_test")
