@@ -21,7 +21,7 @@ def read_runtime_binding(runtime_env, name):
     if value is not None:
         return value
 
-    normalized = name.replace("-", "_")
+    normalized = name.upper().replace("-", "_")
     if normalized != name:
         try:
             return getattr(runtime_env, normalized, None)
