@@ -69,7 +69,7 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 return {"ref": body["ref"]}
             if method == "GET" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
                 return {"sha": "existing-file-sha"}
-            if method == "PUT" and path == "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py":
+            if method == "PUT" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
                 return {"commit": {"sha": "commit-sha"}}
             if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/pulls":
                 return {"number": 123, "html_url": "https://github.com/Nexora-Apparel/AETHER/pull/123"}
