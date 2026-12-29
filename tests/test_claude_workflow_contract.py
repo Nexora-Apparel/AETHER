@@ -174,5 +174,43 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
         self.assertIn("You do not have access to external websites", source)
 
 
+    def test_github_html_403_diagnostics_capture_only_bounded_safe_metadata(self):
+        import ast
+        import re
+        source = (ROOT / "cloudflare/src/self_improvement.py").read_text()
+        tree = ast.parse(source)
+        node = next(item for item in tree.body
+                    if isinstance(item, ast.FunctionDef)
+                    and item.name == "_safe_github_response_diagnostics")
+        namespace = {"Any": object, "re": re}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), "<github-diagnostics>", "exec"),
+             namespace)
+
+        class Response:
+            status = 403
+            url = "https://api.github.com/repos/Nexora-Apparel/AETHER"
+            headers = {
+                "content-type": "text/html; charset=utf-8",
+                "content-length": "1842",
+                "server": "cloudflare",
+                "cf-ray": "abc123-LHR",
+                "x-github-request-id": "REQ_123",
+            }
+
+        raw = ("<html><head><title>Access denied Bearer secret-value "
+               "ghp_exampletoken123</title></head><body>private body</body></html>")
+        result = namespace["_safe_github_response_diagnostics"](Response(), raw)
+        joined = ";".join(result)
+        self.assertIn("content_type=text/html; charset=utf-8", joined)
+        self.assertIn("server=cloudflare", joined)
+        self.assertIn("cf_ray=abc123-LHR", joined)
+        self.assertIn("content_length=1842", joined)
+        self.assertIn("html_title=Access denied Bearer redacted", joined)
+        self.assertNotIn("secret-value", joined)
+        self.assertNotIn("ghp_exampletoken123", joined)
+        self.assertNotIn("private body", joined)
+        self.assertLessEqual(len(joined), 700)
+
+
 if __name__ == "__main__":
     unittest.main()
