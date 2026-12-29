@@ -212,5 +212,16 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
         self.assertLessEqual(len(joined), 700)
 
 
+
+    def test_github_rest_requests_include_user_agent_on_authenticated_and_public_reads(self):
+        source = (ROOT / "cloudflare/src/self_improvement.py").read_text()
+        self.assertEqual(
+            source.count('"User-Agent": "AETHER-Cloudflare-Worker"'),
+            2,
+            "Both authenticated requests and anonymous public-read fallback must identify AETHER",
+        )
+        self.assertIn('headers["Authorization"] = "Bearer " + self.token', source)
+        self.assertIn('"User-Agent": "AETHER-Cloudflare-Worker",\n                "X-GitHub-Api-Version"', source)
+
 if __name__ == "__main__":
     unittest.main()
