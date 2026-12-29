@@ -168,6 +168,15 @@ def normalize_diagnostic_finding(finding: Any, source_commit: str,
     if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
             or not math.isfinite(float(confidence)) or not 0.0 <= float(confidence) <= 0.99):
         raise ValueError("diagnostic_confidence_invalid")
+    sensitive_patterns = (
+        r"(?i)bearer\\s+\\S+",
+        r"(?i)gh[pousr]_[A-Za-z0-9_]{12,}",
+        r"(?i)(?:sk-|or-v1-)[A-Za-z0-9_-]{12,}",
+        r"(?i)(?:api[_-]?key|password|client_secret)\\s*[:=]\\s*\\S+",
+    )
+    evidence_text = "\\n".join([observed, expected, *evidence])
+    if any(re.search(pattern, evidence_text) for pattern in sensitive_patterns):
+        raise ValueError("diagnostic_sensitive_content_rejected")
     normalized = {
         "source_commit": source_commit,
         "file_path": expected_path,
@@ -754,6 +763,7 @@ class SelfImprovementEngine:
                 {"role":"system","content":prompt},
                 {"role":"user","content":json.dumps({
                     "performance":evaluation,
+                    "source_commit":source_commit_sha,
                     "experience_lessons":lessons,
                     "prior_diagnostic_findings":prior_findings,
                     "repository_paths":inventory.get("paths",[])[:100],
