@@ -943,19 +943,30 @@
       $("#auth-view").hidden = true;
       $("#app-view").hidden = false;
       await refreshHistory();
-    } catch {
+    } catch (error) {
       $("#auth-view").replaceChildren();
       const mark = document.createElement("span");
       mark.className = "brand-mark auth-mark";
       mark.textContent = "A";
       const message = document.createElement("p");
-      message.textContent = "We couldn’t open your account. Please refresh and try again.";
+      const status = Number(error?.status || 0);
+      const detail = String(error?.message || "Unknown startup failure").slice(0, 240);
+      const requestId = String(error?.requestId || "").slice(0, 80);
+      message.textContent = status
+        ? "AETHER sign-in failed (HTTP " + status + "): " + detail
+        : detail;
+      $("#auth-view").append(mark, message);
+      if (requestId) {
+        const diagnostic = document.createElement("small");
+        diagnostic.textContent = "Request reference: " + requestId;
+        $("#auth-view").append(diagnostic);
+      }
       const retry = document.createElement("button");
       retry.className = "model-selector";
       retry.type = "button";
       retry.textContent = "Try again";
       retry.addEventListener("click", () => window.location.reload());
-      $("#auth-view").append(mark, message, retry);
+      $("#auth-view").append(retry);
     }
   }
 
