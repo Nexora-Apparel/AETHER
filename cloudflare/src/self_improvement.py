@@ -459,7 +459,9 @@ class GitHubWorkspace:
                                  and item.get("status") == "completed"
                                  and (not expected_base_sha or item.get("head_sha") == expected_base_sha)), None)
                 gate = evaluate_ci_gate(candidate, baseline, expected_base_sha)
-                if gate["status"] == "pending":
+                if gate["status"] in {"pending", "inconclusive"}:
+                    # Do not permanently mark an observation while its exact base
+                    # workflow is absent or inconclusive; a later run can supply it.
                     skipped += 1
                     continue
                 outcome = "success" if gate["accepted"] else (
