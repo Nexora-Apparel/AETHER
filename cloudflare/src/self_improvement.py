@@ -108,12 +108,13 @@ def evaluate_improvement(baseline: float, candidate: float, regression: float = 
             "regression": regression, "accepted": accepted}
 
 
-def evaluate_ci_gate(candidate: dict[str, Any], baseline: dict[str, Any] | None) -> dict[str, Any]:
-    """A candidate is review-eligible only when its CI passes and main has a passing
-    run for the same workflow. This is a gate, not an automatic merge decision.
-    """
+def evaluate_ci_gate(candidate: dict[str, Any], baseline: dict[str, Any] | None,
+                     expected_baseline_sha: str | None = None) -> dict[str, Any]:
+    """Require passing candidate CI and, when known, the exact PR-base baseline SHA."""
     candidate_done = candidate.get("status") == "completed"
     baseline_done = bool(baseline and baseline.get("status") == "completed")
+    if expected_baseline_sha and baseline and baseline.get("head_sha") != expected_baseline_sha:
+        baseline_done = False
     candidate_passed = candidate_done and candidate.get("conclusion") == "success"
     baseline_passed = baseline_done and baseline.get("conclusion") == "success"
     if not candidate_done:
@@ -137,8 +138,15 @@ def validate_patch_path(path: str) -> bool:
     if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
         return False
     normalized = path.casefold()
-    return (any(path.startswith(prefix) for prefix in ALLOWED_PATH_PREFIXES)
-            and not any(part in normalized for part in FORBIDDEN_PATH_PARTS))
+    if not any(normalized.startswith(prefix) for prefix in ALLOWED_PATH_PREFIXES):
+        return False
+    if any(part in normalized for part in FORBIDDEN_PATH_PARTS):
+        return False
+    # Test writes are limited to conventional Python test modules; never arbitrary
+    # files or configuration beneath the tests directory.
+    if normalized.startswith("tests/") and not re.fullmatch(r"tests/test_[a-z0-9_]+\\.py", normalized):
+        return False
+    return True
 
 
 class D1ImprovementRepository:
@@ -430,6 +438,8 @@ class GitHubWorkspace:
                 continue
             sha = str(head.get("sha", ""))
             number = int(pr.get("number", 0))
+            base_info = pr.get("base", {}) if isinstance(pr, dict) else {}
+            expected_base_sha = str(base_info.get("sha", "")) or None
             if not sha or not number:
                 continue
             candidate_data = await self.request(
@@ -446,8 +456,9 @@ class GitHubWorkspace:
                 workflow_id = candidate.get("workflow_id")
                 baseline = next((item for item in baseline_runs
                                  if item.get("workflow_id") == workflow_id
-                                 and item.get("status") == "completed"), None)
-                gate = evaluate_ci_gate(candidate, baseline)
+                                 and item.get("status") == "completed"
+                                 and (not expected_base_sha or item.get("head_sha") == expected_base_sha)), None)
+                gate = evaluate_ci_gate(candidate, baseline, expected_base_sha)
                 if gate["status"] == "pending":
                     skipped += 1
                     continue
