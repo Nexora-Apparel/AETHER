@@ -55,6 +55,12 @@ class AccessIdentityTests(unittest.TestCase):
         with self.assertRaises(AccessIdentityError):
             validate_claims(claims, issuer=claims["iss"], audience="expected", now=2000)
 
+    def test_claims_accept_string_audience_and_normalize_email(self):
+        claims = {"iss": "https://team.example.cloudflareaccess.com", "aud": "expected-aud",
+                  "exp": 2000, "nbf": 1000, "email": " OWNER@Example.com "}
+        self.assertEqual(validate_claims(claims, issuer=claims["iss"],
+                         audience="expected-aud", now=1500), "owner@example.com")
+
     def test_owner_key_is_stable_and_case_insensitive(self):
         self.assertEqual(owner_key("Owner@Example.com"), owner_key("owner@example.com"))
         self.assertNotEqual(owner_key("owner@example.com"), owner_key("other@example.com"))
