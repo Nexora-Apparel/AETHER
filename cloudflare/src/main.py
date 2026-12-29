@@ -1510,6 +1510,23 @@ class Default(WorkerEntrypoint):
                 print("AETHER improvement scheduler deferred: AETHER-Cloudflare-GitHub is not bound")
                 return
 
+            stage = "github_credential_verification"
+            workspace = GitHubWorkspace(github_token)
+            try:
+                credential_status = await workspace.verify_credentials()
+            except Exception as exc:
+                await improvements.audit(
+                    None, "github_credential", "failed",
+                    "Dedicated credential verification failed: " + type(exc).__name__
+                )
+                print("AETHER GitHub credential verification failed:", type(exc).__name__)
+                return
+            await improvements.audit(
+                None, "github_credential", "verified",
+                "Dedicated GitHub credential authenticated with repository push access."
+            )
+            print("AETHER GitHub credential verified: authenticated; repository push access confirmed")
+
             stage = "cycle_reservation"
             run_id = await engine.begin_cycle(github_token)
             if not run_id:
@@ -1526,7 +1543,7 @@ class Default(WorkerEntrypoint):
                     )
                     return
                 cycle_stage = "github_ci_read"
-                workspace = GitHubWorkspace(github_token)
+                cycle_stage = "github_ci_read"
                 ci_feedback = await workspace.collect_ci_observations(improvements)
                 await improvements.audit(
                     run_id, "ci_feedback", "completed",
