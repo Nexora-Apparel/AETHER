@@ -80,6 +80,41 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("will not be merged or deployed automatically", pr_call[2]["body"])
         self.assertFalse(any("merge" in path or "dispatch" in path for _, path, _ in calls))
 
+    async def test_chat_inspection_reads_only_bounded_first_party_source_files(self):
+        import base64
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+        async def transport(method, path, body):
+            calls.append((method, path))
+            if path == "/repos/Nexora-Apparel/AETHER":
+                return {"default_branch": "main"}
+            if path.endswith("/git/trees/main?recursive=1"):
+                return {"tree": [
+                    {"type": "blob", "path": "cloudflare/src/main.py"},
+                    {"type": "blob", "path": "cloudflare/src/self_improvement.py"},
+                    {"type": "blob", "path": ".github/workflows/deploy.yml"},
+                ]}
+            if path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
+                source = "print('read-only inspection')\\n"
+                return {
+                    "encoding": "base64",
+                    "content": base64.b64encode(source.encode()).decode(),
+                }
+            raise AssertionError(f"Unexpected GitHub request: {method} {path}")
+
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        result = await workspace.inspect_repository_sources()
+
+        self.assertEqual(result["file_count"], 2)
+        self.assertTrue(result["read_only"])
+        self.assertEqual(
+            [item["path"] for item in result["files"]],
+            ["cloudflare/src/main.py", "cloudflare/src/self_improvement.py"],
+        )
+        self.assertTrue(all("deploy.yml" not in path for _, path in calls))
+        self.assertTrue(all("?ref=main" in path for _, path in calls if "/contents/" in path))
+
     async def test_workspace_rejects_protected_path_before_github_calls(self):
         from cloudflare.src.self_improvement import GitHubWorkspace
 
