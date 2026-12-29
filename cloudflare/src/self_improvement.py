@@ -136,6 +136,64 @@ def evaluate_ci_gate(candidate: dict[str, Any], baseline: dict[str, Any] | None,
     }
 
 
+def apply_unified_hunks(source: str, patch_text: str) -> str:
+    """Apply a bounded unified-diff hunk stream with strict context verification."""
+    if not isinstance(source, str) or not isinstance(patch_text, str) or not patch_text.strip():
+        raise ValueError("patch_input_invalid")
+    source_lines = source.splitlines(keepends=True)
+    patch_lines = patch_text.splitlines(keepends=True)
+    output: list[str] = []
+    source_cursor = 0
+    patch_cursor = 0
+    applied_hunks = 0
+    while patch_cursor < len(patch_lines):
+        header = patch_lines[patch_cursor].rstrip("\r\n")
+        match = re.fullmatch(r"@@ -(\\d+)(?:,(\\d+))? \\+(\\d+)(?:,(\\d+))? @@(?:.*)", header)
+        if not match:
+            raise ValueError("patch_hunk_header_invalid")
+        old_start = int(match.group(1))
+        old_count = int(match.group(2) or 1)
+        new_count = int(match.group(4) or 1)
+        target_index = max(0, old_start - 1)
+        if target_index < source_cursor or target_index > len(source_lines):
+            raise ValueError("patch_hunk_position_invalid")
+        output.extend(source_lines[source_cursor:target_index])
+        source_cursor = target_index
+        patch_cursor += 1
+        consumed_old = consumed_new = 0
+        while patch_cursor < len(patch_lines):
+            line = patch_lines[patch_cursor]
+            if line.startswith("@@ "):
+                break
+            if line.startswith("\\ No newline at end of file"):
+                patch_cursor += 1
+                continue
+            if not line or line[0] not in {" ", "+", "-"}:
+                raise ValueError("patch_line_prefix_invalid")
+            marker, payload = line[0], line[1:]
+            if marker in {" ", "-"}:
+                if source_cursor >= len(source_lines):
+                    raise ValueError("patch_context_exceeds_source")
+                if source_lines[source_cursor].rstrip("\r\n") != payload.rstrip("\r\n"):
+                    raise ValueError("patch_context_mismatch")
+                if marker == " ":
+                    output.append(source_lines[source_cursor])
+                    consumed_new += 1
+                consumed_old += 1
+                source_cursor += 1
+            else:
+                output.append(payload)
+                consumed_new += 1
+            patch_cursor += 1
+        if consumed_old != old_count or consumed_new != new_count:
+            raise ValueError("patch_hunk_line_count_mismatch")
+        applied_hunks += 1
+    if not applied_hunks:
+        raise ValueError("patch_contains_no_hunks")
+    output.extend(source_lines[source_cursor:])
+    return "".join(output)
+
+
 def normalize_diagnostic_finding(finding: Any, source_commit: str,
                                expected_path: str) -> dict[str, Any]:
     """Validate model-reported evidence; model claims can never self-promote to verified."""
@@ -750,12 +808,13 @@ class SelfImprovementEngine:
             "observed_behavior, expected_behavior, evidence (1-6 concrete source observations), "
             "and confidence (0.0-0.99). Use only suspected_defect, reliability_risk, or "
             "test_gap. Never label a model-generated finding verified. For a change, files "
-            "must contain exactly two complete replacements: cloudflare/src/self_improvement.py "
-            "and backend/tests/test_self_improvement.py. Preserve every existing test in "
-            "the supplied test file and add a focused regression test for the proposed behavior. "
-            "Preserve all existing branch isolation, path allowlists, secret protections, "
-            "CI gates, and human-only release controls. If no defensible improvement "
-            "exists, set no_change true and files to an empty list. Never claim tests ran."
+            "must contain exactly two entries with path and patch: cloudflare/src/self_improvement.py "
+            "and backend/tests/test_self_improvement.py. Each patch must contain unified-diff "
+            "hunks only (no file headers), matching the supplied exact source. Preserve every "
+            "existing test and add a focused regression test. Keep patches small; do not emit "
+            "complete files. Preserve branch isolation, path allowlists, secret protections, "
+            "CI gates, and human-only release controls. If no defensible improvement exists, "
+            "set no_change true and files to an empty list. Never claim tests ran."
         )
         response = await ai_binding.run(
             "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
@@ -798,17 +857,20 @@ class SelfImprovementEngine:
         for item in files:
             if not isinstance(item, dict):
                 raise RuntimeError("model_patch_file_invalid")
-            path, content = item.get("path"), item.get("content")
+            path, patch = item.get("path"), item.get("patch")
             if not isinstance(path, str) or not validate_patch_path(path):
                 raise RuntimeError("model_patch_path_rejected")
-            if not isinstance(content, str) or not content.strip():
+            if not isinstance(patch, str) or not patch.strip() or len(patch) > 12000:
                 raise RuntimeError("model_patch_content_rejected")
-            replacements[path] = content
+            replacements[path] = patch
         test_path = "backend/tests/test_self_improvement.py"
         if set(replacements) != {target, test_path}:
             raise RuntimeError("model_patch_file_set_rejected")
-        candidate = replacements[target]
-        test_content = replacements[test_path]
+        try:
+            candidate = apply_unified_hunks(source, replacements[target])
+            test_content = apply_unified_hunks(existing_test_source, replacements[test_path])
+        except ValueError:
+            raise RuntimeError("model_patch_context_or_hunk_validation_failed") from None
         rationale = proposal.get("rationale")
         if len(candidate) > 48000 or len(test_content) > 24000:
             raise RuntimeError("model_patch_content_rejected")
