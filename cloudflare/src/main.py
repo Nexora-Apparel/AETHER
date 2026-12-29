@@ -10,6 +10,7 @@ from workers import WorkerEntrypoint, asgi, env
 from access import AccessIdentityError, verify_access_jwt
 from crypto import encrypt_task_input
 from d1 import D1Database
+from runtime_bindings import read_runtime_binding
 from identity_repository import D1AccessIdentityRepository
 from creator_profile_repository import D1CreatorProfileRepository, verified_creator_system_context
 from task_repository import D1TaskRepository
@@ -1459,9 +1460,11 @@ class Default(WorkerEntrypoint):
         return await asgi.fetch(app, request, self.env)
 
     async def scheduled(self, controller, runtime_env, ctx):
+        stage = "database_binding"
         try:
             # D1-only preflight: idle 15-minute invocations consume zero AI Neurons.
             database = D1Database(runtime_env.AETHER_DB)
+            stage = "task_migration_preflight"
             migration = await database.fetch_one(
                 "SELECT version FROM schema_migrations WHERE version = ?",
                 ("0008_task_results",),
@@ -1470,6 +1473,7 @@ class Default(WorkerEntrypoint):
                 print("AETHER scheduled worker deferred: task result migration is not applied")
                 return
             repository = D1TaskRepository(database)
+            stage = "task_queue_preflight"
             if await repository.has_runnable_task():
                 # Existing task queue keeps priority and its own bounded daily cap.
                 encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
@@ -1477,6 +1481,7 @@ class Default(WorkerEntrypoint):
                 if not encryption_key or ai_binding is None:
                     print("AETHER scheduled worker deferred: required task binding unavailable")
                     return
+                stage = "task_execution"
                 runner = D1TaskRunner(repository, ai_binding, encryption_key)
                 outcome = await runner.run_once()
                 print("AETHER scheduled worker outcome:", outcome.value)
@@ -1487,25 +1492,31 @@ class Default(WorkerEntrypoint):
                         "deferred" if outcome.value in {"idle", "waiting_for_resource"} else "failure",
                         "Bounded scheduled task outcome: " + outcome.value
                     )
-                except Exception:
-                    print("AETHER performance event persistence deferred")
+                except Exception as exc:
+                    print("AETHER performance event persistence deferred:", type(exc).__name__)
                 return
 
             print("AETHER scheduled worker idle: no runnable queued task; checking improvement scheduler")
-            # Pure D1 scheduler query: no GitHub request or AI call occurs unless due.
+            stage = "improvement_preflight"
             improvements = D1ImprovementRepository(database)
             engine = SelfImprovementEngine(improvements)
             if not await engine.idle_preflight():
-                print("AETHER improvement scheduler idle: not due")
+                print("AETHER improvement scheduler idle: not due or migration incomplete")
                 return
-            github_token = getattr(runtime_env, "AETHER-Cloudflare-GitHub", None)
+
+            stage = "github_secret_binding"
+            github_token = read_runtime_binding(runtime_env, "AETHER-Cloudflare-GitHub")
             if not github_token:
                 print("AETHER improvement scheduler deferred: AETHER-Cloudflare-GitHub is not bound")
                 return
+
+            stage = "cycle_reservation"
             run_id = await engine.begin_cycle(github_token)
             if not run_id:
                 print("AETHER improvement scheduler deferred: daily cycle already reserved")
                 return
+
+            cycle_stage = "ai_binding"
             try:
                 ai_binding = getattr(runtime_env, "AI", None)
                 if ai_binding is None:
@@ -1514,14 +1525,17 @@ class Default(WorkerEntrypoint):
                         error_code="ai_binding_unavailable"
                     )
                     return
+                cycle_stage = "github_ci_read"
                 workspace = GitHubWorkspace(github_token)
                 ci_feedback = await workspace.collect_ci_observations(improvements)
                 await improvements.audit(
                     run_id, "ci_feedback", "completed",
                     f"Observed {ci_feedback['observed']} completed candidate CI runs; skipped {ci_feedback['skipped']} pending or previously recorded runs."
                 )
+                cycle_stage = "performance_evaluation"
                 evaluation = await engine.evaluate()
                 evaluation["ci_feedback"] = ci_feedback
+                cycle_stage = "research_and_proposal"
                 proposal = await engine.research_and_propose(
                     ai_binding, github_token, evaluation
                 )
@@ -1540,11 +1554,14 @@ class Default(WorkerEntrypoint):
                     str(proposal.get("rationale", "Research and evaluation completed"))[:500]
                 )
                 print("AETHER improvement cycle completed; release remains owner-controlled")
-            except Exception:
-                await improvements.record_run(
-                    run_id, "failed", "cron", "Self-improvement cycle failed safely",
-                    error_code="research_or_github_error"
-                )
-                print("AETHER improvement cycle failed safely")
-        except Exception:
-            print("AETHER scheduled worker failed safely")
+            except Exception as exc:
+                try:
+                    await improvements.record_run(
+                        run_id, "failed", "cron", "Self-improvement cycle failed safely",
+                        error_code="cycle_" + type(exc).__name__.lower()[:48]
+                    )
+                except Exception as record_exc:
+                    print("AETHER improvement failure record could not be saved:", type(record_exc).__name__)
+                print(f"AETHER improvement cycle failed safely at {cycle_stage}: {type(exc).__name__}")
+        except Exception as exc:
+            print(f"AETHER scheduled worker failed safely at {stage}: {type(exc).__name__}")
