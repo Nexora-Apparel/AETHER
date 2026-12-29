@@ -239,6 +239,19 @@ class GitHubWorkspace:
             options["body"] = json.dumps(body)
         response = await fetch("https://api.github.com" + path,
                                to_js(options, dict_converter=Object.fromEntries))
+        # AETHER is a public repository. If a fine-grained PAT is missing read
+        # scope, retry safe GETs anonymously instead of making source inspection
+        # depend on token permissions. Never retry writes without authorization.
+        if (method.upper() == "GET" and response.status == 403
+                and "rate limit" not in str(await response.clone().text()).casefold()):
+            public_options = {"method": "GET", "headers": {
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            }}
+            response = await fetch(
+                "https://api.github.com" + path,
+                to_js(public_options, dict_converter=Object.fromEntries),
+            )
         raw = await response.text()
         if not response.ok:
             # Surface only GitHub's safe diagnostic; never expose credentials.
