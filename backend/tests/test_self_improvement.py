@@ -276,3 +276,77 @@ class ExperienceLessonRetrievalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(lessons), 1)
         self.assertEqual(lessons[0]["evidence_count"], 3)
         self.assertEqual(lessons[0]["confidence"], 0.99)
+
+
+class DiagnosticEvidenceLedgerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_findings_are_unverified_and_bound_to_source_commit(self):
+        from cloudflare.src.self_improvement import normalize_diagnostic_finding
+
+        commit = "a" * 40
+        payload = {
+            "source_commit": commit,
+            "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 100,
+            "line_end": 108,
+            "finding_type": "suspected_defect",
+            "observed_behavior": "The research cycle omits persisted lessons from its model context.",
+            "expected_behavior": "The evaluator should receive and verify stored lessons.",
+            "evidence": ["The prompt payload contains performance and source_file but no lesson records."],
+            "confidence": 0.8,
+            "status": "verified",
+        }
+        result = normalize_diagnostic_finding(
+            payload, commit, "cloudflare/src/self_improvement.py"
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(len(result["fingerprint"]), 64)
+        self.assertEqual(result["fingerprint"], normalize_diagnostic_finding(
+            payload, commit, "cloudflare/src/self_improvement.py"
+        )["fingerprint"])
+        with self.assertRaises(ValueError):
+            normalize_diagnostic_finding(
+                payload, "b" * 40, "cloudflare/src/self_improvement.py"
+            )
+
+    async def test_diagnostic_finding_requires_concrete_evidence(self):
+        from cloudflare.src.self_improvement import normalize_diagnostic_finding
+
+        payload = {
+            "source_commit": "a" * 40,
+            "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 1,
+            "line_end": 1,
+            "finding_type": "test_gap",
+            "observed_behavior": "Observed behavior",
+            "expected_behavior": "Expected behavior",
+            "evidence": [],
+            "confidence": 0.5,
+        }
+        with self.assertRaises(ValueError):
+            normalize_diagnostic_finding(
+                payload, "a" * 40, "cloudflare/src/self_improvement.py"
+            )
+
+    async def test_diagnostic_finding_is_persisted_as_unverified(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            def __init__(self):
+                self.calls = []
+            async def execute(self, sql, params):
+                self.calls.append((sql, params))
+                return {"meta": {"changes": 1}}
+
+        database = FakeDatabase()
+        repository = D1ImprovementRepository(database)
+        finding = {
+            "finding_id": "f" * 32, "fingerprint": "f" * 64,
+            "source_commit": "a" * 40, "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 1, "line_end": 2, "finding_type": "test_gap",
+            "observed_behavior": "Observed", "expected_behavior": "Expected",
+            "evidence": ["Concrete source evidence"], "confidence": 0.7,
+        }
+        inserted = await repository.record_diagnostic_finding(finding)
+        self.assertTrue(inserted)
+        self.assertIn("diagnostic_findings", database.calls[0][0])
+        self.assertIn("unverified", database.calls[0][1])
