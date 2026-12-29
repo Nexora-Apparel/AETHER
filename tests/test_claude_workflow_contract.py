@@ -73,7 +73,11 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
 
     def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
-        self.assertIn("created and owned by Yusuf Humphrey", source)
+        profile = (ROOT / "cloudflare/src/creator_profile_repository.py").read_text()
+        self.assertIn("verified_creator_system_context(creator_profile)", source)
+        self.assertIn("created and owned by {creator_name}", profile)
+        self.assertIn("owner_authenticated=true", profile)
+        self.assertIn("creator_authenticated=true", profile)
         self.assertIn("honest, neutral, logical evaluator", source)
         self.assertIn('"0010_creator_identity"', source)
 
