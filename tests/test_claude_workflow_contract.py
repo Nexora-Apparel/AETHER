@@ -82,7 +82,7 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         workspace = (ROOT / "cloudflare/src/self_improvement.py").read_text()
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("github_http_", workspace)
-        self.assertIn("github_http_(\\\\d{3})", worker)
+        self.assertIn("github_http_(\\d{3})", worker)
         self.assertIn("GitHub API {status_code}", worker)
         self.assertIn("GitHub inspection temporarily unavailable:", script)
         self.assertIn("repository_inspection.reason", script)
