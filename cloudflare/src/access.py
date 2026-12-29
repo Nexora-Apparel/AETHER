@@ -90,9 +90,9 @@ def owner_key(email: str) -> str:
 _JWKS_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-async def _load_jwks(issuer: str) -> dict[str, Any]:
+async def _load_jwks(issuer: str, *, force_refresh: bool = False) -> dict[str, Any]:
     cached = _JWKS_CACHE.get(issuer)
-    if cached and cached[0] > time.time():
+    if not force_refresh and cached and cached[0] > time.time():
         return cached[1]
 
     from js import fetch
@@ -144,7 +144,13 @@ async def verify_access_jwt(
         None,
     )
     if jwk is None:
-        raise AccessIdentityError("Access signing key was not found")
+        # Refresh once: Access may rotate keys while an isolate has cached JWKS.
+        jwks = await _load_jwks(issuer, force_refresh=True)
+        jwk = next((item for item in jwks["keys"] if isinstance(item, dict)
+                    and item.get("kid") == header["kid"] and item.get("kty") == "RSA"
+                    and item.get("use", "sig") == "sig"), None)
+    if jwk is None:
+        raise AccessIdentityError("Access signing key was not found after JWKS refresh")
 
     from js import Object, Uint8Array, crypto
     from pyodide.ffi import to_js
@@ -164,12 +170,12 @@ async def verify_access_jwt(
     for index, value in enumerate(signing_input):
         message_bytes[index] = value
 
-    valid = await crypto.subtle.verify(
-        "RSASSA-PKCS1-v1_5",
-        public_key,
-        signature_bytes,
-        message_bytes,
-    )
+    try:
+        valid = await crypto.subtle.verify(
+            "RSASSA-PKCS1-v1_5", public_key, signature_bytes, message_bytes,
+        )
+    except Exception:
+        raise AccessIdentityError("Access assertion signature verification failed") from None
     if not bool(valid):
         raise AccessIdentityError("Access assertion signature is invalid")
 

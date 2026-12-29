@@ -12,12 +12,12 @@
 
 ## GitHub credential
 
-Set the Cloudflare Worker secret named GITHUB_TOKEN only if unattended PR creation is wanted. Use a fine-grained GitHub personal access token restricted to Nexora-Apparel/AETHER with:
+Set the Cloudflare Worker secret named `AETHER-Cloudflare-GitHub` for scheduled credential verification and unattended PR creation. Use a fine-grained GitHub personal access token restricted to Nexora-Apparel/AETHER with:
 - Contents: Read and write
 - Pull requests: Read and write
 - Metadata: Read-only (mandatory)
 
-No Actions write permission, administration permission, workflow permission, or repository permission-management scope is needed. Store it with wrangler secret put GITHUB_TOKEN from the cloudflare/ directory, or add it as a Worker secret in Cloudflare. Never place it in [vars], source control, logs, or chat.
+No Actions write permission, administration permission, workflow permission, or repository permission-management scope is needed. Store it as the `AETHER-Cloudflare-GitHub` Worker secret in Cloudflare. Never place it in `[vars]`, source control, logs, or chat.
 
 Without this secret, the scheduled improvement cycle stops after its SQL preflight and consumes zero AI Neurons. Ordinary chat and task execution do not require this secret; code-inspection requests explicitly report that source was not inspected when the secret is missing or GitHub read access fails.
 
