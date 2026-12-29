@@ -137,7 +137,14 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
         exec(compile(ast.Module(body=nodes, type_ignores=[]), "<inspection-helpers>", "exec"), namespace)
         refusal = ("I cannot inspect my own source code because the system prevents direct access "
                    "for security reasons.")
+        original_platform_refusal = (
+            "I don't have direct access to inspect my own source code. "
+            "The system I run on is designed to prevent such access for security and integrity reasons."
+        )
+        no_direct_access_refusal = "I don't have access to inspect the repository."
         self.assertTrue(namespace["_is_source_inspection_refusal"](refusal))
+        self.assertTrue(namespace["_is_source_inspection_refusal"](original_platform_refusal))
+        self.assertTrue(namespace["_is_source_inspection_refusal"](no_direct_access_refusal))
         files = [{"path": "cloudflare/src/main.py",
                   "content": "async def assistant_context():\n    return {\n        'owner_authenticated': True\n    }"}]
         report = namespace["_build_repository_inspection_fallback"](files)
