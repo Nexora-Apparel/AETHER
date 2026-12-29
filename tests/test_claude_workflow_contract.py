@@ -97,7 +97,7 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn('status_code, separator, reason = diagnostic.partition(":")', source)
         self.assertIn('repository_inspection_failure = f"GitHub API {status_code} {detail}"', source)
         self.assertIn('"401": "Bad Credentials"', source)
-        self.assertIn('"403": "Missing Repo Scope or Permission"', source)
+        self.assertIn('label = "Missing Repo Scope or Permission"', source)
         self.assertIn('"404": "Repository or requested source path not found"', source)
         self.assertIn('"429": "Rate Limited"', source)
         self.assertIn('GitHub inspection failed before a safe HTTP diagnostic was available.', source)
