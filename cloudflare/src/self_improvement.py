@@ -233,7 +233,7 @@ class GitHubWorkspace:
                  if item.get("type") == "blob" and item.get("path","").endswith((".py",".md",".sql"))]
         return {"default_branch": metadata["default_branch"], "paths": paths[:300]}
 
-    async def inspect_repository_sources(self, max_files: int = 6) -> dict[str, Any]:
+    async def inspect_repository_sources(self, max_files: int = 4) -> dict[str, Any]:
         """Read a bounded set of first-party source files for an authenticated chat inspection."""
         inventory = await self.inspect_repository()
         preferred = [
@@ -245,7 +245,7 @@ class GitHubWorkspace:
             "docs/SELF_IMPROVEMENT_ENGINE.md",
         ]
         available = set(inventory.get("paths", []))
-        selected = [path for path in preferred if path in available][:max(1, min(max_files, 6))]
+        selected = [path for path in preferred if path in available][:max(1, min(max_files, 4))]
         sources = []
         total_chars = 0
         for path in selected:
@@ -258,10 +258,10 @@ class GitHubWorkspace:
                 source = base64.b64decode(record.get("content", "")).decode("utf-8")
             except Exception:
                 continue
-            remaining = 36000 - total_chars
+            remaining = 18000 - total_chars
             if remaining <= 0:
                 break
-            source = source[:min(10000, remaining)]
+            source = source[:min(6000, remaining)]
             sources.append({"path": path, "content": source})
             total_chars += len(source)
         return {
