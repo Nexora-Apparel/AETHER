@@ -473,37 +473,63 @@ class GitHubWorkspace:
                 observed += 1
         return {"observed": observed, "skipped": skipped}
 
-    async def create_improvement_pr(self, path: str, content: str, rationale: str) -> dict:
+    async def create_improvement_pr(self, path: str, content: str, rationale: str,
+                                    regression_test: dict[str, str] | None = None,
+                                    expected_base_sha: str | None = None) -> dict:
         if not validate_patch_path(path):
             raise ValueError("patch path is outside the self-improvement allowlist")
+        if not isinstance(regression_test, dict):
+            raise ValueError("behavioral proposals require a regression test file")
+        test_path, test_content = regression_test.get("path"), regression_test.get("content")
+        if (not isinstance(test_path, str) or not test_path.startswith(("tests/", "backend/tests/"))
+                or not validate_patch_path(test_path) or not test_path.endswith(".py")
+                or not isinstance(test_content, str) or not test_content.strip()
+                or len(test_content) > 24000):
+            raise ValueError("regression test proposal is invalid")
+        if not isinstance(content, str) or not content.strip() or len(content) > 48000:
+            raise ValueError("source proposal is invalid")
         repo = self.repository
         metadata = await self.request("GET", f"/repos/{repo}")
         base = metadata["default_branch"]
         ref = await self.request("GET", f"/repos/{repo}/git/ref/heads/{base}")
         base_sha = ref["object"]["sha"]
+        if expected_base_sha and base_sha != expected_base_sha:
+            raise RuntimeError("proposal_source_commit_stale")
+        open_prs = await self.request("GET", f"/repos/{repo}/pulls?state=open&per_page=100")
+        for existing_pr in open_prs if isinstance(open_prs, list) else []:
+            existing_head = existing_pr.get("head", {}).get("ref", "")
+            existing_body = existing_pr.get("body", "") or ""
+            if (existing_head.startswith(BRANCH_PREFIX)
+                    and f"Target path: {path}" in existing_body
+                    and f"Regression test: {test_path}" in existing_body):
+                return {"branch": existing_head, "number": int(existing_pr["number"]),
+                        "url": existing_pr.get("html_url", ""), "duplicate": True}
         branch = BRANCH_PREFIX + utc_now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
         await self.request("POST", f"/repos/{repo}/git/refs",
                            {"ref":"refs/heads/"+branch,"sha":base_sha})
-        try:
-            existing = await self.request("GET", f"/repos/{repo}/contents/{path}?ref={branch}")
-            file_sha = existing.get("sha")
-        except Exception:
-            file_sha = None
-        body = {"message":"AETHER: propose measured self-improvement",
-                "content":base64.b64encode(content.encode()).decode(),
-                "branch":branch}
-        if file_sha:
-            body["sha"] = file_sha
-        await self.request("PUT", f"/repos/{repo}/contents/{path}", body)
+        for target_path, target_content in ((path, content), (test_path, test_content)):
+            try:
+                existing = await self.request("GET", f"/repos/{repo}/contents/{target_path}?ref={branch}")
+                file_sha = existing.get("sha")
+            except Exception:
+                file_sha = None
+            body = {"message":"AETHER: propose measured self-improvement",
+                    "content":base64.b64encode(target_content.encode()).decode(),
+                    "branch":branch}
+            if file_sha:
+                body["sha"] = file_sha
+            await self.request("PUT", f"/repos/{repo}/contents/{target_path}", body)
         pr = await self.request("POST", f"/repos/{repo}/pulls", {
             "title":"AETHER self-improvement proposal",
             "head":branch,"base":base,
-            "body":("## Automated improvement proposal\n\n"+rationale[:3000]+
-                    "\n\n- Generated on an isolated agent branch.\n"
+            "body":("## Automated improvement proposal\n\n"+rationale[:2500]+
+                    f"\n\nTarget path: {path}\nRegression test: {test_path}\n"
+                    f"Source base commit: {base_sha}\n"
+                    "\n- Generated on an isolated agent branch.\n"
                     "- CI must pass before review.\n"
                     "- This PR will not be merged or deployed automatically.\n"
                     "- Protected paths and permissions are outside the agent write allowlist.")})
-        return {"branch":branch,"number":int(pr["number"]),"url":pr["html_url"]}
+        return {"branch":branch,"number":int(pr["number"]),"url":pr["html_url"],"duplicate":False}
 
 
 def _parse_workers_ai_proposal(response: Any) -> dict[str, Any]:
