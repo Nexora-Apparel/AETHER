@@ -1350,7 +1350,14 @@ class Default(WorkerEntrypoint):
                         error_code="ai_binding_unavailable"
                     )
                     return
+                workspace = GitHubWorkspace(github_token)
+                ci_feedback = await workspace.collect_ci_observations(improvements)
+                await improvements.audit(
+                    run_id, "ci_feedback", "completed",
+                    f"Observed {ci_feedback['observed']} completed candidate CI runs; skipped {ci_feedback['skipped']} pending or previously recorded runs."
+                )
                 evaluation = await engine.evaluate()
+                evaluation["ci_feedback"] = ci_feedback
                 proposal = await engine.research_and_propose(
                     ai_binding, github_token, evaluation
                 )
