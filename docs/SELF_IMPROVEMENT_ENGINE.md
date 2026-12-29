@@ -47,3 +47,4 @@ Repository CI validates the generated PR using the existing unit-test workflow. 
 - Diagnostic findings are persisted in the D1 evidence ledger with a source commit, file and line range, observed/expected behavior, supporting evidence, confidence, and a stable fingerprint. Duplicate findings are suppressed.
 - Model-generated findings are always stored as `unverified`; model confidence cannot promote a claim to verified. Verification requires independent evidence and review.
 - Migration `0014_diagnostic_evidence` is required by the scheduler preflight, so the engine will not run against a partially migrated schema.
+- The public health check now requires migration `0014_diagnostic_evidence` and reports that latest applied schema version, rather than reporting the older self-improvement migration.
