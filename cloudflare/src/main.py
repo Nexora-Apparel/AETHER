@@ -482,7 +482,7 @@ def _is_source_inspection_refusal(answer: str) -> bool:
     return bool(__import__("re").search(pattern, str(answer or ""), __import__("re").IGNORECASE))
 
 
-def _build_repository_inspection_fallback(source_files: list[dict[str, Any]]) -> str:
+def _build_repository_inspection_fallback(source_files: list[dict]) -> str:
     sections = []
     for file in source_files:
         path = str(file.get("path") or "unknown source path")
@@ -573,7 +573,7 @@ async def chat(
             }
         ]
         repository_inspection_requested = is_repository_inspection_request(payload.message)
-        repository_inspection_files: list[dict[str, Any]] = []
+        repository_inspection_files: list[dict] = []
         repository_inspection_failure = "GitHub did not return readable source excerpts."
         if repository_inspection_requested:
             inspection_context = "Repository inspection was requested, but no source was inspected."
