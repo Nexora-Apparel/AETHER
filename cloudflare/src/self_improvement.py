@@ -6,7 +6,9 @@ PR creation; this module intentionally has no merge, deployment or permission AP
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import math
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -134,6 +136,56 @@ def evaluate_ci_gate(candidate: dict[str, Any], baseline: dict[str, Any] | None,
     }
 
 
+def normalize_diagnostic_finding(finding: Any, source_commit: str,
+                               expected_path: str) -> dict[str, Any]:
+    """Validate model-reported evidence; model claims can never self-promote to verified."""
+    if not isinstance(finding, dict):
+        raise ValueError("diagnostic_finding_invalid")
+    if not isinstance(source_commit, str) or not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("diagnostic_source_commit_invalid")
+    if finding.get("source_commit") != source_commit:
+        raise ValueError("diagnostic_source_commit_mismatch")
+    if finding.get("file_path") != expected_path or not validate_patch_path(expected_path):
+        raise ValueError("diagnostic_file_path_mismatch")
+    start_line, end_line = finding.get("line_start"), finding.get("line_end")
+    if (isinstance(start_line, bool) or not isinstance(start_line, int) or start_line < 1
+            or isinstance(end_line, bool) or not isinstance(end_line, int)
+            or end_line < start_line or end_line - start_line > 80):
+        raise ValueError("diagnostic_line_range_invalid")
+    kind = finding.get("finding_type")
+    if kind not in {"suspected_defect", "reliability_risk", "test_gap"}:
+        raise ValueError("diagnostic_finding_type_invalid")
+    observed = finding.get("observed_behavior")
+    expected = finding.get("expected_behavior")
+    if (not isinstance(observed, str) or not observed.strip() or len(observed) > 1000
+            or not isinstance(expected, str) or not expected.strip() or len(expected) > 1000):
+        raise ValueError("diagnostic_behavior_evidence_missing")
+    evidence = finding.get("evidence")
+    if (not isinstance(evidence, list) or not 1 <= len(evidence) <= 6
+            or any(not isinstance(item, str) or not item.strip() or len(item) > 600 for item in evidence)):
+        raise ValueError("diagnostic_supporting_evidence_invalid")
+    confidence = finding.get("confidence")
+    if (isinstance(confidence, bool) or not isinstance(confidence, (int, float))
+            or not math.isfinite(float(confidence)) or not 0.0 <= float(confidence) <= 0.99):
+        raise ValueError("diagnostic_confidence_invalid")
+    normalized = {
+        "source_commit": source_commit,
+        "file_path": expected_path,
+        "line_start": start_line,
+        "line_end": end_line,
+        "finding_type": kind,
+        "observed_behavior": observed.strip()[:1000],
+        "expected_behavior": expected.strip()[:1000],
+        "evidence": [item.strip()[:600] for item in evidence],
+        "confidence": round(float(confidence), 4),
+        "status": "unverified",
+    }
+    canonical = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+    normalized["fingerprint"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    normalized["finding_id"] = normalized["fingerprint"][:32]
+    return normalized
+
+
 def validate_patch_path(path: str) -> bool:
     if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
         return False
@@ -162,7 +214,12 @@ class D1ImprovementRepository:
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0013_self_improvement_ci_feedback",),
         )
-        return engine_migration is not None and ci_feedback_migration is not None
+        diagnostic_migration = await self.db.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0014_diagnostic_evidence",),
+        )
+        return (engine_migration is not None and ci_feedback_migration is not None
+                and diagnostic_migration is not None)
 
     async def scheduler_due(self, now: datetime | None = None) -> bool:
         stamp = (now or utc_now()).astimezone(timezone.utc).isoformat()
@@ -269,6 +326,47 @@ class D1ImprovementRepository:
                 "confidence": max(0.0, min(0.99, float(row.get("confidence", 0.0)))),
                 "updated_at": str(row.get("updated_at", ""))[:40],
             }
+            for row in rows
+        ]
+
+    async def record_diagnostic_finding(self, finding: dict[str, Any]) -> bool:
+        """Persist a validated, deduplicated finding as unverified evidence."""
+        result = await self.db.execute(
+            """INSERT OR IGNORE INTO diagnostic_findings
+               (finding_id,fingerprint,source_commit,file_path,line_start,line_end,
+                finding_type,observed_behavior,expected_behavior,evidence_json,
+                confidence,status,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                finding["finding_id"], finding["fingerprint"], finding["source_commit"],
+                finding["file_path"], finding["line_start"], finding["line_end"],
+                finding["finding_type"], finding["observed_behavior"],
+                finding["expected_behavior"], json.dumps(finding["evidence"]),
+                finding["confidence"], "unverified", utc_now().isoformat(), utc_now().isoformat(),
+            ),
+        )
+        meta = result.get("meta", {}) if isinstance(result, dict) else {}
+        inserted = int(meta.get("changes", 0)) == 1
+        if inserted:
+            await self.audit(None, "diagnostic_finding", "unverified",
+                             f"{finding['finding_type']} at {finding['file_path']}:{finding['line_start']}-{finding['line_end']}")
+        return inserted
+
+    async def recent_diagnostic_findings(self, limit: int = 8) -> list[dict[str, Any]]:
+        bounded_limit = max(1, min(int(limit), 12))
+        rows = await self.db.fetch_all(
+            """SELECT source_commit,file_path,line_start,line_end,finding_type,
+                      observed_behavior,expected_behavior,confidence,status
+               FROM diagnostic_findings
+               WHERE status IN ('unverified','verified')
+               ORDER BY created_at DESC LIMIT ?""",
+            (bounded_limit,),
+        )
+        return [
+            {key: row.get(key) for key in (
+                "source_commit","file_path","line_start","line_end","finding_type",
+                "observed_behavior","expected_behavior","confidence","status"
+            )}
             for row in rows
         ]
 
