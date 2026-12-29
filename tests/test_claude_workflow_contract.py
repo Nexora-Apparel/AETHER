@@ -83,6 +83,7 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("github_http_", workspace)
         self.assertIn("github_http_(\\d{3})", worker)
+        self.assertIn("Missing Repo Scope or Permission", worker)
         self.assertIn("GitHub API {status_code}", worker)
         self.assertIn("GitHub inspection temporarily unavailable:", script)
         self.assertIn("repository_inspection.reason", script)
@@ -93,7 +94,9 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn("const sourceFiles = inspection", script)
         self.assertIn("Your previous answer incorrectly refused source inspection.", script)
         self.assertIn("if (sourceFiles.length && refusalPattern.test(answer))", script)
-        self.assertIn("selected model refused to analyze them after a corrective retry", script)
+        self.assertIn("buildRepositoryInspectionFallback(sourceFiles)", script)
+        self.assertIn("function buildRepositoryInspectionFallback(sourceFiles)", script)
+        self.assertNotIn("selected model refused to analyze them after a corrective retry", script)
 
     def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
