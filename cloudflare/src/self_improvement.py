@@ -499,7 +499,9 @@ class GitHubWorkspace:
             raise RuntimeError("proposal_source_commit_stale")
         open_prs = await self.request("GET", f"/repos/{repo}/pulls?state=open&per_page=100")
         for existing_pr in open_prs if isinstance(open_prs, list) else []:
-            existing_head = existing_pr.get("head", {}).get("ref", "")
+            if not isinstance(existing_pr, dict):
+                continue
+            existing_head = (existing_pr.get("head") or {}).get("ref", "")
             existing_body = existing_pr.get("body", "") or ""
             if (existing_head.startswith(BRANCH_PREFIX)
                     and f"Target path: {path}" in existing_body
@@ -687,6 +689,8 @@ class SelfImprovementEngine:
         proposed_tests = set(re.findall(r"^\s*def (test_[A-Za-z0-9_]+)\(", test_content, re.MULTILINE))
         if not existing_tests.issubset(proposed_tests):
             raise RuntimeError("model_patch_existing_tests_removed")
+        if not proposed_tests.difference(existing_tests):
+            raise RuntimeError("model_patch_regression_test_missing")
         if candidate == source:
             return {"changed":False,"rationale":"Candidate source was identical to the inspected revision"}
         if not isinstance(rationale,str) or not rationale.strip():
