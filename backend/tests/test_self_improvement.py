@@ -5,7 +5,19 @@ from cloudflare.src.self_improvement import (
     evaluate_performance,
     validate_patch_path,
     evaluate_ci_gate,
+    is_repository_inspection_request,
 )
+
+
+class RepositoryInspectionIntentTests(unittest.TestCase):
+    def test_detects_direct_self_inspection_requests(self):
+        self.assertTrue(is_repository_inspection_request("Inspect your own source code"))
+        self.assertTrue(is_repository_inspection_request("Audit AETHER's repository"))
+        self.assertTrue(is_repository_inspection_request("Review the codebase"))
+
+    def test_ignores_unrelated_messages(self):
+        self.assertFalse(is_repository_inspection_request("Explain how JWT authentication works"))
+        self.assertFalse(is_repository_inspection_request("What can you do?"))
 
 
 class SelfImprovementEvaluatorTests(unittest.TestCase):
