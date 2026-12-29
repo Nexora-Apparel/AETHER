@@ -61,19 +61,23 @@ async def health():
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0013_self_improvement_ci_feedback",),
         )
+        diagnostic_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0014_diagnostic_evidence",),
+        )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
     if (workflow_migration is None or creator_migration is None
             or openrouter_migration is None or improvement_migration is None
-            or ci_feedback_migration is None):
+            or ci_feedback_migration is None or diagnostic_migration is None):
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": improvement_migration["version"],
+        "schema": diagnostic_migration["version"],
     }
 
 
