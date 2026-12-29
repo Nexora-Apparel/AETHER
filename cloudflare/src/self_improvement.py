@@ -44,11 +44,11 @@ def evaluate_ci_gate(candidate: dict[str, Any], baseline: dict[str, Any] | None)
     baseline_done = bool(baseline and baseline.get("status") == "completed")
     candidate_passed = candidate_done and candidate.get("conclusion") == "success"
     baseline_passed = baseline_done and baseline.get("conclusion") == "success"
-    if not candidate_done or not baseline_done:
+    if not candidate_done:
         status = "pending"
     elif not candidate_passed:
         status = "rejected"
-    elif not baseline_passed:
+    elif not baseline_done or not baseline_passed:
         status = "inconclusive"
     else:
         status = "eligible_for_human_review"
