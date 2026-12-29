@@ -123,3 +123,45 @@ class CIGateTests(unittest.TestCase):
         candidate = {"id": 22, "workflow_id": 7, "status": "in_progress", "conclusion": None}
         baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
         self.assertEqual(evaluate_ci_gate(candidate, baseline)["status"], "pending")
+
+
+class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_completed_candidate_ci_is_persisted_once_against_main_baseline(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+        async def transport(method, path, body):
+            calls.append(path)
+            if path.endswith("/pulls?state=open&per_page=20"):
+                return [{"number": 41, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"}}]
+            if "?branch=main" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                ]}
+            if "?head_sha=candidate-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                ]}
+            raise AssertionError(f"Unexpected GitHub path: {path}")
+
+        class FakeRepository:
+            def __init__(self):
+                self.seen = set()
+                self.observations = []
+            async def has_ci_observation(self, run_id):
+                return str(run_id) in self.seen
+            async def record_ci_observation(self, **kwargs):
+                self.seen.add(str(kwargs["run_id"]))
+                self.observations.append(kwargs)
+                return True
+
+        repository = FakeRepository()
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        first = await workspace.collect_ci_observations(repository)
+        second = await workspace.collect_ci_observations(repository)
+
+        self.assertEqual(first["observed"], 1)
+        self.assertEqual(second["observed"], 0)
+        self.assertEqual(len(repository.observations), 1)
+        self.assertEqual(repository.observations[0]["outcome"], "success")
+        self.assertEqual(repository.observations[0]["baseline_run_id"], 10)
