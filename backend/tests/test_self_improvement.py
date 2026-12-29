@@ -308,6 +308,25 @@ class DiagnosticEvidenceLedgerTests(unittest.IsolatedAsyncioTestCase):
                 payload, "b" * 40, "cloudflare/src/self_improvement.py"
             )
 
+    async def test_diagnostic_finding_rejects_credential_like_evidence(self):
+        from cloudflare.src.self_improvement import normalize_diagnostic_finding
+
+        payload = {
+            "source_commit": "a" * 40,
+            "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 1,
+            "line_end": 1,
+            "finding_type": "suspected_defect",
+            "observed_behavior": "Observed behavior",
+            "expected_behavior": "Expected behavior",
+            "evidence": ["Authorization header contained Bearer abcdefghijklmnop"],
+            "confidence": 0.5,
+        }
+        with self.assertRaises(ValueError):
+            normalize_diagnostic_finding(
+                payload, "a" * 40, "cloudflare/src/self_improvement.py"
+            )
+
     async def test_diagnostic_finding_requires_concrete_evidence(self):
         from cloudflare.src.self_improvement import normalize_diagnostic_finding
 
