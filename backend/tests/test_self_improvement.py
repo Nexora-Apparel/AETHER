@@ -4,6 +4,7 @@ from cloudflare.src.self_improvement import (
     evaluate_improvement,
     evaluate_performance,
     validate_patch_path,
+    evaluate_ci_gate,
 )
 
 
@@ -94,3 +95,31 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 ".github/workflows/deploy.yml", "unsafe", "must be rejected"
             )
         self.assertEqual(calls, [])
+
+
+class CIGateTests(unittest.TestCase):
+    def test_candidate_ci_requires_same_workflow_main_baseline(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        result = evaluate_ci_gate(candidate, baseline)
+        self.assertEqual(result["status"], "eligible_for_human_review")
+        self.assertTrue(result["accepted"])
+        self.assertEqual(result["baseline_run_id"], 11)
+
+    def test_failed_candidate_is_rejected(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "failure"}
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        result = evaluate_ci_gate(candidate, baseline)
+        self.assertEqual(result["status"], "rejected")
+        self.assertFalse(result["accepted"])
+
+    def test_missing_or_failed_baseline_is_inconclusive(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        self.assertEqual(evaluate_ci_gate(candidate, None)["status"], "inconclusive")
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "failure"}
+        self.assertEqual(evaluate_ci_gate(candidate, baseline)["status"], "inconclusive")
+
+    def test_pending_candidate_is_not_accepted(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "in_progress", "conclusion": None}
+        baseline = {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        self.assertEqual(evaluate_ci_gate(candidate, baseline)["status"], "pending")
