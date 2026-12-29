@@ -65,12 +65,14 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn("identity.creator_authenticated === true", script)
         self.assertIn("TRUSTED SERVER IDENTITY", script)
         self.assertIn("repository_inspection", script)
-        self.assertIn("You are AETHER, an autonomous AI system created and owned by Yusuf Humphrey", script)
+        self.assertIn("You are AETHER, an autonomous AI system.", script)
         self.assertIn("honest, neutral, logical evaluator", script)
         self.assertIn("ACCESS_OWNER_EMAIL", source)
         self.assertIn('"github_pull_request_review": False', source)
         self.assertIn('"goals_catalog_file_write": False', source)
-        self.assertIn("GitHub pull-request review is not connected", script)
+        self.assertIn("This does not grant access to agent branches, repository writes, pull-request review, merging or deployment.", script)
+        self.assertIn("is_repository_inspection_request", source)
+        self.assertIn('"repository_inspection": repository_inspection', source)
         self.assertIn("goal_progress_read_update", source)
 
     def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
