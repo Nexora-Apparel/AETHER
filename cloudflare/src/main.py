@@ -1039,16 +1039,20 @@ async def assistant_context(
                     match = __import__("re").fullmatch(r"github_http_(\d{3}):(.{1,180})", safe_error)
                     if match:
                         status_code, reason = match.groups()
-                        labels = {
-                            "401": "Bad Credentials",
-                            "403": "Forbidden — check repository permissions or rate limits",
-                            "404": "Repository or requested source path not found",
-                            "429": "Rate Limited",
-                            "500": "GitHub Server Error",
-                            "502": "GitHub Gateway Error",
-                            "503": "GitHub Temporarily Unavailable",
-                        }
-                        detail = labels.get(status_code, "GitHub API request failed")
+                        if status_code == "403" and "rate limit" in reason.casefold():
+                            label = "Rate Limited"
+                        elif status_code == "403":
+                            label = "Missing Repo Scope or Permission"
+                        else:
+                            label = {
+                                "401": "Bad Credentials",
+                                "404": "Repository or requested source path not found",
+                                "429": "Rate Limited",
+                                "500": "GitHub Server Error",
+                                "502": "GitHub Gateway Error",
+                                "503": "GitHub Temporarily Unavailable",
+                            }.get(status_code, "GitHub API request failed")
+                        detail = label
                         if reason and reason.casefold() not in {"not found", "bad credentials"}:
                             detail += f": {reason}"
                         safe_reason = f"GitHub API {status_code} {detail}"
