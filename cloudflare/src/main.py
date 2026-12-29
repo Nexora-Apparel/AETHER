@@ -1519,9 +1519,9 @@ class Default(WorkerEntrypoint):
                 safe_error = str(exc)
                 if isinstance(github_token, str) and github_token:
                     safe_error = safe_error.replace(github_token, "[redacted-token]")
-                safe_error = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", safe_error)
+                safe_error = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", safe_error)
                 safe_error = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", safe_error)
-                safe_error = re.sub(r"[\\r\\n\\t]+", " ", safe_error).strip()[:180]
+                safe_error = re.sub(r"[\r\n\t]+", " ", safe_error).strip()[:180]
                 await improvements.audit(
                     None, "github_credential", "failed",
                     "Dedicated credential verification failed: " + safe_error
