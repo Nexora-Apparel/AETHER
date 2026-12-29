@@ -63,6 +63,8 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 return {"default_branch": "main"}
             if method == "GET" and path == "/repos/Nexora-Apparel/AETHER/git/ref/heads/main":
                 return {"object": {"sha": "base-sha"}}
+            if method == "GET" and path == "/repos/Nexora-Apparel/AETHER/pulls?state=open&per_page=100":
+                return []
             if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/git/refs":
                 return {"ref": body["ref"]}
             if method == "GET" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
@@ -75,7 +77,8 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
         workspace = GitHubWorkspace("test-token-never-logged", transport=transport)
         result = await workspace.create_improvement_pr(
-            "cloudflare/src/example.py", "VALUE = 2\n", "Correct a measured edge case."
+            "cloudflare/src/example.py", "VALUE = 2\n", "Correct a measured edge case.",
+            regression_test={"path":"backend/tests/test_self_improvement.py","content":"def test_value():\n    assert VALUE == 2\n"},
         )
 
         self.assertEqual(result["number"], 123)
@@ -83,9 +86,12 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["url"], "https://github.com/Nexora-Apparel/AETHER/pull/123")
         ref_call = next(call for call in calls if call[1].endswith("/git/refs"))
         self.assertEqual(ref_call[2]["ref"], "refs/heads/" + result["branch"])
-        put_call = next(call for call in calls if call[0] == "PUT")
-        self.assertEqual(put_call[2]["branch"], result["branch"])
-        self.assertEqual(put_call[2]["sha"], "existing-file-sha")
+        put_calls = [call for call in calls if call[0] == "PUT"]
+        self.assertEqual(len(put_calls), 2)
+        self.assertEqual({call[1].rsplit("/", 1)[-1] for call in put_calls},
+                         {"example.py", "test_self_improvement.py"})
+        self.assertTrue(all(call[2]["branch"] == result["branch"] for call in put_calls))
+        self.assertTrue(all(call[2]["sha"] == "existing-file-sha" for call in put_calls))
         pr_call = next(call for call in calls if call[1].endswith("/pulls"))
         self.assertEqual(pr_call[2]["head"], result["branch"])
         self.assertEqual(pr_call[2]["base"], "main")
@@ -180,10 +186,12 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
         async def transport(method, path, body):
             calls.append(path)
             if path.endswith("/pulls?state=open&per_page=20"):
-                return [{"number": 41, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"}}]
+                return [{"number": 41, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"},
+                     "base": {"sha": "main-base-sha"}}]
             if "?branch=main" in path:
                 return {"workflow_runs": [
-                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_sha": "main-base-sha"}
                 ]}
             if "?head_sha=candidate-sha" in path:
                 return {"workflow_runs": [
