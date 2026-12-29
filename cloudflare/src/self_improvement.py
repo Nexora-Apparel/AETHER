@@ -154,7 +154,7 @@ def apply_unified_hunks(source: str, patch_text: str) -> str:
         old_start = int(match.group(1))
         old_count = int(match.group(2) or 1)
         new_count = int(match.group(4) or 1)
-        target_index = max(0, old_start - 1)
+        target_index = old_start if old_count == 0 else max(0, old_start - 1)
         if target_index < source_cursor or target_index > len(source_lines):
             raise ValueError("patch_hunk_position_invalid")
         output.extend(source_lines[source_cursor:target_index])
