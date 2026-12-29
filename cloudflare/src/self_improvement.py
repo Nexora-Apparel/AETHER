@@ -597,6 +597,16 @@ class SelfImprovementEngine:
             raise RuntimeError("research_source_unreadable") from None
         if len(source) > 48000:
             raise RuntimeError("research_source_exceeds_limit")
+        test_path = "backend/tests/test_self_improvement.py"
+        test_record = await workspace.request(
+            "GET", f"/repos/{REPOSITORY}/contents/{test_path}?ref={source_commit_sha}"
+        )
+        try:
+            existing_test_source = base64.b64decode(test_record["content"]).decode("utf-8")
+        except Exception:
+            raise RuntimeError("research_regression_test_source_unreadable") from None
+        if len(existing_test_source) > 24000:
+            raise RuntimeError("research_regression_test_source_exceeds_limit")
         lessons = await self.repository.recent_lessons()
         prompt = (
             "You are AETHER's code-review and self-improvement evaluator. Inspect the "
@@ -622,6 +632,7 @@ class SelfImprovementEngine:
                     "experience_lessons":lessons,
                     "repository_paths":inventory.get("paths",[])[:100],
                     "source_file":source,
+                    "existing_regression_test_file":existing_test_source,
                 })},
             ],"response_format":{"type":"json_object"},
               "max_tokens":4096,"temperature":0.1},
@@ -635,8 +646,6 @@ class SelfImprovementEngine:
             proposal = _parse_workers_ai_proposal(response)
         except Exception:
             raise RuntimeError("model_proposal_invalid") from None
-        if proposal.get("no_change") is True:
-            return {"changed":False,"rationale":str(proposal.get("rationale","No safe improvement identified"))[:1000]}
         if proposal.get("no_change") is True:
             return {"changed":False,"rationale":str(proposal.get("rationale","No safe improvement identified"))[:1000]}
         files = proposal.get("files")
