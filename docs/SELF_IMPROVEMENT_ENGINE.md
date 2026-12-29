@@ -43,3 +43,7 @@ Repository CI validates the generated PR using the existing unit-test workflow. 
 - Candidate CI is compared with a successful run from the exact base commit of the PR when GitHub provides that SHA. A different main-branch commit is not an acceptable baseline.
 - Test-file writes are limited to conventional Python test modules. Workflow files, deployment configuration, secrets, credentials, and release controls remain excluded.
 - CI eligibility means eligible for human review only. It never authorizes automatic merge or deployment.
+
+- Diagnostic findings are persisted in the D1 evidence ledger with a source commit, file and line range, observed/expected behavior, supporting evidence, confidence, and a stable fingerprint. Duplicate findings are suppressed.
+- Model-generated findings are always stored as `unverified`; model confidence cannot promote a claim to verified. Verification requires independent evidence and review.
+- Migration `0014_diagnostic_evidence` is required by the scheduler preflight, so the engine will not run against a partially migrated schema.
