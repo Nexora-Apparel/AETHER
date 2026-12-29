@@ -474,6 +474,31 @@ class GitHubWorkspace:
         return {"branch":branch,"number":int(pr["number"]),"url":pr["html_url"]}
 
 
+def _parse_workers_ai_proposal(response: Any) -> dict[str, Any]:
+    """Normalize Workers AI's native response envelope and legacy chat-completion shape."""
+    if not isinstance(response, dict):
+        raise ValueError("Workers AI returned an unsupported response type")
+
+    native = response.get("response")
+    if isinstance(native, dict):
+        proposal = native
+    elif isinstance(native, str):
+        proposal = json.loads(native)
+    else:
+        choices = response.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("Workers AI response did not contain generated text")
+        message = choices[0].get("message", {}) if isinstance(choices[0], dict) else {}
+        generated = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(generated, str):
+            raise ValueError("Workers AI chat-completion content was invalid")
+        proposal = json.loads(generated)
+
+    if not isinstance(proposal, dict):
+        raise ValueError("Workers AI proposal must be a JSON object")
+    return proposal
+
+
 class SelfImprovementEngine:
     """SQL-gated, budget-bounded coordinator; no merge/deploy methods exist."""
     def __init__(self, repository: D1ImprovementRepository):
@@ -527,7 +552,8 @@ class SelfImprovementEngine:
                     "repository_paths":inventory.get("paths",[])[:100],
                     "source_file":source,
                 })},
-            ],"max_tokens":4096,"temperature":0.1},
+            ],"response_format":{"type":"json_object"},
+              "max_tokens":4096,"temperature":0.1},
         )
         try:
             from pyodide.ffi import to_py
@@ -535,8 +561,7 @@ class SelfImprovementEngine:
         except (ImportError, TypeError, ValueError):
             pass
         try:
-            content = response["choices"][0]["message"]["content"]
-            proposal = json.loads(content)
+            proposal = _parse_workers_ai_proposal(response)
         except Exception:
             raise RuntimeError("model_proposal_invalid") from None
         if proposal.get("no_change") is True:
