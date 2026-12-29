@@ -91,6 +91,16 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn("repository_inspection.reason", script)
         self.assertIn("Never say you cannot inspect code when excerpts are present.", script)
 
+    def test_chat_repository_inspection_preserves_safe_github_http_diagnostics(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn('match = __import__("re").fullmatch(r"github_http_(\\\\d{3}):(.{1,180})", safe_error)', source)
+        self.assertIn('repository_inspection_failure = f"GitHub API {status_code} {detail}"', source)
+        self.assertIn('"401": "Bad Credentials"', source)
+        self.assertIn('"403": "Missing Repo Scope or Permission"', source)
+        self.assertIn('"404": "Repository or requested source path not found"', source)
+        self.assertIn('"429": "Rate Limited"', source)
+        self.assertIn('GitHub inspection failed before a safe HTTP diagnostic was available.', source)
+
     def test_source_excerpt_refusal_is_retried_and_not_returned_as_access_denial(self):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         self.assertIn("const sourceFiles = inspection", script)
