@@ -77,6 +77,24 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         self.assertIn('"repository_inspection": repository_inspection', source)
         self.assertIn("goal_progress_read_update", source)
 
+    def test_repository_inspection_surfaces_safe_github_diagnostics(self):
+        worker = (ROOT / "cloudflare/src/main.py").read_text()
+        workspace = (ROOT / "cloudflare/src/self_improvement.py").read_text()
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        self.assertIn("github_http_", workspace)
+        self.assertIn("github_http_(\\\\d{3})", worker)
+        self.assertIn("GitHub API {status_code}", worker)
+        self.assertIn("GitHub inspection temporarily unavailable:", script)
+        self.assertIn("repository_inspection.reason", script)
+        self.assertIn("Never say you cannot inspect code when excerpts are present.", script)
+
+    def test_source_excerpt_refusal_is_retried_and_not_returned_as_access_denial(self):
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        self.assertIn("const sourceFiles = inspection", script)
+        self.assertIn("Your previous answer incorrectly refused source inspection.", script)
+        self.assertIn("if (sourceFiles.length && refusalPattern.test(answer))", script)
+        self.assertIn("selected model refused to analyze them after a corrective retry", script)
+
     def test_glm_fallback_uses_the_same_creator_identity_and_reasoning_standard(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
         profile = (ROOT / "cloudflare/src/creator_profile_repository.py").read_text()
