@@ -264,11 +264,11 @@ class GitHubWorkspace:
                 reason = str(payload.get("message") or "GitHub rejected the request")
             except Exception:
                 reason = "GitHub returned a non-JSON error response"
-            headers = response.headers
-            request_id = str(headers.get("x-github-request-id") or "")[:80]
-            rate_resource = str(headers.get("x-ratelimit-resource") or "")[:40]
-            accepted_permissions = str(headers.get("x-accepted-github-permissions") or "")[:120]
-            content_type = str(headers.get("content-type") or "")[:80]
+            headers = getattr(response, "headers", None)
+            request_id = str(headers.get("x-github-request-id") or "")[:80] if headers else ""
+            rate_resource = str(headers.get("x-ratelimit-resource") or "")[:40] if headers else ""
+            accepted_permissions = str(headers.get("x-accepted-github-permissions") or "")[:120] if headers else ""
+            content_type = str(headers.get("content-type") or "")[:80] if headers else ""
             reason = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", reason)
             reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
             if self.token:
