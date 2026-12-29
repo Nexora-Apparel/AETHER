@@ -103,7 +103,7 @@ class ClaudeWorkflowContractTests(unittest.TestCase):
         if not node:
             self.skipTest("Node.js is required to execute the browser-side refusal guard")
         start = script.index("  function buildRepositoryInspectionFallback(sourceFiles) {")
-        end = script.index("\\n  async function requestClaude", start)
+        end = script.index("\n  async function requestClaude", start)
         helpers = script[start:end]
         scenario = helpers + """
 const files = [{path: "cloudflare/src/main.py", content: "async def assistant_context():\\n    return {\\n        'owner_authenticated': True\\n    }"}];
