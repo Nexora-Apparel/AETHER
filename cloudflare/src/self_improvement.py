@@ -18,6 +18,20 @@ ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "docs/", "SESSION_REPORT
 FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
 
 
+def is_repository_inspection_request(message: str) -> bool:
+    """Deterministically detect direct requests to inspect AETHER's own source."""
+    import re
+
+    text = str(message or "").casefold()
+    action = r"(?:inspect|audit|review|examine|read|analyse|analyze)"
+    target = r"(?:code|source(?: code)?|repository|repo|codebase|files)"
+    patterns = (
+        rf"\\b{action}\\b.{{0,100}}\\b{target}\\b",
+        rf"\\b{target}\\b.{{0,100}}\\b{action}\\b",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
