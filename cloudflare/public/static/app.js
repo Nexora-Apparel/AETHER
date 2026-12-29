@@ -703,6 +703,18 @@
       sections.join("\n");
   }
 
+  function isSourceInspectionRefusal(answer) {
+    const refusalPattern = /(?:cannot|can't|unable to|don't|do not)\\s+(?:inspect|access|view|read|analy[sz]e)|(?:don't|do not) have (?:direct )?(?:access|the ability)|(?:do not|don't) (?:have|provide|possess) (?:the )?(?:capability|ability|means)|no access to (?:my|the) (?:source|repository|code)|cannot see (?:my|the) code|(?:infrastructure|environment).{0,100}(?:does not|doesn't|do not).{0,100}(?:provide|allow|permit).{0,100}(?:access|inspect|view|read)/i;
+    return refusalPattern.test(String(answer || ""));
+  }
+
+  function normalizeInspectionAnswer(answer, sourceFiles) {
+    if (sourceFiles.length && isSourceInspectionRefusal(answer)) {
+      return buildRepositoryInspectionFallback(sourceFiles);
+    }
+    return String(answer || "");
+  }
+
   async function requestClaude(messages, context, state) {
     const options = { model: puterModel, tools: AETHER_TOOLS, toolChoice: "auto", parallelToolCalls: false, normalize: true };
     let response = await window.puter.ai.chat(messages, options);
@@ -743,11 +755,8 @@
       const retryMessages = [...messages, { role: "user", content: "Your previous answer incorrectly refused source inspection. The authenticated server supplied actual source excerpts in the system context. Analyze them now. Cite exact file paths, explain concrete code behavior, and do not claim lack of access." }];
       response = await window.puter.ai.chat(retryMessages, options);
       answer = extractPuterText(response).trim();
-      if (refusalPattern.test(answer)) {
-        const paths = sourceFiles.map(file => file.path).join(", ");
-        answer = buildRepositoryInspectionFallback(sourceFiles);
-      }
     }
+    answer = normalizeInspectionAnswer(answer, sourceFiles);
     if (inspection && inspection.status === "unavailable") {
       const reason = String(inspection.reason || "No safe diagnostic was returned.").slice(0, 240);
       answer = "GitHub inspection temporarily unavailable: " + reason + (answer ? "\n\n" + answer : "");
