@@ -219,22 +219,26 @@ class D1ImprovementRepository:
 
 class GitHubWorkspace:
     """Minimal GitHub REST client. Token is memory-only and never logged."""
-    def __init__(self, token: str, repository: str = REPOSITORY, transport: Any = None):
-        if not token or not token.strip():
-            raise ValueError("GitHub token is required")
-        self.token, self.repository, self.transport = token.strip(), repository, transport
+    def __init__(self, token: str | None = None, repository: str = REPOSITORY, transport: Any = None):
+        self.token = token.strip() if isinstance(token, str) and token.strip() else None
+        self.repository, self.transport = repository, transport
 
     async def request(self, method: str, path: str, body: dict | None = None) -> dict:
+        if method.upper() != "GET" and not self.token:
+            raise RuntimeError("github_write_requires_token")
         if self.transport:
             return await self.transport(method, path, body)
         from js import Object, fetch
         from pyodide.ffi import to_js
-        options = {"method": method, "headers": {
-            "Authorization": "Bearer " + self.token,
+        headers = {
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
-            "Content-Type": "application/json",
-        }}
+        }
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        options = {"method": method, "headers": headers}
         if body is not None:
             options["body"] = json.dumps(body)
         response = await fetch("https://api.github.com" + path,
@@ -242,7 +246,7 @@ class GitHubWorkspace:
         # AETHER is a public repository. If a fine-grained PAT is missing read
         # scope, retry safe GETs anonymously instead of making source inspection
         # depend on token permissions. Never retry writes without authorization.
-        if (method.upper() == "GET" and response.status == 403
+        if (self.token and method.upper() == "GET" and response.status == 403
                 and "rate limit" not in str(await response.clone().text()).casefold()):
             public_options = {"method": "GET", "headers": {
                 "Accept": "application/vnd.github+json",
@@ -262,7 +266,8 @@ class GitHubWorkspace:
                 reason = "GitHub rejected the request"
             reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
             reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
-            reason = reason.replace(self.token, "[redacted-token]")
+            if self.token:
+                reason = reason.replace(self.token, "[redacted-token]")
             reason = re.sub(r"[\r\n\t]+", " ", reason).strip()[:180]
             raise RuntimeError("github_http_" + str(response.status) + ":" + reason)
         data = json.loads(raw) if raw else {}

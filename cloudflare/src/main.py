@@ -525,7 +525,6 @@ async def chat(
     ai_binding = getattr(env, "AI", None)
     openrouter_key = getattr(env, "OPENROUTER_API_KEY", None)
     pollinations_key = getattr(env, "POLLINATIONS_API_KEY", None)
-    github_token = getattr(env, "GITHUB_TOKEN", None)
     if not encryption_key:
         raise HTTPException(status_code=503, detail="AETHER encrypted chat storage is not ready")
 
@@ -579,9 +578,10 @@ async def chat(
         repository_inspection_failure = "GitHub did not return readable source excerpts."
         if repository_inspection_requested:
             inspection_context = "Repository inspection was requested, but no source was inspected."
-            if github_token:
+            repository_reader = GitHubWorkspace()
+            if repository_reader:
                 try:
-                    inspection = await GitHubWorkspace(github_token).inspect_repository_sources()
+                    inspection = await repository_reader.inspect_repository_sources()
                     repository_inspection_files = [
                         item for item in inspection.get("files", [])
                         if isinstance(item, dict) and isinstance(item.get("path"), str)
@@ -1103,12 +1103,10 @@ async def assistant_context(
         ]
         repository_inspection = None
         if is_repository_inspection_request(payload.message or ""):
-            github_token = getattr(env, "GITHUB_TOKEN", None)
-            if github_token:
+            repository_reader = GitHubWorkspace()
+            if repository_reader:
                 try:
-                    repository_inspection = await GitHubWorkspace(
-                        github_token
-                    ).inspect_repository_sources()
+                    repository_inspection = await repository_reader.inspect_repository_sources()
                     if not repository_inspection.get("file_count", 0):
                         repository_inspection = {
                             "status": "unavailable",
@@ -1500,9 +1498,9 @@ class Default(WorkerEntrypoint):
             if not await engine.idle_preflight():
                 print("AETHER improvement scheduler idle: not due")
                 return
-            github_token = getattr(runtime_env, "GITHUB_TOKEN", None)
+            github_token = getattr(runtime_env, "AETHER-Cloudflare-GitHub", None)
             if not github_token:
-                print("AETHER improvement scheduler deferred: GITHUB_TOKEN is not bound")
+                print("AETHER improvement scheduler deferred: AETHER-Cloudflare-GitHub is not bound")
                 return
             run_id = await engine.begin_cycle(github_token)
             if not run_id:
