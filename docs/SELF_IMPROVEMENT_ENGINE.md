@@ -32,3 +32,14 @@ No new paid service, model provider, Worker, D1 database, or storage product is 
 ## Validation boundary
 
 Repository CI validates the generated PR using the existing unit-test workflow. The Worker does not run arbitrary shell commands or execute generated code itself. A PR is a proposal, not proof of correctness; CI must pass and the owner must review it before merge.
+
+
+## Diagnostic and proposal evidence guardrails
+
+- The research cycle retrieves recent confidence-ranked lessons from D1 and supplies them to the evaluator. Lessons are historical evidence, not facts: the evaluator must verify them against the pinned source revision.
+- A behavioral proposal must contain both a complete source replacement and a focused regression-test replacement. Both files are committed to the same isolated branch and reviewed in one pull request.
+- The research source is fetched at a specific default-branch commit. Before creating the proposal branch, the workspace confirms that the default branch still points to that commit; stale proposals are rejected.
+- Open self-improvement PRs are checked for the same target and regression-test pair to avoid duplicate proposals.
+- Candidate CI is compared with a successful run from the exact base commit of the PR when GitHub provides that SHA. A different main-branch commit is not an acceptable baseline.
+- Test-file writes are limited to conventional Python test modules. Workflow files, deployment configuration, secrets, credentials, and release controls remain excluded.
+- CI eligibility means eligible for human review only. It never authorizes automatic merge or deployment.
