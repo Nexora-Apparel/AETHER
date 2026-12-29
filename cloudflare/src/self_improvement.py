@@ -621,8 +621,10 @@ class SelfImprovementEngine:
             "Do not change release controls, secrets, permissions, deployment, or billing. "
             "Return ONLY JSON with keys files, rationale, no_change. For a change, files "
             "must contain exactly two complete replacements: cloudflare/src/self_improvement.py "
-            "and backend/tests/test_self_improvement.py. The test replacement must include "
-            "a focused regression test for the proposed behavior. If no defensible improvement "
+            "and backend/tests/test_self_improvement.py. Preserve every existing test in "
+            "the supplied test file and add a focused regression test for the proposed behavior. "
+            "Preserve all existing branch isolation, path allowlists, secret protections, "
+            "CI gates, and human-only release controls. If no defensible improvement "
             "exists, set no_change true and files to an empty list. Never claim tests ran."
         )
         response = await ai_binding.run(
@@ -671,6 +673,20 @@ class SelfImprovementEngine:
         rationale = proposal.get("rationale")
         if len(candidate) > 48000 or len(test_content) > 24000:
             raise RuntimeError("model_patch_content_rejected")
+        required_safety_contract = (
+            'BRANCH_PREFIX = "agent/self-improve-"',
+            "def validate_patch_path(",
+            "async def create_improvement_pr(",
+            "async def collect_ci_observations(",
+            "async def research_and_propose(",
+            "This PR will not be merged or deployed automatically.",
+        )
+        if any(fragment not in candidate for fragment in required_safety_contract):
+            raise RuntimeError("model_patch_safety_contract_rejected")
+        existing_tests = set(re.findall(r"^\\s*def (test_[A-Za-z0-9_]+)\\(", existing_test_source, re.MULTILINE))
+        proposed_tests = set(re.findall(r"^\\s*def (test_[A-Za-z0-9_]+)\\(", test_content, re.MULTILINE))
+        if not existing_tests.issubset(proposed_tests):
+            raise RuntimeError("model_patch_existing_tests_removed")
         if candidate == source:
             return {"changed":False,"rationale":"Candidate source was identical to the inspected revision"}
         if not isinstance(rationale,str) or not rationale.strip():
