@@ -369,3 +369,29 @@ class DiagnosticEvidenceLedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(inserted)
         self.assertIn("diagnostic_findings", database.calls[0][0])
         self.assertIn("unverified", database.calls[0][1])
+
+
+class UnifiedPatchApplicationTests(unittest.TestCase):
+    def test_applies_context_checked_unified_hunks(self):
+        from cloudflare.src.self_improvement import apply_unified_hunks
+
+        source = "alpha = 1\nbeta = 2\n"
+        patch = (
+            "@@ -1,2 +1,2 @@\n"
+            " alpha = 1\n"
+            "-beta = 2\n"
+            "+beta = 3\n"
+        )
+        self.assertEqual(
+            apply_unified_hunks(source, patch),
+            "alpha = 1\nbeta = 3\n",
+        )
+
+    def test_rejects_patch_when_context_does_not_match_pinned_source(self):
+        from cloudflare.src.self_improvement import apply_unified_hunks
+
+        with self.assertRaises(ValueError):
+            apply_unified_hunks(
+                "actual = 1\n",
+                "@@ -1,1 +1,1 @@\n-wrong = 1\n+actual = 2\n",
+            )
