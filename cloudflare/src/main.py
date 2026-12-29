@@ -24,6 +24,7 @@ from intent_parser import parse_user_intent
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
+from self_improvement import D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace
 
 app = FastAPI(
     title="AETHER",
@@ -1300,19 +1301,52 @@ class Default(WorkerEntrypoint):
                 print("AETHER scheduled worker deferred: task result migration is not applied")
                 return
             repository = D1TaskRepository(database)
-            if not await repository.has_runnable_task():
-                print("AETHER scheduled worker idle: no runnable queued task")
+            if await repository.has_runnable_task():
+                # Existing task queue keeps priority and its own bounded daily cap.
+                encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
+                ai_binding = getattr(runtime_env, "AI", None)
+                if not encryption_key or ai_binding is None:
+                    print("AETHER scheduled worker deferred: required task binding unavailable")
+                    return
+                runner = D1TaskRunner(repository, ai_binding, encryption_key)
+                outcome = await runner.run_once()
+                print("AETHER scheduled worker outcome:", outcome.value)
                 return
 
-            # Bindings and inference are touched only after SQL proves work exists.
-            encryption_key = getattr(runtime_env, "AETHER_ENCRYPTION_KEY", None)
-            ai_binding = getattr(runtime_env, "AI", None)
-            if not encryption_key or ai_binding is None:
-                print("AETHER scheduled worker deferred: required binding unavailable")
+            # Pure D1 scheduler query: no GitHub request or AI call occurs unless due.
+            improvements = D1ImprovementRepository(database)
+            engine = SelfImprovementEngine(improvements)
+            if not await engine.idle_preflight():
+                print("AETHER improvement scheduler idle: not due")
                 return
-            runner = D1TaskRunner(repository, ai_binding, encryption_key)
-            outcome = await runner.run_once()
-            # Only a coarse outcome is logged; never task text, IDs, or lease tokens.
-            print("AETHER scheduled worker outcome:", outcome.value)
+            github_token = getattr(runtime_env, "GITHUB_TOKEN", None)
+            if not github_token:
+                print("AETHER improvement scheduler deferred: GITHUB_TOKEN is not bound")
+                return
+            run_id = await engine.begin_cycle(github_token)
+            if not run_id:
+                print("AETHER improvement scheduler deferred: daily cycle already reserved")
+                return
+            try:
+                workspace = GitHubWorkspace(github_token)
+                inventory = await workspace.inspect_repository()
+                evaluation = await engine.evaluate()
+                summary = (
+                    f"Repository inventory inspected: {len(inventory.get('paths', []))} "
+                    f"source/document files; 30-day performance score "
+                    f"{evaluation['score']:.4f}. No release action is permitted."
+                )
+                await improvements.record_run(
+                    run_id, "completed", "cron", summary, evaluation["score"]
+                )
+                await improvements.audit(run_id, "repository_research", "completed",
+                                         "GitHub repository inventory and D1 performance metrics inspected")
+                print("AETHER improvement cycle completed: research/evaluation only")
+            except Exception:
+                await improvements.record_run(
+                    run_id, "failed", "cron", "Self-improvement cycle failed safely",
+                    error_code="research_or_github_error"
+                )
+                print("AETHER improvement cycle failed safely")
         except Exception:
             print("AETHER scheduled worker failed safely")
