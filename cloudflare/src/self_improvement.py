@@ -718,6 +718,7 @@ class SelfImprovementEngine:
         if len(existing_test_source) > 24000:
             raise RuntimeError("research_regression_test_source_exceeds_limit")
         lessons = await self.repository.recent_lessons()
+        prior_findings = await self.repository.recent_diagnostic_findings()
         prompt = (
             "You are AETHER's code-review and self-improvement evaluator. Inspect the "
             "provided Python module, performance summary, and persisted experience lessons. "
@@ -727,7 +728,11 @@ class SelfImprovementEngine:
             "A finding is verified only when supplied evidence demonstrates the defect; "
             "otherwise label it suspected and do not claim it is confirmed. "
             "Do not change release controls, secrets, permissions, deployment, or billing. "
-            "Return ONLY JSON with keys files, rationale, no_change. For a change, files "
+            "Return ONLY JSON with keys finding, files, rationale, no_change. The finding "
+            "must contain source_commit, file_path, line_start, line_end, finding_type, "
+            "observed_behavior, expected_behavior, evidence (1-6 concrete source observations), "
+            "and confidence (0.0-0.99). Use only suspected_defect, reliability_risk, or "
+            "test_gap. Never label a model-generated finding verified. For a change, files "
             "must contain exactly two complete replacements: cloudflare/src/self_improvement.py "
             "and backend/tests/test_self_improvement.py. Preserve every existing test in "
             "the supplied test file and add a focused regression test for the proposed behavior. "
@@ -742,6 +747,7 @@ class SelfImprovementEngine:
                 {"role":"user","content":json.dumps({
                     "performance":evaluation,
                     "experience_lessons":lessons,
+                    "prior_diagnostic_findings":prior_findings,
                     "repository_paths":inventory.get("paths",[])[:100],
                     "source_file":source,
                     "existing_regression_test_file":existing_test_source,
@@ -760,6 +766,13 @@ class SelfImprovementEngine:
             raise RuntimeError("model_proposal_invalid") from None
         if proposal.get("no_change") is True:
             return {"changed":False,"rationale":str(proposal.get("rationale","No safe improvement identified"))[:1000]}
+        try:
+            finding = normalize_diagnostic_finding(proposal.get("finding"), source_commit_sha, target)
+        except (TypeError, ValueError):
+            raise RuntimeError("model_diagnostic_evidence_rejected") from None
+        inserted_finding = await self.repository.record_diagnostic_finding(finding)
+        if not inserted_finding:
+            return {"changed":False,"rationale":"This source finding was already recorded; duplicate proposal suppressed"}
         files = proposal.get("files")
         if not isinstance(files, list) or len(files) != 2:
             raise RuntimeError("model_patch_requires_source_and_regression_test")
