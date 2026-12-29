@@ -284,6 +284,7 @@ class GitHubWorkspace:
         if not isinstance(permissions, dict) or not permissions.get("push"):
             raise RuntimeError("github_credential_missing_repository_push_access")
         return {"authenticated": True, "repository_push_access": True}
+
     async def inspect_repository(self) -> dict:
         repo = self.repository
         metadata = await self.request("GET", f"/repos/{repo}")
