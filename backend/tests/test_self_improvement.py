@@ -193,6 +193,11 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
                     {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success",
                      "head_sha": "main-base-sha"}
                 ]}
+            if "?head_sha=main-base-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "workflow_id": 7, "status": "completed",
+                     "conclusion": "success", "head_sha": "main-base-sha", "head_branch": "main"}
+                ]}
             if "?head_sha=candidate-sha" in path:
                 return {"workflow_runs": [
                     {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
