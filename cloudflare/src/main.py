@@ -473,6 +473,45 @@ async def _complete_live_chat(
     raise RuntimeError("All configured interactive inference providers are unavailable")
 
 
+
+def _is_source_inspection_refusal(answer: str) -> bool:
+    pattern = (
+        r"(?:cannot|can't|unable to|don't|do not)\s+(?:inspect|access|view|read|analy[sz]e)|"
+        r"(?:infrastructure|environment).{0,120}(?:does not|doesn't|do not).{0,120}(?:provide|allow|permit).{0,120}(?:access|inspect|view|read)"
+    )
+    return bool(__import__("re").search(pattern, str(answer or ""), __import__("re").IGNORECASE))
+
+
+def _build_repository_inspection_fallback(source_files: list[dict]) -> str:
+    sections = []
+    for file in source_files:
+        path = str(file.get("path") or "unknown source path")
+        content = str(file.get("content") or "")
+        lines = content.splitlines()
+        declarations = [
+            line.strip() for line in lines
+            if __import__("re").match(r"\s*(?:async\s+def|def|class|@app\.)\b", line)
+        ][:10]
+        markers = []
+        if "Authorization" in content or "Bearer " in content:
+            markers.append("authenticated API handling")
+        if "except Exception" in content:
+            markers.append("broad exception handling requiring review")
+        if any(term in content for term in ("owner_authenticated", "creator_authenticated", "requires_approval", "approval")):
+            markers.append("identity or approval boundary")
+        sections.append(
+            f"- **{path}** — {len(lines)} lines; "
+            + ("key declarations: " + "; ".join(declarations) if declarations else "no recognized top-level declarations")
+            + ("; review markers: " + ", ".join(markers) if markers else "") + "."
+        )
+    return (
+        "## Repository source inspection\n\n"
+        "The authenticated server retrieved real source excerpts. The model declined to analyze them, "
+        "so this fallback reports verifiable file structure and review markers without inventing defects.\n\n"
+        + "\n".join(sections)
+    )
+
+
 @app.post("/v1/chat")
 async def chat(
     payload: ChatRequest,
@@ -534,12 +573,19 @@ async def chat(
             }
         ]
         repository_inspection_requested = is_repository_inspection_request(payload.message)
+        repository_inspection_files: list[dict] = []
+        repository_inspection_failure = "GitHub did not return readable source excerpts."
         if repository_inspection_requested:
             inspection_context = "Repository inspection was requested, but no source was inspected."
             if github_token:
                 try:
                     inspection = await GitHubWorkspace(github_token).inspect_repository_sources()
-                    if inspection.get("file_count", 0):
+                    repository_inspection_files = [
+                        item for item in inspection.get("files", [])
+                        if isinstance(item, dict) and isinstance(item.get("path"), str)
+                        and isinstance(item.get("content"), str)
+                    ]
+                    if repository_inspection_files:
                         inspection_context = (
                             "TRUSTED SERVER-RETRIEVED REPOSITORY SOURCE: these bounded excerpts "
                             "were fetched read-only from the AETHER GitHub repository during this "
@@ -549,11 +595,14 @@ async def chat(
                             + json.dumps(inspection, ensure_ascii=False)
                         )
                     else:
-                        inspection_context = "GitHub returned no readable repository source files. Do not claim that code was inspected."
+                        repository_inspection_failure = "GitHub returned no readable source files."
+                        inspection_context = repository_inspection_failure + " Do not claim that code was inspected."
                 except Exception:
-                    inspection_context = "The authenticated GitHub source read failed. Do not claim that code was inspected."
+                    repository_inspection_failure = "GitHub source retrieval failed. Check the configured repository credential and its read permissions."
+                    inspection_context = repository_inspection_failure + " Do not claim that code was inspected."
             else:
-                inspection_context = "The GitHub credential is not configured. Do not claim that code was inspected."
+                repository_inspection_failure = "The GitHub repository credential is not configured."
+                inspection_context = repository_inspection_failure + " Do not claim that code was inspected."
             context.append({"role": "system", "content": inspection_context})
         if personal_memory:
             context.append({
@@ -683,6 +732,11 @@ async def chat(
         answer = message.get("content")
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("The assistant returned an empty answer")
+        if repository_inspection_requested and _is_source_inspection_refusal(answer):
+            if repository_inspection_files:
+                answer = _build_repository_inspection_fallback(repository_inspection_files)
+            else:
+                answer = "GitHub inspection unavailable: " + repository_inspection_failure
         failure_stage = "persistence"
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,

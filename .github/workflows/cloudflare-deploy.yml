@@ -26,11 +26,10 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
-      - name: Set up uv
+      - name: Set up uv without persistent dependency caching
         uses: astral-sh/setup-uv@v5
         with:
-          enable-cache: true
-          cache-dependency-glob: cloudflare/pyproject.toml
+          enable-cache: false
 
       - name: Verify deployment credential
         env:

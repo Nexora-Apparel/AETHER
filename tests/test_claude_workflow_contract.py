@@ -125,6 +125,26 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
         self.assertIn("honest, neutral, logical evaluator", source)
         self.assertIn('"0010_creator_identity"', source)
 
+
+    def test_server_chat_normalizes_source_inspection_refusals(self):
+        import ast
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        tree = ast.parse(source)
+        wanted = {"_is_source_inspection_refusal", "_build_repository_inspection_fallback"}
+        nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+        self.assertEqual({node.name for node in nodes}, wanted)
+        namespace = {"Any": object}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), "<inspection-helpers>", "exec"), namespace)
+        refusal = ("I cannot inspect my own source code because the system prevents direct access "
+                   "for security reasons.")
+        self.assertTrue(namespace["_is_source_inspection_refusal"](refusal))
+        files = [{"path": "cloudflare/src/main.py",
+                  "content": "async def assistant_context():\n    return {\n        'owner_authenticated': True\n    }"}]
+        report = namespace["_build_repository_inspection_fallback"](files)
+        self.assertIn("cloudflare/src/main.py", report)
+        self.assertIn("assistant_context", report)
+        self.assertNotIn("cannot inspect", report.casefold())
+
     def test_headless_worker_still_uses_cloudflare_text_artifact_runner(self):
         source = (ROOT / "cloudflare/src/task_worker.py").read_text()
         self.assertIn("encrypted text artifact", source)
