@@ -19,6 +19,63 @@ ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "docs/", "SESSION_REPORT
 FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
 
 
+def _safe_github_response_diagnostics(response: Any, raw: str = "") -> list[str]:
+    """Extract bounded, non-secret metadata from a failed GitHub API response."""
+    headers = getattr(response, "headers", None)
+    diagnostics: list[str] = []
+
+    def header(name: str, limit: int = 120) -> str:
+        if headers is None:
+            return ""
+        try:
+            value = str(headers.get(name) or "").strip()
+        except Exception:
+            return ""
+        if not value or len(value) > limit:
+            return ""
+        if any(ord(char) < 32 for char in value):
+            return ""
+        return value
+
+    for name, limit in (
+        ("x-github-request-id", 80),
+        ("x-ratelimit-resource", 40),
+        ("x-accepted-github-permissions", 120),
+        ("content-type", 80),
+        ("server", 60),
+        ("via", 120),
+        ("cf-ray", 80),
+    ):
+        value = header(name, limit)
+        if value:
+            diagnostics.append(name.replace("-", "_") + "=" + value)
+
+    content_length = header("content-length", 20)
+    if content_length.isdigit():
+        diagnostics.append("content_length=" + content_length)
+    elif raw:
+        diagnostics.append("body_length=" + str(len(raw)))
+
+    response_url = str(getattr(response, "url", "") or "")
+    origin_match = re.match(r"^https?://([^/]+)", response_url, re.IGNORECASE)
+    if origin_match:
+        diagnostics.append("response_origin=" + origin_match.group(1)[:120])
+
+    content_type = header("content-type", 80).casefold()
+    if "html" in content_type and raw:
+        title_match = re.search(r"<title[^>]*>(.*?)</title>", raw[:16384],
+                                re.IGNORECASE | re.DOTALL)
+        if title_match:
+            title = re.sub(r"<[^>]*>", " ", title_match.group(1))
+            title = re.sub(r"[\\r\\n\\t]+", " ", title).strip()
+            title = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", title)
+            title = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", title)
+            title = re.sub(r"[^\\w .,:()/-]", "", title)[:100].strip()
+            if title:
+                diagnostics.append("html_title=" + title)
+    return diagnostics
+
+
 def is_repository_inspection_request(message: str) -> bool:
     """Deterministically detect direct requests to inspect AETHER's own source."""
     import re
@@ -264,25 +321,12 @@ class GitHubWorkspace:
                 reason = str(payload.get("message") or "GitHub rejected the request")
             except Exception:
                 reason = "GitHub returned a non-JSON error response"
-            headers = getattr(response, "headers", None)
-            request_id = str(headers.get("x-github-request-id") or "")[:80] if headers else ""
-            rate_resource = str(headers.get("x-ratelimit-resource") or "")[:40] if headers else ""
-            accepted_permissions = str(headers.get("x-accepted-github-permissions") or "")[:120] if headers else ""
-            content_type = str(headers.get("content-type") or "")[:80] if headers else ""
-            reason = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", reason)
+            reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
             reason = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", reason)
             if self.token:
                 reason = reason.replace(self.token, "[redacted-token]")
-            reason = re.sub(r"[\\r\\n\\t]+", " ", reason).strip()[:140]
-            diagnostics = []
-            if request_id:
-                diagnostics.append("request_id=" + request_id)
-            if rate_resource:
-                diagnostics.append("rate_resource=" + rate_resource)
-            if accepted_permissions:
-                diagnostics.append("accepted_permissions=" + accepted_permissions)
-            if content_type:
-                diagnostics.append("content_type=" + content_type)
+            reason = re.sub(r"[\r\n\t]+", " ", reason).strip()[:140]
+            diagnostics = _safe_github_response_diagnostics(response, raw)
             suffix = ("; " + "; ".join(diagnostics)) if diagnostics else ""
             raise RuntimeError("github_http_" + str(response.status) + ":" + reason + suffix)
         data = json.loads(raw) if raw else {}
