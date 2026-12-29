@@ -26,8 +26,8 @@ def is_repository_inspection_request(message: str) -> bool:
     action = r"(?:inspect|audit|review|examine|read|analyse|analyze)"
     target = r"(?:code|source(?: code)?|repository|repo|codebase|files)"
     patterns = (
-        rf"\\b{action}\\b.{{0,100}}\\b{target}\\b",
-        rf"\\b{target}\\b.{{0,100}}\\b{action}\\b",
+        rf"\b{action}\b.{{0,100}}\b{target}\b",
+        rf"\b{target}\b.{{0,100}}\b{action}\b",
     )
     return any(re.search(pattern, text) for pattern in patterns)
 
