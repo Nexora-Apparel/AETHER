@@ -1,0 +1,231 @@
+"""AETHER self-improvement primitives and guarded GitHub workspace.
+
+The scheduler is SQL-gated. Repository writes are limited to agent/* branches and
+PR creation; this module intentionally has no merge, deployment or permission API.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+REPOSITORY = "Nexora-Apparel/AETHER"
+BRANCH_PREFIX = "agent/self-improve-"
+MAX_DAILY_CYCLES = 1
+ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "docs/", "SESSION_REPORT.md")
+FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def evaluate_performance(successes: int, failures: int, deferred: int = 0) -> float:
+    total = successes + failures + deferred
+    if total <= 0:
+        return 0.0
+    return round((successes + 0.25 * deferred) / total, 4)
+
+
+def evaluate_improvement(baseline: float, candidate: float, regression: float = 0.0) -> dict[str, Any]:
+    delta = round(candidate - baseline, 4)
+    accepted = delta > 0 and regression <= 0
+    return {"baseline": baseline, "candidate": candidate, "delta": delta,
+            "regression": regression, "accepted": accepted}
+
+
+def validate_patch_path(path: str) -> bool:
+    if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
+        return False
+    normalized = path.casefold()
+    return (any(path.startswith(prefix) for prefix in ALLOWED_PATH_PREFIXES)
+            and not any(part in normalized for part in FORBIDDEN_PATH_PARTS))
+
+
+class D1ImprovementRepository:
+    def __init__(self, database: Any) -> None:
+        self.db = database
+
+    async def migration_ready(self) -> bool:
+        return await self.db.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0012_self_improvement_engine",),
+        ) is not None
+
+    async def scheduler_due(self, now: datetime | None = None) -> bool:
+        stamp = (now or utc_now()).astimezone(timezone.utc).isoformat()
+        day = stamp[:10]
+        row = await self.db.fetch_one(
+            """SELECT 1 AS due FROM improvement_scheduler
+               WHERE scheduler_key = 'self-improvement' AND enabled = 1
+                 AND next_run_at <= ?
+                 AND (budget_day <> ? OR runs_today < ?)
+               LIMIT 1""", (stamp, day, MAX_DAILY_CYCLES))
+        return row is not None
+
+    async def reserve_cycle(self, now: datetime | None = None) -> bool:
+        current = (now or utc_now()).astimezone(timezone.utc)
+        stamp, day = current.isoformat(), current.date().isoformat()
+        result = await self.db.execute(
+            """UPDATE improvement_scheduler
+               SET runs_today = CASE WHEN budget_day = ? THEN runs_today + 1 ELSE 1 END,
+                   budget_day = ?, last_run_at = ?, next_run_at = ?,
+                   updated_at = ?
+               WHERE scheduler_key = 'self-improvement' AND enabled = 1
+                 AND next_run_at <= ?
+                 AND (budget_day <> ? OR runs_today < ?)""",
+            (day, day, stamp, (current + timedelta(days=1)).isoformat(),
+             stamp, stamp, day, MAX_DAILY_CYCLES))
+        meta = result.get("meta", {}) if isinstance(result, dict) else {}
+        return int(meta.get("changes", 0)) == 1
+
+    async def record_run(self, run_id: str, status: str, trigger: str,
+                         summary: str = "", score: float | None = None,
+                         branch: str | None = None, pr_number: int | None = None,
+                         error_code: str | None = None) -> None:
+        now = utc_now().isoformat()
+        await self.db.execute(
+            """INSERT INTO improvement_runs
+               (run_id,status,trigger,started_at,finished_at,score,summary,
+                branch_name,pr_number,error_code)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (run_id,status,trigger,now,now if status in ("completed","failed","skipped") else None,
+             score,summary[:2000],branch,pr_number,error_code))
+        await self.audit(run_id, "cycle", status, summary[:500])
+
+    async def audit(self, run_id: str | None, action: str, status: str, detail: str = "") -> None:
+        await self.db.execute(
+            """INSERT INTO improvement_audit_log
+               (audit_id,run_id,action,status,detail,created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (secrets.token_hex(16),run_id,action,status,detail[:1000],utc_now().isoformat()))
+
+    async def record_performance(self, category: str, outcome: str,
+                                 detail: str = "", score: float | None = None) -> None:
+        if outcome not in {"success","failure","deferred"}:
+            raise ValueError("invalid performance outcome")
+        await self.db.execute(
+            """INSERT INTO performance_events
+               (event_id,category,outcome,score,detail,created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (secrets.token_hex(16),category,outcome,score,detail[:1000],utc_now().isoformat()))
+
+    async def learn(self, category: str, lesson: str, confidence: float = 0.5) -> None:
+        clean = " ".join(str(lesson).split())[:2000]
+        if not clean or any(term in clean.casefold() for term in
+                            ("api_key", "password", "secret", "token=", "recovery code")):
+            return
+        await self.db.execute(
+            """INSERT INTO experience_lessons
+               (lesson_id,category,lesson,evidence_count,confidence,created_at,updated_at)
+               VALUES (?,?,?,?,?,?,?)
+               ON CONFLICT(category,lesson) DO UPDATE SET
+                 evidence_count = experience_lessons.evidence_count + 1,
+                 confidence = min(0.99, max(experience_lessons.confidence, excluded.confidence)),
+                 updated_at = excluded.updated_at""",
+            (secrets.token_hex(16),category,clean,1,max(0.0,min(0.99,confidence)),
+             utc_now().isoformat(),utc_now().isoformat()))
+
+    async def performance_summary(self) -> dict[str, int]:
+        rows = await self.db.fetch_all(
+            """SELECT outcome, COUNT(*) AS count FROM performance_events
+               WHERE created_at >= ? GROUP BY outcome""",
+            ((utc_now()-timedelta(days=30)).isoformat(),))
+        return {str(row["outcome"]): int(row["count"]) for row in rows}
+
+
+class GitHubWorkspace:
+    """Minimal GitHub REST client. Token is memory-only and never logged."""
+    def __init__(self, token: str, repository: str = REPOSITORY, transport: Any = None):
+        if not token or not token.strip():
+            raise ValueError("GitHub token is required")
+        self.token, self.repository, self.transport = token.strip(), repository, transport
+
+    async def request(self, method: str, path: str, body: dict | None = None) -> dict:
+        if self.transport:
+            return await self.transport(method, path, body)
+        from js import Object, fetch
+        from pyodide.ffi import to_js
+        options = {"method": method, "headers": {
+            "Authorization": "Bearer " + self.token,
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "Content-Type": "application/json",
+        }}
+        if body is not None:
+            options["body"] = json.dumps(body)
+        response = await fetch("https://api.github.com" + path,
+                               to_js(options, dict_converter=Object.fromEntries))
+        raw = await response.text()
+        if not response.ok:
+            raise RuntimeError("github_http_" + str(response.status))
+        data = json.loads(raw) if raw else {}
+        return data if isinstance(data, dict) else {}
+
+    async def inspect_repository(self) -> dict:
+        repo = self.repository
+        metadata = await self.request("GET", f"/repos/{repo}")
+        tree = await self.request("GET", f"/repos/{repo}/git/trees/{metadata['default_branch']}?recursive=1")
+        paths = [item.get("path","") for item in tree.get("tree",[])
+                 if item.get("type") == "blob" and item.get("path","").endswith((".py",".md",".sql"))]
+        return {"default_branch": metadata["default_branch"], "paths": paths[:300]}
+
+    async def create_improvement_pr(self, path: str, content: str, rationale: str) -> dict:
+        if not validate_patch_path(path):
+            raise ValueError("patch path is outside the self-improvement allowlist")
+        repo = self.repository
+        metadata = await self.request("GET", f"/repos/{repo}")
+        base = metadata["default_branch"]
+        ref = await self.request("GET", f"/repos/{repo}/git/ref/heads/{base}")
+        base_sha = ref["object"]["sha"]
+        branch = BRANCH_PREFIX + utc_now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+        await self.request("POST", f"/repos/{repo}/git/refs",
+                           {"ref":"refs/heads/"+branch,"sha":base_sha})
+        try:
+            existing = await self.request("GET", f"/repos/{repo}/contents/{path}?ref={branch}")
+            file_sha = existing.get("sha")
+        except Exception:
+            file_sha = None
+        body = {"message":"AETHER: propose measured self-improvement",
+                "content":base64.b64encode(content.encode()).decode(),
+                "branch":branch}
+        if file_sha:
+            body["sha"] = file_sha
+        await self.request("PUT", f"/repos/{repo}/contents/{path}", body)
+        pr = await self.request("POST", f"/repos/{repo}/pulls", {
+            "title":"AETHER self-improvement proposal",
+            "head":branch,"base":base,
+            "body":("## Automated improvement proposal\n\n"+rationale[:3000]+
+                    "\n\n- Generated on an isolated agent branch.\n"
+                    "- CI must pass before review.\n"
+                    "- This PR will not be merged or deployed automatically.\n"
+                    "- Protected paths and permissions are outside the agent write allowlist.")})
+        return {"branch":branch,"number":int(pr["number"]),"url":pr["html_url"]}
+
+
+class SelfImprovementEngine:
+    """SQL-gated, budget-bounded coordinator; no merge/deploy methods exist."""
+    def __init__(self, repository: D1ImprovementRepository):
+        self.repository = repository
+
+    async def idle_preflight(self) -> bool:
+        return await self.repository.migration_ready() and await self.repository.scheduler_due()
+
+    async def begin_cycle(self, github_token: str | None) -> str | None:
+        if not github_token:
+            return None
+        if not await self.repository.reserve_cycle():
+            return None
+        run_id = secrets.token_hex(16)
+        await self.repository.record_run(run_id,"running","cron","Scheduled self-improvement research started")
+        return run_id
+
+    async def evaluate(self) -> dict[str, Any]:
+        counts = await self.repository.performance_summary()
+        score = evaluate_performance(counts.get("success",0),counts.get("failure",0),
+                                     counts.get("deferred",0))
+        await self.repository.learn("performance","Use recorded task outcomes as evidence; never infer success from an attempted action.",0.9)
+        return {"score":score,"events":counts}
+
