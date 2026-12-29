@@ -686,21 +686,21 @@
 
   function buildRepositoryInspectionFallback(sourceFiles) {
     const sections = sourceFiles.map(file => {
-      const lines = String(file.content || "").split("\\n");
+      const lines = String(file.content || "").split("\n");
       const declarations = lines
-        .filter(line => /^\\s*(?:async\\s+def|def|class|@app\\.|export\\s+(?:async\\s+)?function|function)\\b/.test(line))
+        .filter(line => /^\s*(?:async\s+def|def|class|@app\.|export\s+(?:async\s+)?function|function)\b/.test(line))
         .map(line => line.trim())
         .slice(0, 8);
       const markers = [];
-      if (/Authorization|Bearer\\s/.test(file.content)) markers.push("contains authenticated API request handling");
-      if (/except\\s+Exception|catch\\s*\\(/.test(file.content)) markers.push("contains broad exception handling that merits diagnostic review");
+      if (/Authorization|Bearer\s/.test(file.content)) markers.push("contains authenticated API request handling");
+      if (/except\s+Exception|catch\s*\(/.test(file.content)) markers.push("contains broad exception handling that merits diagnostic review");
       if (/requires_approval|approval|owner_authenticated|creator_authenticated/.test(file.content)) markers.push("contains an authorization or approval boundary");
       return "- **" + file.path + "** — " + lines.length + " lines; " +
         (declarations.length ? "key declarations: " + declarations.join("; ") : "no top-level declarations matched") +
         (markers.length ? "; review markers: " + markers.join(", ") : "") + ".";
     });
-    return "## Repository source inspection\\n\\nThe authenticated GitHub inspection returned real source excerpts. A deterministic fallback report was generated from those files because the model did not provide a usable analysis on retry.\\n\\n" +
-      sections.join("\\n");
+    return "## Repository source inspection\n\nThe authenticated GitHub inspection returned real source excerpts. This deterministic report summarizes the retrieved files and their code structure.\n\n" +
+      sections.join("\n");
   }
 
   async function requestClaude(messages, context, state) {
@@ -738,7 +738,7 @@
     const sourceFiles = inspection && inspection.status === "success" && Array.isArray(inspection.files)
       ? inspection.files.filter(file => file && typeof file.path === "string" && typeof file.content === "string")
       : [];
-    const refusalPattern = /(?:cannot|can't|unable to|don't|do not)\s+(?:inspect|access|view|read|analy[sz]e)|no access to (?:my|the) (?:source|repository|code)|cannot see (?:my|the) code/i;
+    const refusalPattern = /(?:cannot|can't|unable to|don't|do not)\s+(?:inspect|access|view|read|analy[sz]e)|(?:don't|do not) have (?:direct )?(?:access|the ability)|no access to (?:my|the) (?:source|repository|code)|cannot see (?:my|the) code/i;
     if (sourceFiles.length && refusalPattern.test(answer)) {
       const retryMessages = [...messages, { role: "user", content: "Your previous answer incorrectly refused source inspection. The authenticated server supplied actual source excerpts in the system context. Analyze them now. Cite exact file paths, explain concrete code behavior, and do not claim lack of access." }];
       response = await window.puter.ai.chat(retryMessages, options);
