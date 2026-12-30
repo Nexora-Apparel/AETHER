@@ -76,3 +76,7 @@
 .section-primary-button{min-height:38px;align-self:flex-start;margin-top:8px;padding:0 13px;border:1px solid #5d7965;border-radius:9px;background:#31483a;color:#e4f0e7;font-size:12px;font-weight:650}
 .section-primary-button:disabled{opacity:.55;cursor:wait}
 @media(max-width:600px){.thinking-toggle{min-height:32px}.media-card{max-width:100%}.media-card img,.media-card video{max-height:58vh}}
+
+/* Visible install affordance for Android browsers; prompt is used when supported. */
+.install-app-button{flex:none;min-height:34px;padding:0 10px;border:1px solid #505050;border-radius:9px;background:#292929;color:#e5e5e5;font-size:11px;font-weight:650;white-space:nowrap}.install-app-button:active{background:#383838}
+@media(max-width:380px){.install-app-button{padding:0 7px;font-size:10px}.model-selector{max-width:42vw}}
