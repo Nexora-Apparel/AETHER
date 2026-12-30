@@ -76,7 +76,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
         source = (ROOT / "cloudflare/src/main.py").read_text()
         migration = (ROOT / "cloudflare/migrations/0020_workers_ai_quota_state.sql").read_text()
         self.assertIn("workers_ai_quota_state", source)
-        self.assertIn("daily quota already exhausted; skipping both model retries", source)
+        self.assertIn("Cloudflare daily Neurons quota already exhausted; skipping both model retries", source)
         self.assertIn("daily quota exhausted; skipping its second model", source)
         self.assertIn("workers_ai_quota_state", migration)
         self.assertIn("0020_workers_ai_quota_state", migration)
