@@ -28,6 +28,7 @@ IMPROVEMENT_TARGET_TEST_PAIRS = {
     "cloudflare/src/research_runtime.py": "tests/test_research_runtime.py",
     "cloudflare/src/chat_repository.py": "tests/test_chat_memory_repository.py",
     "cloudflare/src/main.py": "tests/test_chat_self_improvement_tool.py",
+    "cloudflare/src/self_improvement.py": "backend/tests/test_self_improvement.py",
 }
 
 
@@ -1062,7 +1063,12 @@ class SelfImprovementEngine:
             raise ValueError("self_improvement_request_invalid")
         workspace = GitHubWorkspace(github_token)
         inventory = await workspace.inspect_repository()
-        target = "cloudflare/src/main.py"
+        request_text = request.casefold()
+        target = (
+            "cloudflare/src/self_improvement.py"
+            if re.search(r"\\b(?:self[_ -]?improvement|patch pipeline|pr engine|repository reader)\\b", request_text)
+            else "cloudflare/src/main.py"
+        )
         test_path = IMPROVEMENT_TARGET_TEST_PAIRS[target]
         if target not in set(inventory.get("paths", [])):
             raise RuntimeError("target_source_not_found")
