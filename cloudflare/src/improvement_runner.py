@@ -11,9 +11,9 @@ def _safe_reason(value: Any, token: str | None = None) -> str:
     reason = str(value or "no exception detail")
     if token:
         reason = reason.replace(token, "[redacted]")
-    reason = re.sub(r"(?i)bearer\\s+\\S+", "Bearer [redacted]", reason)
-    reason = re.sub(r"(?i)(?:gh[pousr]_|sk-|or-v1-)[A-Za-z0-9_\\-]+", "[redacted]", reason)
-    return re.sub(r"[\\r\\n\\t]+", " ", reason).strip()[:360]
+    reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", reason)
+    reason = re.sub(r"(?i)(?:gh[pousr]_|sk-|or-v1-)[A-Za-z0-9_\-]+", "[redacted]", reason)
+    return re.sub(r"[\r\n\t]+", " ", reason).strip()[:360]
 
 
 async def execute_improvement_cycle(repository: Any, ai_binding: Any,
