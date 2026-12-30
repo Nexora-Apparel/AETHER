@@ -1,12 +1,16 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
 from typing import Literal
 import json
+import math
 import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 from fastapi.responses import Response
-from workers import WorkerEntrypoint, asgi, env
+from workers import WorkerEntrypoint, Response as WorkerResponse, asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
 from crypto import encrypt_task_input
@@ -28,6 +32,7 @@ from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, 
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request)
 from improvement_runner import execute_improvement_cycle
+from cloud_storage_repository import D1CloudFileRepository
 
 app = FastAPI(
     title="AETHER",
@@ -66,19 +71,24 @@ async def health():
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0014_diagnostic_evidence",),
         )
+        storage_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0015_veltrix_cloud_storage",),
+        )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
     if (workflow_migration is None or creator_migration is None
             or openrouter_migration is None or improvement_migration is None
-            or ci_feedback_migration is None or diagnostic_migration is None):
+            or ci_feedback_migration is None or diagnostic_migration is None
+            or storage_migration is None):
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": diagnostic_migration["version"],
+        "schema": storage_migration["version"],
     }
 
 
@@ -200,6 +210,301 @@ async def trigger_self_improvement(
     if not result.get("started"):
         raise HTTPException(status_code=409, detail="Daily budget is used or another improvement cycle is running")
     return result
+
+
+MAX_CLOUD_FILE_BYTES = 8_000_000_000
+R2_PART_SIZE_BYTES = 8 * 1024 * 1024
+
+
+def _r2_field(value, name: str):
+    if isinstance(value, dict):
+        return value.get(name)
+    return getattr(value, name, None)
+
+
+def _clean_cloud_file_name(value: str) -> str:
+    name = str(value or "").replace(chr(92), "/").split("/")[-1].strip()
+    if not name or len(name) > 240 or any(ord(char) < 32 for char in name):
+        raise HTTPException(status_code=422, detail="File name is invalid")
+    return name
+
+
+class CloudUploadCreateRequest(BaseModel):
+    file_name: str = Field(min_length=1, max_length=240)
+    content_type: str = Field(default="application/octet-stream", max_length=255)
+    size_bytes: int = Field(gt=0, le=MAX_CLOUD_FILE_BYTES)
+
+
+@app.post("/v1/files/uploads")
+async def create_cloud_file_upload(
+    payload: CloudUploadCreateRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    bucket = getattr(env, "VELTRIX_FILES", None)
+    if bucket is None:
+        raise HTTPException(status_code=503, detail="Cloud file storage is not enabled")
+    file_name = _clean_cloud_file_name(payload.file_name)
+    content_type = payload.content_type.strip() or "application/octet-stream"
+    if any(char in content_type for char in "\r\n"):
+        raise HTTPException(status_code=422, detail="Content type is invalid")
+    now = datetime.now(timezone.utc)
+    stamp = now.isoformat()
+    upload_id, file_id = secrets.token_hex(16), secrets.token_hex(16)
+    object_key = f"owners/{owner.owner_id}/files/{file_id}"
+    expires_at = (now + timedelta(hours=24)).isoformat()
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    try:
+        reserved = await repository.create_upload(
+            upload_id=upload_id, file_id=file_id, owner_id=owner.owner_id,
+            object_key=object_key, file_name=file_name, content_type=content_type,
+            size_bytes=payload.size_bytes, now=stamp, expires_at=expires_at,
+        )
+        if not reserved:
+            raise HTTPException(status_code=507, detail="Cloud storage quota reached")
+        multipart = await bucket.createMultipartUpload(
+            object_key, {"httpMetadata": {"contentType": content_type}}
+        )
+        r2_upload_id = str(_r2_field(multipart, "uploadId") or "")
+        if not r2_upload_id or not await repository.activate_upload(
+            upload_id, owner.owner_id, r2_upload_id, datetime.now(timezone.utc).isoformat()
+        ):
+            try:
+                if r2_upload_id:
+                    await bucket.resumeMultipartUpload(object_key, r2_upload_id).abort()
+            except Exception:
+                pass
+            await repository.mark_failed(upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat())
+            raise HTTPException(status_code=503, detail="Cloud upload could not be initialized")
+    except HTTPException:
+        raise
+    except Exception:
+        await repository.mark_failed(upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat())
+        raise HTTPException(status_code=503, detail="Cloud upload could not be initialized") from None
+    return {
+        "upload_id": upload_id, "file_id": file_id,
+        "part_size_bytes": R2_PART_SIZE_BYTES,
+        "total_parts": math.ceil(payload.size_bytes / R2_PART_SIZE_BYTES),
+        "expires_at": expires_at,
+        "wifi_only_supported_by_client": True,
+    }
+
+
+@app.get("/v1/files/uploads/{upload_id}")
+async def get_cloud_file_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    upload = await repository.get_upload(upload_id, owner.owner_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    parts = await repository.list_parts(upload_id, owner.owner_id)
+    return {
+        "upload_id": upload_id, "file_id": upload["file_id"],
+        "file_name": upload["file_name"], "content_type": upload["content_type"],
+        "size_bytes": int(upload["expected_size"]), "status": upload["status"],
+        "expires_at": upload["expires_at"],
+        "part_size_bytes": R2_PART_SIZE_BYTES,
+        "uploaded_parts": parts,
+    }
+
+
+@app.put("/v1/files/uploads/{upload_id}/parts/{part_number}")
+async def upload_cloud_file_part(
+    upload_id: str,
+    part_number: int,
+    request: Request,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    bucket = getattr(env, "VELTRIX_FILES", None)
+    if bucket is None:
+        raise HTTPException(status_code=503, detail="Cloud file storage is not enabled")
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    upload = await repository.get_upload(upload_id, owner.owner_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    if upload["status"] != "uploading":
+        raise HTTPException(status_code=409, detail="Upload is not accepting parts")
+    now = datetime.now(timezone.utc)
+    if datetime.fromisoformat(upload["expires_at"]) <= now:
+        raise HTTPException(status_code=410, detail="Upload session expired")
+    total_parts = math.ceil(int(upload["expected_size"]) / R2_PART_SIZE_BYTES)
+    if not 1 <= part_number <= total_parts:
+        raise HTTPException(status_code=422, detail="Part number is outside the upload range")
+    body = await request.body()
+    expected_size = min(
+        R2_PART_SIZE_BYTES,
+        int(upload["expected_size"]) - ((part_number - 1) * R2_PART_SIZE_BYTES),
+    )
+    if len(body) != expected_size:
+        raise HTTPException(status_code=422, detail="Part size does not match the upload plan")
+    try:
+        multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+        uploaded_part = await multipart.uploadPart(part_number, body)
+        etag = str(_r2_field(uploaded_part, "etag") or "")
+        if not etag:
+            raise RuntimeError("r2_part_etag_missing")
+        saved = await repository.record_part(
+            upload_id, owner.owner_id, part_number, etag, len(body), now.isoformat()
+        )
+        if not saved:
+            raise RuntimeError("upload_part_state_changed")
+        return {"upload_id": upload_id, "part_number": part_number,
+                "etag": etag, "size_bytes": len(body)}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Upload part could not be stored") from None
+
+
+@app.post("/v1/files/uploads/{upload_id}/complete")
+async def complete_cloud_file_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    bucket = getattr(env, "VELTRIX_FILES", None)
+    if bucket is None:
+        raise HTTPException(status_code=503, detail="Cloud file storage is not enabled")
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    upload = await repository.get_upload(upload_id, owner.owner_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    if upload["status"] == "completed":
+        file = await repository.get_file(upload["file_id"], owner.owner_id)
+        return {"ok": True, "file": file}
+    if upload["status"] == "completing":
+        try:
+            head = await bucket.head(upload["object_key"])
+            if head is not None and int(_r2_field(head, "size") or -1) == int(upload["expected_size"]):
+                etag = str(_r2_field(head, "httpEtag") or _r2_field(head, "etag") or "")
+                if etag and await repository.finish_upload(
+                    upload_id, owner.owner_id, etag, int(upload["expected_size"]),
+                    datetime.now(timezone.utc).isoformat(),
+                ):
+                    file = await repository.get_file(upload["file_id"], owner.owner_id)
+                    return {"ok": True, "file": file, "recovered": True}
+        except Exception:
+            pass
+        raise HTTPException(status_code=409, detail="Upload completion is being reconciled")
+    if upload["status"] != "uploading":
+        raise HTTPException(status_code=409, detail="Upload cannot be completed")
+    parts = await repository.list_parts(upload_id, owner.owner_id)
+    total_parts = math.ceil(int(upload["expected_size"]) / R2_PART_SIZE_BYTES)
+    if len(parts) != total_parts or [int(p["part_number"]) for p in parts] != list(range(1, total_parts + 1)):
+        raise HTTPException(status_code=409, detail="Some upload parts are missing")
+    if sum(int(p["size_bytes"]) for p in parts) != int(upload["expected_size"]):
+        raise HTTPException(status_code=409, detail="Uploaded part sizes do not match the original file")
+    if not await repository.begin_completion(upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()):
+        raise HTTPException(status_code=409, detail="Upload state changed; refresh and retry")
+    r2_completed = False
+    try:
+        multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+        uploaded_parts = [
+            {"partNumber": int(part["part_number"]), "etag": str(part["etag"])}
+            for part in parts
+        ]
+        obj = await multipart.complete(uploaded_parts)
+        r2_completed = True
+        etag = str(_r2_field(obj, "httpEtag") or _r2_field(obj, "etag") or "")
+        if not etag:
+            head = await bucket.head(upload["object_key"])
+            etag = str(_r2_field(head, "httpEtag") or _r2_field(head, "etag") or "")
+        if not etag or not await repository.finish_upload(
+            upload_id, owner.owner_id, etag, int(upload["expected_size"]),
+            datetime.now(timezone.utc).isoformat(),
+        ):
+            raise RuntimeError("cloud_file_metadata_commit_failed")
+    except Exception:
+        if not r2_completed:
+            await repository.reset_completion(
+                upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()
+            )
+        raise HTTPException(status_code=503, detail="Upload completed but metadata finalization needs retry") from None
+    file = await repository.get_file(upload["file_id"], owner.owner_id)
+    return {"ok": True, "file": file}
+
+
+@app.get("/v1/files")
+async def list_cloud_files(
+    limit: int = 50,
+    offset: int = 0,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if not 1 <= limit <= 100 or offset < 0:
+        raise HTTPException(status_code=422, detail="limit must be 1..100 and offset non-negative")
+    try:
+        items = await D1CloudFileRepository(D1Database(env.AETHER_DB)).list_files(
+            owner.owner_id, limit, offset
+        )
+        database = D1Database(env.AETHER_DB)
+        used = await database.fetch_one(
+            "SELECT COALESCE(SUM(size_bytes),0) AS used_bytes FROM cloud_files WHERE owner_id = ?",
+            (owner.owner_id,),
+        )
+        reserved = await database.fetch_one(
+            """SELECT COALESCE(SUM(expected_size),0) AS reserved_bytes
+               FROM cloud_storage_uploads WHERE owner_id = ?
+                 AND status IN ('creating','uploading','completing')
+                 AND julianday(expires_at) > julianday(?)""",
+            (owner.owner_id, datetime.now(timezone.utc).isoformat()),
+        )
+        return {"items": items, "used_bytes": int((used or {}).get("used_bytes", 0)),
+                "reserved_bytes": int((reserved or {}).get("reserved_bytes", 0)),
+                "quota_bytes": D1CloudFileRepository.STORAGE_QUOTA_BYTES}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Cloud files could not be loaded") from None
+
+
+@app.delete("/v1/files/uploads/{upload_id}")
+async def abort_cloud_file_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    bucket = getattr(env, "VELTRIX_FILES", None)
+    if bucket is None:
+        raise HTTPException(status_code=503, detail="Cloud file storage is not enabled")
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    upload = await repository.get_upload(upload_id, owner.owner_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    if upload["status"] == "uploading" and upload.get("r2_upload_id"):
+        try:
+            await bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"]).abort()
+        except Exception:
+            raise HTTPException(status_code=503, detail="R2 upload could not be aborted; reservation retained") from None
+    if not await repository.abort_upload(
+        upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()
+    ):
+        raise HTTPException(status_code=409, detail="Upload cannot be aborted")
+    return {"ok": True, "upload_id": upload_id, "status": "aborted"}
+
+
+@app.delete("/v1/files/{file_id}")
+async def delete_cloud_file(
+    file_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    bucket = getattr(env, "VELTRIX_FILES", None)
+    if bucket is None:
+        raise HTTPException(status_code=503, detail="Cloud file storage is not enabled")
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    file = await repository.get_file(file_id, owner.owner_id)
+    if file is None:
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        await bucket.delete(file["object_key"])
+        if not await repository.delete_file(file_id, owner.owner_id):
+            raise RuntimeError("cloud_file_metadata_delete_failed")
+    except Exception:
+        raise HTTPException(status_code=503, detail="File could not be deleted completely") from None
+    return {"ok": True, "file_id": file_id, "deleted": True}
 
 
 class TaskCreateRequest(BaseModel):
@@ -1496,7 +1801,60 @@ class Default(WorkerEntrypoint):
     """Preserve FastAPI fetch handling and add the scheduled D1 consumer."""
 
     async def fetch(self, request):
+        path = urlparse(request.url).path
+        path_parts = path.split("/")
+        if (request.method == "GET" and len(path_parts) == 5
+                and path_parts[1:3] == ["v1", "files"] and path_parts[4] == "content"):
+            return await self._stream_cloud_file(request, path_parts[3])
         return await asgi.fetch(app, request, self.env)
+
+    async def _stream_cloud_file(self, request, file_id: str):
+        try:
+            owner = await _verified_owner(request.headers.get("Cf-Access-Jwt-Assertion"))
+            repository = D1CloudFileRepository(D1Database(self.env.AETHER_DB))
+            file = await repository.get_file(file_id, owner.owner_id)
+            if file is None:
+                return WorkerResponse("File not found", status=404)
+            bucket = getattr(self.env, "VELTRIX_FILES", None)
+            if bucket is None:
+                return WorkerResponse("Cloud file storage is not enabled", status=503)
+            range_headers = None if request.headers.get("If-Range") else request.headers
+            try:
+                obj = await bucket.get(file["object_key"], {"range": range_headers})
+            except Exception as error:
+                if str(error).endswith("(10039)"):
+                    head = await bucket.head(file["object_key"])
+                    if head is None:
+                        return WorkerResponse("File content not found", status=404)
+                    size = int(_r2_field(head, "size") or 0)
+                    return WorkerResponse("Range not satisfiable", status=416,
+                                          headers={"Content-Range": f"bytes */{size}"})
+                raise
+            if obj is None:
+                return WorkerResponse("File content not found", status=404)
+            headers = {
+                "Content-Type": file["content_type"],
+                "Content-Disposition": "inline; filename*=UTF-8''" + quote(file["file_name"]),
+                "ETag": str(_r2_field(obj, "httpEtag") or ""),
+                "Accept-Ranges": "bytes",
+                "Cache-Control": "private, no-store",
+            }
+            object_range = _r2_field(obj, "range")
+            offset = _r2_field(object_range, "offset")
+            length = _r2_field(object_range, "length")
+            status = 200
+            if isinstance(offset, (int, float)) and isinstance(length, (int, float)) and length > 0 and length < int(_r2_field(obj, "size") or 0):
+                total = int(_r2_field(obj, "size"))
+                headers["Content-Range"] = f"bytes {int(offset)}-{int(offset + length - 1)}/{total}"
+                headers["Content-Length"] = str(int(length))
+                status = 206
+            else:
+                headers["Content-Length"] = str(int(_r2_field(obj, "size") or file["size_bytes"]))
+            return WorkerResponse(_r2_field(obj, "body"), status=status, headers=headers)
+        except HTTPException as exc:
+            return WorkerResponse(str(exc.detail), status=exc.status_code)
+        except Exception:
+            return WorkerResponse("Cloud file could not be streamed", status=503)
 
     async def scheduled(self, controller, runtime_env, ctx):
         stage = "database_binding"
