@@ -6,6 +6,7 @@ from cloudflare.src.self_improvement import (
     validate_patch_path,
     evaluate_ci_gate,
     is_repository_inspection_request,
+    is_self_improvement_request,
 )
 
 
@@ -18,6 +19,22 @@ class RepositoryInspectionIntentTests(unittest.TestCase):
     def test_ignores_unrelated_messages(self):
         self.assertFalse(is_repository_inspection_request("Explain how JWT authentication works"))
         self.assertFalse(is_repository_inspection_request("What can you do?"))
+
+
+class SelfImprovementIntentTests(unittest.TestCase):
+    def test_detects_explicit_fix_and_implementation_requests(self):
+        self.assertTrue(is_self_improvement_request("Fix the broad exception handling you mentioned"))
+        self.assertTrue(is_self_improvement_request("Implement those fixes"))
+        self.assertTrue(is_self_improvement_request("Can you perform these fixes?"))
+
+    def test_detects_contextual_follow_up_to_a_prior_code_audit(self):
+        history = [{"role":"assistant","content":"I found a broad exception handling issue in main.py."}]
+        self.assertTrue(is_self_improvement_request("Check if you can properly perform these fixes", history))
+
+    def test_does_not_treat_unrelated_chat_as_a_code_change(self):
+        history = [{"role":"assistant","content":"The weather is clear."}]
+        self.assertFalse(is_self_improvement_request("What is the weather today?", history))
+        self.assertFalse(is_self_improvement_request("How does Python exception handling work?"))
 
 
 class SelfImprovementEvaluatorTests(unittest.TestCase):
