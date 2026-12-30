@@ -1,0 +1,17 @@
+{
+  "product": "AETHER",
+  "release": "mobile-app-experience",
+  "version": 1,
+  "source_commit": "e6be641a347ebd215f25ffb671bb9b7282584cb0",
+  "capabilities": [
+    "standalone-pwa",
+    "offline-chat-cache",
+    "thinking-progress-accordion",
+    "free-image-generation",
+    "experimental-video-storyboards",
+    "creator-device-sessions",
+    "hands-free-voice",
+    "owner-approved-self-improvement"
+  ],
+  "note": "Free provider quotas and device capabilities apply."
+}
