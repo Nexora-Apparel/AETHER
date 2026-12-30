@@ -62,6 +62,41 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("requires a secret key for generation", docs)
         self.assertIn("not a keyless or guaranteed-free service", docs)
 
+    def test_pollinations_secret_is_wired_to_authenticated_text_and_image_clients(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        provider = (ROOT / "cloudflare/src/openrouter_runtime.py").read_text()
+        config = tomllib.loads((ROOT / "cloudflare/wrangler.toml").read_text())
+        example = (ROOT / ".env.example").read_text()
+        self.assertIn('getattr(env, "POLLINATIONS_API_KEY", None)', source)
+        self.assertIn('Authorization', provider)
+        self.assertIn('self.authenticated_endpoint if self._key else self.anonymous_endpoint', provider)
+        self.assertIn('https://gen.pollinations.ai/v1/chat/completions', provider)
+        self.assertIn('https://text.pollinations.ai/openai', provider)
+        self.assertIn('https://gen.pollinations.ai/image/', provider)
+        self.assertIn('PollinationsImageProvider(pollinations_key).generate(prompt)', source)
+        self.assertIn('POLLINATIONS_API_KEY=', example)
+        self.assertIn('wrangler secret put POLLINATIONS_API_KEY', (ROOT / "cloudflare/wrangler.toml").read_text())
+        self.assertEqual(config["name"], "aether-cloud")
+
+    def test_pollinations_text_keyless_fallback_is_attempted_without_auth_header(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        provider = (ROOT / "cloudflare/src/openrouter_runtime.py").read_text()
+        self.assertIn('PollinationsLiveProvider(pollinations_key).complete(', source)
+        self.assertIn('endpoint = self.authenticated_endpoint if self._key else self.anonymous_endpoint', provider)
+        self.assertIn('if self._key:', provider)
+        self.assertIn('headers["Authorization"] = f"Bearer {self._key}"', provider)
+        self.assertIn('provider = "pollinations" if self._key else "pollinations-anonymous"', provider)
+
+    def test_startup_always_resets_sections_and_bfcache_to_chat(self):
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        service_worker = (ROOT / "cloudflare/public/sw.js").read_text()
+        self.assertIn('let activeView = "chat";', script)
+        self.assertIn('setActiveView("chat");', script)
+        self.assertIn('["memory-dialog", "section-dialog", "creator-dialog"]', script)
+        self.assertIn('window.addEventListener("pageshow", resetInitialView);', script)
+        self.assertIn('const CACHE_NAME = "aether-shell-v18";', service_worker)
+
+
 
     def test_auto_failover_chains_kilo_openrouter_and_pollinations(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
