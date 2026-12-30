@@ -9,7 +9,7 @@ import secrets
 import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -409,7 +409,7 @@ async def upload_creator_file(
         raise HTTPException(status_code=415, detail="This active or executable file type is not accepted")
     if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", content_type):
         content_type = "application/octet-stream"
-    file_name = _creator_storage_filename(request.headers.get("x-file-name"))
+    file_name = _creator_storage_filename(unquote(request.headers.get("x-file-name") or ""))
     file_id = secrets.token_urlsafe(18)
     owner_prefix = hashlib.sha256(owner.owner_id.encode("utf-8")).hexdigest()
     object_key = "creator/" + owner_prefix + "/" + file_id
