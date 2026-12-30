@@ -1601,6 +1601,17 @@
     container.append(preview);
   }
 
+  function assertCreatorStorageWifi(wifiOnly, confirmWifi, operation) {
+    if (!wifiOnly.checked) return;
+    const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (connection && connection.type && connection.type !== "wifi") {
+      throw new Error("Wi-Fi-only mode blocked this " + operation + " because the connection is not Wi-Fi.");
+    }
+    if ((!connection || !connection.type) && !confirmWifi.checked) {
+      throw new Error("Confirm that this device is on Wi-Fi before this " + operation + ".");
+    }
+  }
+
   async function loadCreatorStorageSection(content) {
     content.querySelectorAll("[data-object-url]").forEach(node => {
       try { URL.revokeObjectURL(node.dataset.objectUrl); } catch {}
@@ -1714,7 +1725,11 @@
           play.disabled = true;
           try {
             const saved = await cacheRead("offline-media:" + file.file_id);
-            const blob = saved && saved.blob ? saved.blob : await fetchCreatorStorageBlob(file);
+            let blob = saved && saved.blob ? saved.blob : null;
+            if (!blob) {
+              assertCreatorStorageWifi(wifiOnly, confirmWifi, "cloud download");
+              blob = await fetchCreatorStorageBlob(file);
+            }
             renderCreatorMediaPreview(row, file, blob);
           } catch (error) { toast(error.message || "File could not be opened."); }
           finally { play.disabled = false; }
@@ -1733,15 +1748,7 @@
               offline.textContent = "Save offline";
               toast("Offline copy removed from this device.");
             } else {
-              if (wifiOnly.checked) {
-                const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-                if (connection && connection.type !== "wifi" && connection.type) {
-                  throw new Error("Wi-Fi-only mode blocked this upload because the connection is not Wi-Fi.");
-                }
-                if ((!connection || !connection.type) && !confirmWifi.checked) {
-                  throw new Error("Confirm that this device is on Wi-Fi before uploading.");
-                }
-              }
+              assertCreatorStorageWifi(wifiOnly, confirmWifi, "offline download");
               const blob = await fetchCreatorStorageBlob(file);
               await saveCreatorMediaOffline(file, blob);
               offline.textContent = "Remove offline";
@@ -1815,17 +1822,8 @@
       const selected = Array.from(picker.files || []);
       picker.value = "";
       if (!selected.length) return;
-      const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-      if (wifiOnly.checked) {
-        if (connection && connection.type && connection.type !== "wifi") {
-          toast("Wi-Fi-only mode blocked uploads on this connection.");
-          return;
-        }
-        if ((!connection || !connection.type) && !confirmWifi.checked) {
-          toast("Confirm that this device is on Wi-Fi before uploading.");
-          return;
-        }
-      }
+      try { assertCreatorStorageWifi(wifiOnly, confirmWifi, "upload"); }
+      catch (error) { toast(error.message); return; }
       uploadButton.disabled = true;
       for (const file of selected) {
         if (file.size > 20 * 1024 * 1024) {
