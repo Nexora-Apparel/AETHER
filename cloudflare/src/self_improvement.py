@@ -27,8 +27,8 @@ IMPROVEMENT_TARGET_TEST_PAIRS = {
     "cloudflare/src/project_repository.py": "tests/test_project_workspace.py",
     "cloudflare/src/research_runtime.py": "tests/test_research_runtime.py",
     "cloudflare/src/chat_repository.py": "tests/test_chat_memory_repository.py",
-    "cloudflare/src/main.py": "backend/tests/test_tool_runtime.py",
-    "cloudflare/src/self_improvement.py": "backend/tests/test_self_improvement.py",
+    "cloudflare/src/main.py": "backend/tests/test_chat_self_improvement_tool.py",
+    "cloudflare/src/self_improvement.py": "backend/tests/test_self_improvement_large_file_slicing.py",
 }
 
 
@@ -145,22 +145,22 @@ def build_targeted_line_windows(source: str, request: str, *, radius: int = 40,
         return []
     lowered = request.casefold()
     patterns = [
-        r"^\\s*async?\\s+def\\s+propose_self_improvement_pr\\b",
-        r"^\\s*async?\\s+def\\s+read_repo_file\\b",
-        r"^\\s*def\\s+apply_unified_hunks\\b",
+        r"^\s*(?:async\s+)?def\s+propose_self_improvement_pr\b",
+        r"^\s*(?:async\s+)?def\s+read_repo_file\b",
+        r"^\s*def\s+apply_unified_hunks\b",
     ]
-    if re.search(r"\\b(?:error|errors|exception|exceptions|failure|failures|fix|repair|bug|bugs)\\b", lowered):
-        patterns.extend([r"^\\s*except\\s+Exception\\s*:", r"^\\s*except\\s*:", r"raise\\s+(?:RuntimeError|ValueError)"])
+    if re.search(r"\b(?:error|errors|exception|exceptions|failure|failures|fix|repair|bug|bugs)\b", lowered):
+        patterns.extend([r"^\s*except\s+Exception\s*:", r"^\s*except\s*:",
+                         r"raise\s+(?:RuntimeError|ValueError)"])
     identifiers = re.findall(r"`([A-Za-z_][A-Za-z0-9_.]*)`", request)
     for identifier in identifiers[:12]:
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", identifier):
-            patterns.append(r"\\b" + re.escape(identifier) + r"\\b")
+            patterns.append(r"\b" + re.escape(identifier) + r"\b")
     matches: list[int] = []
     for pattern in patterns:
         compiled = re.compile(pattern)
         matches.extend(index for index, line in enumerate(lines) if compiled.search(line))
     if not matches:
-        # A deterministic fallback targets the request-relevant coordinator and patch primitives.
         for index, line in enumerate(lines):
             if re.search(r"propose_self_improvement_pr|apply_unified_hunks|read_repo_file", line):
                 matches.append(index)
@@ -174,19 +174,10 @@ def build_targeted_line_windows(source: str, request: str, *, radius: int = 40,
         else:
             spans.append([start, end])
     windows: list[dict[str, Any]] = []
-    for start, end in spans:
-        if len(windows) >= max_windows:
-            break
+    for start, end in spans[:max_windows]:
         chunk = "".join(lines[start:end])
         if len(chunk) > max_chars:
-            # Keep the symbol's center in view while preserving the configured character cap.
-            center = min(max(start, next((m for m in matches if start <= m < end), start)), end - 1)
-            half = max(1, max_chars // 2)
-            left = max(start, center - half // 100)
-            right = min(end, left + max(1, max_chars // 80))
-            chunk = "".join(lines[left:right])
-            start = left
-            end = right
+            raise RuntimeError("targeted_window_exceeds_model_limit")
         windows.append({"start_line": start + 1, "end_line": end, "content": chunk})
     if not windows:
         raise RuntimeError("targeted_window_extraction_failed")
@@ -207,8 +198,7 @@ def apply_targeted_window_patches(source: str, windows: list[dict[str, Any]],
     for item in patches:
         if not isinstance(item, dict):
             raise ValueError("targeted_window_patch_invalid")
-        start = item.get("start_line")
-        patch = item.get("patch")
+        start, patch = item.get("start_line"), item.get("patch")
         window = by_start.get(start)
         if start in seen or not isinstance(patch, str) or not patch.strip() or len(patch) > 12000 or not window:
             raise ValueError("targeted_window_patch_invalid")
