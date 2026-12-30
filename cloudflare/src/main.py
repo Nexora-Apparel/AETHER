@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from workers import WorkerEntrypoint, asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
-from crypto import encrypt_task_input
+from crypto import encrypt_task_input, decrypt_task_input
 from d1 import D1Database
 from runtime_bindings import read_runtime_binding
 from identity_repository import D1AccessIdentityRepository, OwnerRecord
@@ -298,6 +298,69 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
         "email": owner.email,
         "created_at": owner.created_at,
         "last_seen_at": owner.last_seen_at,
+    }
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=3500)
+
+
+@app.post("/v1/tts")
+async def generate_neural_speech(
+    payload: TTSRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Generate cloud neural speech; no Android speech pack is required."""
+    await _verified_owner(cf_access_jwt_assertion)
+    ai_binding = getattr(env, "AI", None)
+    if ai_binding is None:
+        raise HTTPException(status_code=503, detail="Cloud neural speech is not configured")
+    text_value = re.sub(r"\\s+", " ", payload.text).strip()
+    if not text_value:
+        raise HTTPException(status_code=422, detail="Speech text is empty")
+    try:
+        audio_response = await ai_binding.run(
+            "@cf/deepgram/aura-1",
+            {"text": text_value, "speaker": "asteria", "encoding": "mp3"},
+            {"returnRawResponse": True},
+        )
+        if not hasattr(audio_response, "arrayBuffer"):
+            raise RuntimeError("TTS provider did not return an audio response")
+        from pyodide.ffi import to_py
+        buffer = await audio_response.arrayBuffer()
+        audio_bytes = bytes(to_py(buffer))
+        if not audio_bytes:
+            raise RuntimeError("TTS provider returned empty audio")
+        return {
+            "ok": True,
+            "provider": "cloudflare-workers-ai-deepgram-aura-1",
+            "content_type": "audio/mpeg",
+            "audio_base64": base64.b64encode(audio_bytes).decode("ascii"),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
+        raise HTTPException(status_code=503, detail="Cloud neural speech is temporarily unavailable") from None
+
+
+@app.get("/v1/models/health")
+async def model_health(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Return safe live configuration/availability signals without exposing secrets."""
+    await _verified_owner(cf_access_jwt_assertion)
+    ai_ready = getattr(env, "AI", None) is not None
+    openrouter_ready = bool(getattr(env, "OPENROUTER_API_KEY", None))
+    # Kilo's anonymous free route is keyless; service reachability is checked on use.
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "models": [
+            {"id": "cloudflare-workers-ai", "name": "Cloudflare Workers AI", "status": "Active" if ai_ready else "Needs Key", "detail": "Worker AI binding " + ("available" if ai_ready else "not bound") + "; provider capacity is checked per request."},
+            {"id": "openrouter-free", "name": "OpenRouter :free", "status": "Active" if openrouter_ready else "Needs Key", "detail": "Server-side API key " + ("configured" if openrouter_ready else "not configured") + "; free-model rate limits apply."},
+            {"id": "kilo-auto-free", "name": "Kilo Auto Free", "status": "Active", "detail": "Keyless route enabled; live capacity is verified when a request is made."},
+            {"id": "pollinations", "name": "Pollinations.ai", "status": "Active", "detail": "Keyless community image fallback; availability and limits are not guaranteed."},
+        ],
     }
 
 
@@ -982,7 +1045,7 @@ async def generate_image(
         raise HTTPException(status_code=422, detail="Describe the image you want to create")
     database = D1Database(env.AETHER_DB)
     try:
-        if not await _reserve_media_budget(database, "image", 5):
+        if not await _reserve_media_budget(database, "image", 15):
             raise HTTPException(status_code=429, detail="The free image allowance for today is used. Try again tomorrow.")
         ai_binding = getattr(env, "AI", None)
         if ai_binding is not None and payload.provider != "pollinations":
@@ -1719,7 +1782,7 @@ async def chat(
             r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online)\b",
             payload.message or "", re.IGNORECASE,
         ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\b", payload.message or "", re.IGNORECASE)):
-            research_result = await execute_research(payload.message, force=payload.research_enabled)
+            research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None))
             context.append({
                 "role": "system",
                 "content": (
