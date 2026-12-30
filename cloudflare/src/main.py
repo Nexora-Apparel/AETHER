@@ -2194,6 +2194,7 @@ class ProjectUpdateRequest(BaseModel):
 class PluginInstallationRequest(BaseModel):
     enabled: bool
     granted_permissions: list[str] = Field(default_factory=list, max_length=20)
+    config: dict = Field(default_factory=dict)
 
 
 class PluginActionRequest(BaseModel):
@@ -2203,6 +2204,21 @@ class PluginActionRequest(BaseModel):
 
 class PluginApprovalDecisionRequest(BaseModel):
     approved: bool
+
+
+_CONNECTOR_CATALOG = [
+    {"plugin_id":"github","name":"GitHub","description":"Repository inspection, branches, commits and pull-request workflows."},
+    {"plugin_id":"hatchable","name":"Hatchable","description":"Full-stack application hosting and managed Postgres connector settings."},
+    {"plugin_id":"vercel","name":"Vercel","description":"Frontend and serverless deployment connector settings."},
+    {"plugin_id":"neon","name":"Neon","description":"Serverless Postgres database connector settings."},
+    {"plugin_id":"supabase","name":"Supabase","description":"Postgres, authentication and storage connector settings."},
+    {"plugin_id":"huggingface","name":"Hugging Face","description":"Open model and Spaces connector settings."},
+    {"plugin_id":"tavily","name":"Tavily Search","description":"Optional broad AI web search API."},
+    {"plugin_id":"exa","name":"Exa Search","description":"Optional neural web search API."},
+    {"plugin_id":"brave_search","name":"Brave Search","description":"Optional web search API."},
+    {"plugin_id":"custom_mcp","name":"Custom MCP Server","description":"Store a custom MCP endpoint and access credential for a future registered adapter."},
+]
+_CONNECTOR_IDS = {item["plugin_id"] for item in _CONNECTOR_CATALOG}
 
 
 def _plugin_manifest_payload(manifest, installation=None):
@@ -2577,12 +2593,20 @@ async def list_plugins(
                 owner.owner_id, "calculator", enabled=True, granted_permissions=()
             )
         installations = {item.plugin_id: item for item in await repository.list_for_owner(owner.owner_id)}
-        return {
-            "items": [
-                _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
-                for manifest in registry.manifests()
-            ]
-        }
+        items = [
+            _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
+            for manifest in registry.manifests()
+        ]
+        for connector in _CONNECTOR_CATALOG:
+            installation = installations.get(connector["plugin_id"])
+            items.append({
+                **connector, "version": "connector-config-v1",
+                "installed": installation is not None,
+                "enabled": bool(installation.enabled) if installation else False,
+                "granted_permissions": list(installation.granted_permissions) if installation else [],
+                "actions": [], "connector_only": True,
+            })
+        return {"items": items}
     except Exception:
         raise HTTPException(status_code=503, detail="Plugin registry could not be loaded") from None
 
@@ -2596,21 +2620,54 @@ async def set_plugin_installation(
     owner = await _verified_owner(cf_access_jwt_assertion)
     registry = build_builtin_registry()
     manifest = next((item for item in registry.manifests() if item.plugin_id == plugin_id), None)
-    if manifest is None:
-        raise HTTPException(status_code=404, detail="Plugin is not registered in this Worker")
-    allowed = {permission for action in manifest.actions for permission in action.permissions}
+    if manifest is None and plugin_id not in _CONNECTOR_IDS:
+        raise HTTPException(status_code=404, detail="Connector is not in the supported catalog")
+    allowed = {permission for action in manifest.actions for permission in action.permissions} if manifest else set()
     requested = set(payload.granted_permissions)
     if not requested.issubset(allowed):
         raise HTTPException(status_code=422, detail="Requested plugin permissions exceed its registered manifest")
+    if len(json.dumps(payload.config, ensure_ascii=False)) > 12000:
+        raise HTTPException(status_code=413, detail="Plugin configuration is too large")
+    if plugin_id == "custom_mcp":
+        endpoint = payload.config.get("server_url", "")
+        try:
+            parsed = urlsplit(validate_public_http_url(endpoint))
+            if parsed.scheme != "https":
+                raise ValueError("https_required")
+        except Exception:
+            raise HTTPException(status_code=422, detail="Custom MCP servers must use a public HTTPS URL") from None
     try:
-        await D1PluginRepository(D1Database(env.AETHER_DB)).set_installation(
-            owner.owner_id, plugin_id, enabled=payload.enabled,
-            granted_permissions=tuple(requested),
-        )
+        database = D1Database(env.AETHER_DB)
+        repository = D1PluginRepository(database)
+        await repository.set_installation(owner.owner_id, plugin_id, enabled=payload.enabled, granted_permissions=tuple(requested))
+        if payload.config:
+            key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+            if not key:
+                raise HTTPException(status_code=503, detail="Encrypted plugin configuration is not ready")
+            nonce, ciphertext = await encrypt_task_input(
+                json.dumps(payload.config, ensure_ascii=False), key_b64=key,
+                owner_id=owner.owner_id, task_id="plugin:" + plugin_id,
+            )
+            await repository.set_encrypted_config(owner.owner_id, plugin_id, nonce, ciphertext)
         return {"ok": True, "plugin_id": plugin_id, "enabled": payload.enabled,
-                "granted_permissions": sorted(requested)}
+                "configured": bool(payload.config), "granted_permissions": sorted(requested)}
     except Exception:
         raise HTTPException(status_code=503, detail="Plugin installation could not be saved") from None
+
+
+@app.delete("/v1/plugins/{plugin_id}")
+async def disconnect_plugin(
+    plugin_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if plugin_id not in _CONNECTOR_IDS and plugin_id != "calculator":
+        raise HTTPException(status_code=404, detail="Plugin is not registered")
+    try:
+        removed = await D1PluginRepository(D1Database(env.AETHER_DB)).disconnect(owner.owner_id, plugin_id)
+        return {"ok": True, "plugin_id": plugin_id, "disconnected": removed}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Plugin could not be disconnected") from None
 
 
 @app.post("/v1/plugins/{plugin_id}/actions/{action_name}")
