@@ -81,7 +81,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v6", self.sw)
+        self.assertIn("aether-shell-v7", self.sw)
         self.assertIn("/static/icon-192.png", self.sw)
         self.assertIn("/static/icon-512.png", self.sw)
         icon_sources = [item["src"] for item in manifest["icons"]]
@@ -107,7 +107,26 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('Recent cycles', self.client)
         self.assertIn('Diagnostic evidence', self.client)
         self.assertIn('Persisted lessons', self.client)
-        self.assertIn('aether-shell-v6', self.sw)
+        self.assertIn('aether-shell-v7', self.sw)
+
+    def test_private_storage_ui_supports_wifi_only_uploads_and_offline_media(self):
+        self.assertIn('data-section="storage"', self.html)
+        self.assertIn('if (section === "storage")', self.client)
+        self.assertIn('api("/v1/storage/files")', self.client)
+        self.assertIn('method: "POST"', self.client)
+        self.assertIn('X-File-Name', self.client)
+        self.assertIn('aether-storage-wifi-only', self.client)
+        self.assertIn('navigator.connection', self.client)
+        self.assertIn('assertCreatorStorageWifi(wifiOnly, confirmWifi, "cloud download")', self.client)
+        self.assertIn('Save offline', self.client)
+        self.assertIn('Open offline', self.client)
+        self.assertIn('offline-media:', self.client)
+        self.assertIn('navigator.storage.estimate', self.client)
+        self.assertIn('navigator.storage.persist', self.client)
+        self.assertIn('20 MiB', self.client)
+        self.assertIn('aether-shell-v7', self.sw)
+        backend_sw = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn('aether-shell-v7', backend_sw)
 
     def test_chat_history_delete_is_directly_accessible_and_clears_device_cache(self):
         self.assertIn('@app.delete("/v1/conversations/{conversation_id}")', self.main)
@@ -160,10 +179,17 @@ class CreatorPrivateStorageTests(unittest.TestCase):
         connection.execute("INSERT INTO access_identities(owner_id,email) VALUES ('owner-b','b@example.test')")
         migration = ROOT / "cloudflare" / "migrations" / "0016_private_creator_storage.sql"
         connection.executescript(migration.read_text(encoding="utf-8"))
+        operation_budget_migration = ROOT / "cloudflare" / "migrations" / "0017_creator_storage_operation_budgets.sql"
+        connection.executescript(operation_budget_migration.read_text(encoding="utf-8"))
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
         self.assertTrue({"creator_storage_files", "creator_storage_usage"}.issubset(tables))
+        usage_columns = {row[1] for row in connection.execute("PRAGMA table_info(creator_storage_usage)")}
+        self.assertTrue({"budget_month", "class_a_operations", "class_b_operations"}.issubset(usage_columns))
+        migration_versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
+        self.assertIn("0015_mobile_app_creator_media", migration_versions)
+        self.assertIn("0017_creator_storage_operation_budgets", migration_versions)
         connection.execute(
             """INSERT INTO creator_storage_files
                (file_id,owner_id,object_key,file_name,content_type,size_bytes,created_at)
@@ -226,6 +252,10 @@ class CreatorPrivateStorageTests(unittest.TestCase):
         self.assertIn('"X-Content-Type-Options": "nosniff"', source)
         self.assertIn("_CREATOR_STORAGE_QUOTA_BYTES = 8 * 1024 * 1024 * 1024", source)
         self.assertIn("_CREATOR_STORAGE_FILE_LIMIT_BYTES = 20 * 1024 * 1024", source)
+        self.assertIn("_CREATOR_CLASS_A_MONTHLY_CAP = 900_000", source)
+        self.assertIn("_CREATOR_CLASS_B_MONTHLY_CAP = 9_000_000", source)
+        self.assertIn("async def _reserve_creator_storage_read", source)
+        self.assertIn("0017_creator_storage_operation_budgets", source)
 
 
 if __name__ == "__main__":
