@@ -6,7 +6,7 @@ from pathlib import Path
 
 
 class CloudflareHealthSchemaTests(unittest.TestCase):
-    def test_health_endpoint_requires_and_reports_latest_diagnostic_migration(self):
+    def test_health_endpoint_requires_and_reports_latest_mobile_migration(self):
         source = (
             Path(__file__).resolve().parents[1]
             / "cloudflare" / "src" / "main.py"
@@ -21,10 +21,11 @@ class CloudflareHealthSchemaTests(unittest.TestCase):
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         self.assertIn("0014_diagnostic_evidence", constants)
+        self.assertIn("0015_mobile_app_creator_media", constants)
         self.assertTrue(any(
             isinstance(node, ast.Subscript)
             and isinstance(node.value, ast.Name)
-            and node.value.id == "diagnostic_migration"
+            and node.value.id == "mobile_migration"
             for node in ast.walk(health)
         ))
 
