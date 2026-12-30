@@ -5,6 +5,7 @@ Every :free generation attempt reserves one UTC-day slot before the request.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -197,10 +198,12 @@ class OpenRouterLiveProvider:
 
 
 class KiloAnonymousFreeProvider:
-    """Kilo's anonymous free-model router; never sends an API key or paid model ID."""
+    """Kilo's anonymous free-model router with one bounded transient retry."""
 
     endpoint = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
     model = "kilo-auto/free"
+    max_attempts = 2
+    retry_delay_seconds = 0.25
 
     def __init__(self, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
         self._transport = transport or FetchTransport()
@@ -223,40 +226,56 @@ class KiloAnonymousFreeProvider:
             body["tools"] = tools
             body["tool_choice"] = "auto"
             body["parallel_tool_calls"] = False
-        try:
-            # Anonymous requests intentionally contain no Authorization header.
-            status, payload = await self._transport.post_json(
-                self.endpoint,
-                {"Content-Type": "application/json", "Accept": "application/json"},
-                body,
+
+        for attempt in range(self.max_attempts):
+            try:
+                # Anonymous requests intentionally contain no Authorization header.
+                status, payload = await self._transport.post_json(
+                    self.endpoint,
+                    {"Content-Type": "application/json", "Accept": "application/json"},
+                    body,
+                )
+            except Exception:
+                self.last_failure_reason = "network_error"
+                self._diagnostic("kilo", "transport", self.last_failure_reason)
+                if attempt + 1 < self.max_attempts:
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                return None
+
+            if status == 429:
+                # Do not retry rate limits: another immediate request increases
+                # pressure on the same anonymous quota and delays other providers.
+                self.last_failure_reason = "rate_limited"
+                self._diagnostic("kilo", "response", "http_429")
+                return None
+            if status >= 500:
+                self.last_failure_reason = "temporarily_unavailable"
+                self._diagnostic("kilo", "response", "http_5xx")
+                if attempt + 1 < self.max_attempts:
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                return None
+            if status < 200 or status >= 300:
+                self.last_failure_reason = "request_rejected"
+                self._diagnostic("kilo", "response", "http_4xx")
+                return None
+            choices = payload.get("choices") if isinstance(payload, dict) else None
+            if not isinstance(choices, list) or not choices:
+                self.last_failure_reason = "empty_response"
+                self._diagnostic("kilo", "response", "empty_choices")
+                if attempt + 1 < self.max_attempts:
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                return None
+
+            self.last_failure_reason = ""
+            return ProviderResult(
+                payload=payload,
+                model=str(payload.get("model") or self.model),
+                provider="kilo",
             )
-        except Exception:
-            self.last_failure_reason = "network_error"
-            self._diagnostic("kilo", "transport", self.last_failure_reason)
-            return None
-        if status == 429:
-            self.last_failure_reason = "rate_limited"
-            self._diagnostic("kilo", "response", "http_429")
-            return None
-        if status >= 500:
-            self.last_failure_reason = "temporarily_unavailable"
-            self._diagnostic("kilo", "response", "http_5xx")
-            return None
-        if status < 200 or status >= 300:
-            self.last_failure_reason = "request_rejected"
-            self._diagnostic("kilo", "response", "http_4xx")
-            return None
-        choices = payload.get("choices") if isinstance(payload, dict) else None
-        if not isinstance(choices, list) or not choices:
-            self.last_failure_reason = "empty_response"
-            self._diagnostic("kilo", "response", "empty_choices")
-            return None
-        self.last_failure_reason = ""
-        return ProviderResult(
-            payload=payload,
-            model=str(payload.get("model") or self.model),
-            provider="kilo",
-        )
+        return None
 
 
 class NVIDIANIMProvider:
