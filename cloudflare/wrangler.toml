@@ -6,7 +6,8 @@ compatibility_flags = ["python_workers"]
 
 # OPENROUTER_API_KEY is a Worker secret, never a [vars] value:
 #   wrangler secret put OPENROUTER_API_KEY
-# Optional user-authorized Pollinations fallback (balance-backed):
+# Optional user-authorized Pollinations text + image fallback (balance-backed).
+# This is a Worker secret, never a [vars] entry:
 #   wrangler secret put POLLINATIONS_API_KEY
 [vars]
 ACCESS_TEAM_DOMAIN = "https://long-dust-07c9.cloudflareaccess.com"
