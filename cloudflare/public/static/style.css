@@ -86,3 +86,25 @@
 @media(max-width:380px){.install-app-button{padding:0 7px;font-size:10px}.model-selector{max-width:42vw}}
 
 .improvement-status{display:flex;flex-direction:column;gap:8px;margin:10px 0;padding:13px;border:1px solid #3d3d3d;border-radius:11px;background:#1d1d1d;color:#ddd;font-size:12px}.improvement-status p{margin:0;color:#bbb;line-height:1.45}.improvement-status small{display:block;color:#999;line-height:1.5;overflow-wrap:anywhere}.improvement-status strong:not(:first-child){margin-top:8px}.improvement-history-row{padding:8px 0;border-top:1px solid #343434;font-size:11px;overflow-wrap:anywhere}
+
+.storage-intro{color:#aaa;font-size:12px;line-height:1.55;margin:4px 0 12px}
+.storage-controls{display:flex;flex-direction:column;gap:9px;padding:12px;margin:10px 0;border:1px solid #393939;border-radius:12px;background:#1d1d1d}
+.storage-toggle{display:flex;align-items:flex-start;gap:9px;color:#ddd;font-size:12px;line-height:1.45}
+.storage-toggle input{accent-color:#a6a6a6;margin:2px 0 0}
+.storage-status{font-size:12px;color:#bdbdbd;line-height:1.5;overflow-wrap:anywhere}
+.storage-usage{display:flex;flex-direction:column;gap:8px;padding:12px;margin:10px 0;border:1px solid #393939;border-radius:12px;background:#1d1d1d}
+.storage-usage small,.storage-limit-note{font-size:11px;color:#999;line-height:1.5}
+.storage-usage progress{width:100%;height:8px;accent-color:#8caa9b}
+.storage-file-list{display:flex;flex-direction:column;gap:9px;margin:10px 0}
+.storage-file-row{display:flex;flex-direction:column;gap:7px;padding:12px;border:1px solid #393939;border-radius:12px;background:#1d1d1d;min-width:0}
+.storage-file-row strong{font-size:13px;overflow-wrap:anywhere;color:#eee}
+.storage-file-row small{font-size:11px;color:#999;overflow-wrap:anywhere}
+.storage-file-actions{display:flex;flex-wrap:wrap;gap:7px}
+.storage-file-actions button,.storage-file-row>button{border:1px solid #454545;border-radius:8px;padding:7px 10px;background:#292929;color:#ddd;font-size:11px}
+.storage-file-actions button:disabled{opacity:.5}
+.storage-offline-heading{display:block;margin:18px 0 4px;font-size:13px;color:#ddd}
+.storage-preview{margin-top:8px;overflow:hidden;border-radius:9px;background:#111}
+.storage-preview video,.storage-preview img{display:block;width:100%;max-height:340px;object-fit:contain;background:#111}
+.storage-preview audio{display:block;width:100%;padding:8px}
+.storage-preview a{display:block;padding:12px;color:#ddd;font-size:12px;overflow-wrap:anywhere}
+.storage-limit-note{display:block;margin:12px 0 4px}
