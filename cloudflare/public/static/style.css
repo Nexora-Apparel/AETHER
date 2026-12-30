@@ -119,3 +119,14 @@
 .storage-preview audio{display:block;width:100%;padding:8px}
 .storage-preview a{display:block;padding:12px;color:#ddd;font-size:12px;overflow-wrap:anywhere}
 .storage-limit-note{display:block;margin:12px 0 4px}
+
+.plugin-tabs{display:flex;gap:8px;margin:0 0 16px;padding:4px;border-bottom:1px solid #343434}
+.plugin-tab{flex:1;min-height:40px;border:0;border-radius:9px;background:transparent;color:#aaa;font-size:13px;font-weight:600}
+.plugin-tab.active{background:#2a2a2a;color:#fff}
+.plugin-list{display:flex;flex-direction:column;gap:12px}
+.plugin-card{display:flex;flex-direction:column;gap:8px;padding:15px;border:1px solid #343434;border-radius:13px;background:#202020}
+.plugin-card strong{font-size:15px;color:#f3f3f3}
+.plugin-card p{margin:0;color:#bbb;font-size:13px;line-height:1.5}
+.plugin-card small{color:#9dbaaa;font-size:11px}
+.plugin-card .plugin-permissions{color:#999}
+.plugin-card .section-primary-button{align-self:flex-start}
