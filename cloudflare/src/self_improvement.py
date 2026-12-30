@@ -17,7 +17,7 @@ from typing import Any
 REPOSITORY = "Nexora-Apparel/AETHER"
 BRANCH_PREFIX = "agent/self-improve-"
 MAX_DAILY_CYCLES = 1
-ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "tests/", "docs/", "SESSION_REPORT.md")
+ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "tests/", "docs/", "SESSION_REPORT.md", "WISHLIST.md")
 FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
 
 
