@@ -30,6 +30,7 @@ from builtin_plugins import build_builtin_registry, calculator_context
 from plugin_registry import PluginExecutionContext, PluginApprovalRequired, PluginDisabled, PluginNotFound, PluginInputError
 from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
+from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
 from research_runtime import execute_research
 from context_window import build_bounded_context
@@ -2114,6 +2115,18 @@ class GoalStatusRequest(BaseModel):
     expected_version: int = Field(ge=1)
 
 
+class ProjectCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=3000)
+
+
+class ProjectUpdateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=3000)
+    status: Literal["planning", "building", "paused", "launched", "archived"]
+    expected_version: int = Field(ge=1)
+
+
 class PluginInstallationRequest(BaseModel):
     enabled: bool
     granted_permissions: list[str] = Field(default_factory=list, max_length=20)
@@ -2378,6 +2391,79 @@ async def append_personal_memory(
         raise
     except Exception:
         raise HTTPException(status_code=503, detail="Memory could not be saved") from None
+
+
+@app.get("/v1/projects")
+async def list_creator_projects(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        items = await D1ProjectRepository(D1Database(env.AETHER_DB)).list_for_owner(owner.owner_id)
+        return {"items": items}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Projects could not be loaded") from None
+
+
+@app.post("/v1/projects")
+async def create_creator_project(
+    payload: ProjectCreateRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        project = await D1ProjectRepository(D1Database(env.AETHER_DB)).create(
+            owner.owner_id, payload.title, payload.description
+        )
+        return {"ok": True, "project": project}
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Project title or description is invalid") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Project could not be created") from None
+
+
+@app.put("/v1/projects/{project_id}")
+async def update_creator_project(
+    project_id: str,
+    payload: ProjectUpdateRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,40}", project_id or ""):
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        project = await D1ProjectRepository(D1Database(env.AETHER_DB)).update(
+            owner.owner_id, project_id, payload.title, payload.description,
+            payload.status, payload.expected_version,
+        )
+        if project is None:
+            raise HTTPException(status_code=409, detail="Project changed or does not exist; refresh the workspace")
+        return {"ok": True, "project": project}
+    except HTTPException:
+        raise
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Project fields are invalid") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Project could not be updated") from None
+
+
+@app.delete("/v1/projects/{project_id}")
+async def delete_creator_project(
+    project_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,40}", project_id or ""):
+        raise HTTPException(status_code=404, detail="Project not found")
+    try:
+        deleted = await D1ProjectRepository(D1Database(env.AETHER_DB)).delete(owner.owner_id, project_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Project not found")
+        return {"ok": True, "project_id": project_id}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Project could not be deleted") from None
 
 
 @app.get("/v1/goals")
