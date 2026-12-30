@@ -2529,6 +2529,39 @@ async def serve_frontend(asset_path: str, request: Request):
     return Response(content=body, status_code=asset_response.status, headers=headers)
 
 
+async def _cleanup_expired_creator_storage_uploads(database: D1Database):
+    """Abort stale multipart sessions and release their reserved bytes."""
+    try:
+        rows = await database.fetch_all(
+            """SELECT upload_id,owner_id,object_key,r2_upload_id,total_size_bytes
+               FROM creator_storage_uploads WHERE expires_at <= ?
+               ORDER BY expires_at ASC LIMIT 20""",
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+    except Exception:
+        return
+    if not rows:
+        return
+    try:
+        bucket = _creator_storage_bucket()
+    except HTTPException:
+        return
+    for upload in rows:
+        try:
+            multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+            await multipart.abort()
+            await _release_creator_storage_reservation(
+                database, upload["owner_id"], int(upload["total_size_bytes"])
+            )
+            await database.execute(
+                "DELETE FROM creator_storage_uploads WHERE upload_id = ?",
+                (upload["upload_id"],),
+            )
+        except Exception:
+            # Keep the reservation and row for the next scheduled cleanup attempt.
+            continue
+
+
 class Default(WorkerEntrypoint):
     """Preserve FastAPI fetch handling and add the scheduled D1 consumer."""
 
@@ -2548,6 +2581,15 @@ class Default(WorkerEntrypoint):
             if migration is None:
                 print("AETHER scheduled worker deferred: task result migration is not applied")
                 return
+            try:
+                storage_migration = await database.fetch_one(
+                    "SELECT version FROM schema_migrations WHERE version = ?",
+                    ("0018_creator_storage_multipart_uploads",),
+                )
+                if storage_migration is not None:
+                    await _cleanup_expired_creator_storage_uploads(database)
+            except Exception as exc:
+                print("AETHER storage cleanup deferred:", type(exc).__name__)
             repository = D1TaskRepository(database)
             stage = "task_queue_preflight"
             if await repository.has_runnable_task():
