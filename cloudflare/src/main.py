@@ -1547,6 +1547,11 @@ async def assistant_context(
                 payload.conversation_id, owner.owner_id, limit=32
             )
         goals = await D1GoalRepository(database).list_for_owner(owner.owner_id)
+        wishlist = await database.fetch_all(
+            """SELECT wishlist_id, title, description, priority, status
+               FROM creator_wishlist WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 20""",
+            (owner.owner_id,),
+        )
         task_repository = D1TaskRepository(database)
         await task_repository.cancel_obvious_conversational_tasks(owner.owner_id)
         tasks = await task_repository.list_for_owner(
@@ -1631,6 +1636,7 @@ async def assistant_context(
             "conversation_memory": conversation_memory,
             "personal_memory": personal_memory,
             "goals": goals,
+            "wishlist": [dict(item) for item in wishlist],
             "tasks": [
                 {
                     "task_id": task.task_id, "title": task.title,
