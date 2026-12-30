@@ -780,7 +780,8 @@ class GitHubWorkspace:
                     and f"Target path: {path}" in existing_body
                     and f"Regression test: {test_path}" in existing_body):
                 return {"branch": existing_head, "number": int(existing_pr["number"]),
-                        "url": existing_pr.get("html_url", ""), "duplicate": True}
+                        "url": existing_pr.get("html_url", ""),
+                        "head_sha": str((existing_pr.get("head") or {}).get("sha", "")), "duplicate": True}
         branch = BRANCH_PREFIX + utc_now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
         await self.request("POST", f"/repos/{repo}/git/refs",
                            {"ref":"refs/heads/"+branch,"sha":base_sha})
@@ -806,7 +807,8 @@ class GitHubWorkspace:
                     "- CI must pass before review.\n"
                     "- This PR will not be merged or deployed automatically.\n"
                     "- Protected paths and permissions are outside the agent write allowlist.")})
-        return {"branch":branch,"number":int(pr["number"]),"url":pr["html_url"],"duplicate":False}
+        return {"branch":branch,"number":int(pr["number"]),"url":pr["html_url"],
+                "head_sha":str((pr.get("head") or {}).get("sha", "")),"duplicate":False}
 
 
 def _parse_workers_ai_proposal(response: Any) -> dict[str, Any]:
