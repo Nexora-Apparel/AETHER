@@ -333,7 +333,7 @@
     if (!pool.length) return null;
     const priority = [
       /google uk english female/i, /google us english/i, /microsoft aria/i,
-      /microsoft jenny/i, /samantha/i, /\\bava\\b/i
+      /microsoft jenny/i, /samantha/i, /\bava\b/i
     ];
     for (const pattern of priority) {
       const match = pool.find(voice => pattern.test(voice.name || ""));
@@ -394,7 +394,6 @@
       voiceSpeaking = true;
       if (voiceActive) {
         $("#voice-overlay").classList.add("speaking");
-        $("#voice-overlay").classList.add("speaking");
       }
     };
     utterance.onend = utterance.onerror = () => {
@@ -418,7 +417,7 @@
   function scheduleVoiceSubmission() {
     window.clearTimeout(voiceSilenceTimer);
     voiceSilenceTimer = window.setTimeout(() => {
-      const text = (voiceFinalTranscript + " " + voiceInterimTranscript).replace(/\\s+/g, " ").trim();
+      const text = (voiceFinalTranscript + " " + voiceInterimTranscript).replace(/\s+/g, " ").trim();
       if (!voiceActive || voicePaused || isGenerating || !text) return;
       voiceFinalTranscript = "";
       voiceInterimTranscript = "";
