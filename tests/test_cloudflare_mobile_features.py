@@ -84,7 +84,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("aether-shell-v11", self.sw)
         self.assertIn("Test Voice", self.client)
         self.assertIn("attempts >= 15", self.client)
-        self.assertIn("utterance.pitch = 1.06", self.client)
+        self.assertIn("utterance.pitch = 1.05", self.client)
         self.assertIn("max-height:75vh", self.css)
         self.assertIn("-webkit-overflow-scrolling:touch", self.css)
         self.assertIn("/static/icon-192.png", self.sw)
