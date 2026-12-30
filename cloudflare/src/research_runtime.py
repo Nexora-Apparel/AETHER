@@ -95,11 +95,19 @@ async def _worker_fetch(url: str, headers: dict[str, str]) -> tuple[int, str]:
     return int(response.status), str(await response.text())
 
 
+async def _worker_post_json(url: str, headers: dict[str, str], payload: dict) -> tuple[int, str]:
+    from js import Object, fetch
+    from pyodide.ffi import to_js
+    options = to_js({"method": "POST", "headers": headers, "body": json.dumps(payload, ensure_ascii=False)}, dict_converter=Object.fromEntries)
+    response = await fetch(url, options)
+    return int(response.status), str(await response.text())
+
+
 async def _safe_get(fetch_fn, url: str, headers: dict[str, str]) -> tuple[int, str]:
     return await fetch_fn(url, headers)
 
 
-async def execute_research(message: str, force: bool = False, fetcher=None, *, brave_key: str | None = None) -> dict:
+async def execute_research(message: str, force: bool = False, fetcher=None, *, brave_key: str | None = None, tavily_key: str | None = None, exa_key: str | None = None) -> dict:
     request = parse_research_request(message, force=force)
     if request is None:
         return {"available": False, "kind": "none", "content": "", "sources": []}
@@ -159,6 +167,35 @@ async def execute_research(message: str, force: bool = False, fetcher=None, *, b
             notes.append("Jina live search results (untrusted): " + body[:9000].strip())
         else:
             notes.append(f"Jina Search unavailable (HTTP {status}).")
+
+
+        if tavily_key:
+            try:
+                status, body = await _worker_post_json("https://api.tavily.com/search",
+                    {"Content-Type": "application/json", "Accept": "application/json"},
+                    {"api_key": tavily_key, "query": query, "search_depth": "advanced", "max_results": 5, "include_answer": True})
+                if 200 <= status < 300:
+                    payload = json.loads(body)
+                    if payload.get("answer"):
+                        notes.append("Tavily answer: " + str(payload["answer"])[:5000])
+                    for hit in payload.get("results", [])[:5]:
+                        results.append({"title": str(hit.get("title") or "")[:240], "url": str(hit.get("url") or "")[:2048]})
+                else:
+                    notes.append(f"Tavily Search unavailable (HTTP {status}).")
+            except Exception:
+                notes.append("Tavily Search request failed.")
+        if exa_key:
+            try:
+                status, body = await _worker_post_json("https://api.exa.ai/search",
+                    {"Content-Type": "application/json", "Accept": "application/json", "x-api-key": exa_key},
+                    {"query": query, "type": "auto", "numResults": 5, "contents": {"text": {"maxCharacters": 1200}}})
+                if 200 <= status < 300:
+                    for hit in json.loads(body).get("results", [])[:5]:
+                        results.append({"title": str(hit.get("title") or "")[:240], "url": str(hit.get("url") or "")[:2048]})
+                else:
+                    notes.append(f"Exa Search unavailable (HTTP {status}).")
+            except Exception:
+                notes.append("Exa Search request failed.")
 
         if brave_key:
             brave_url = "https://api.search.brave.com/res/v1/web/search?q=" + quote(query, safe="") + "&count=5"
