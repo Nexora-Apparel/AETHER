@@ -26,7 +26,7 @@ OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 # Diagnostics are deliberately allowlisted. Never log prompts, headers, keys,
 # provider response bodies, exception strings, or account identifiers.
 def emit_provider_diagnostic(provider: str, stage: str, code: str) -> None:
-    allowed_providers = {"openrouter", "cloudflare", "pollinations"}
+    allowed_providers = {"openrouter", "cloudflare", "pollinations", "kilo"}
     allowed_stages = {"quota", "transport", "response", "inference", "configuration"}
     allowed_codes = {
         "quota_database_error", "daily_cap_exhausted", "network_error",
@@ -194,6 +194,61 @@ class OpenRouterLiveProvider:
                 return ProviderResult(payload=payload, model=model, provider="openrouter")
             self._diagnostic("openrouter", "response", "empty_choices")
         return None
+
+
+class KiloAnonymousFreeProvider:
+    """Kilo's anonymous free-model router; never sends an API key or paid model ID."""
+
+    endpoint = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
+    model = "kilo-auto/free"
+
+    def __init__(self, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
+        self._transport = transport or FetchTransport()
+        self._diagnostic = diagnostic or emit_provider_diagnostic
+
+    async def complete(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+        *, max_tokens: int = 1024, temperature: float = 0.6,
+    ) -> ProviderResult | None:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": False,
+        }
+        if tools:
+            body["tools"] = tools
+            body["tool_choice"] = "auto"
+            body["parallel_tool_calls"] = False
+        try:
+            # Anonymous requests intentionally contain no Authorization header.
+            status, payload = await self._transport.post_json(
+                self.endpoint,
+                {"Content-Type": "application/json", "Accept": "application/json"},
+                body,
+            )
+        except Exception:
+            self._diagnostic("kilo", "transport", "network_error")
+            return None
+        if status == 429:
+            self._diagnostic("kilo", "response", "http_429")
+            return None
+        if status >= 500:
+            self._diagnostic("kilo", "response", "http_5xx")
+            return None
+        if status < 200 or status >= 300:
+            self._diagnostic("kilo", "response", "http_4xx")
+            return None
+        choices = payload.get("choices") if isinstance(payload, dict) else None
+        if not isinstance(choices, list) or not choices:
+            self._diagnostic("kilo", "response", "empty_choices")
+            return None
+        return ProviderResult(
+            payload=payload,
+            model=str(payload.get("model") or self.model),
+            provider="kilo",
+        )
 
 
 class PollinationsLiveProvider:
