@@ -388,6 +388,48 @@ class D1ImprovementRepository:
         return {str(row["outcome"]): int(row["count"]) for row in rows}
 
 
+    async def recent_runs(self, limit: int = 8) -> list[dict[str, Any]]:
+        """Return bounded, owner-visible cycle history without exposing raw diagnostics."""
+        bounded_limit = max(1, min(int(limit), 20))
+        rows = await self.db.fetch_all(
+            """SELECT run_id,status,trigger,started_at,finished_at,score,summary,
+                      branch_name,pr_number,error_code
+               FROM improvement_runs ORDER BY started_at DESC LIMIT ?""",
+            (bounded_limit,),
+        )
+        return [
+            {
+                "run_id": str(row.get("run_id", ""))[:32],
+                "status": str(row.get("status", ""))[:20],
+                "trigger": str(row.get("trigger", ""))[:20],
+                "started_at": str(row.get("started_at", ""))[:40],
+                "finished_at": str(row.get("finished_at", ""))[:40] if row.get("finished_at") else None,
+                "score": max(0.0, min(1.0, float(row.get("score", 0.0)))) if row.get("score") is not None else None,
+                "summary": " ".join(str(row.get("summary", "")).split())[:500],
+                "branch_name": str(row.get("branch_name", ""))[:100] if row.get("branch_name") else None,
+                "pr_number": int(row["pr_number"]) if row.get("pr_number") is not None else None,
+                "error_code": str(row.get("error_code", ""))[:96] if row.get("error_code") else None,
+            }
+            for row in rows
+        ]
+
+    async def scheduler_status(self) -> dict[str, Any]:
+        """Expose only safe scheduler counters and timestamps."""
+        row = await self.db.fetch_one(
+            """SELECT enabled,next_run_at,last_run_at,runs_today,budget_day
+               FROM improvement_scheduler WHERE scheduler_key = 'self-improvement'"""
+        )
+        if not row:
+            return {"enabled": False, "next_run_at": None, "last_run_at": None,
+                    "runs_today": 0, "budget_day": None}
+        return {
+            "enabled": bool(row.get("enabled")),
+            "next_run_at": (str(row["next_run_at"])[:40] if row.get("next_run_at") else None),
+            "last_run_at": (str(row["last_run_at"])[:40] if row.get("last_run_at") else None),
+            "runs_today": max(0, min(int(row.get("runs_today", 0)), MAX_DAILY_CYCLES)),
+            "budget_day": (str(row["budget_day"])[:10] if row.get("budget_day") else None),
+        }
+
     async def recent_lessons(self, limit: int = 12) -> list[dict[str, Any]]:
         """Retrieve persisted experience so future research actually uses it."""
         bounded_limit = max(1, min(int(limit), 20))

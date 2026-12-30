@@ -1493,9 +1493,81 @@
   }));
 
   async function loadSelfImprovementSection(content) {
-    const old = content.querySelector(".proposal-list");
-    if (old) old.remove();
-    const list = document.createElement("div"); list.className = "proposal-list";
+    content.querySelector(".improvement-status")?.remove();
+    content.querySelector(".proposal-list")?.remove();
+
+    const statusPanel = document.createElement("div");
+    statusPanel.className = "improvement-status";
+    statusPanel.textContent = "Loading scheduler, run history and learning evidence…";
+    content.append(statusPanel);
+    try {
+      const status = await api("/v1/self-improvement/status");
+      statusPanel.replaceChildren();
+      const scheduler = status.scheduler || {};
+      const counts = status.performance || {};
+      const total = Number(counts.success || 0) + Number(counts.failure || 0) + Number(counts.deferred || 0);
+      const heading = document.createElement("strong");
+      heading.textContent = "Engine status";
+      const state = document.createElement("p");
+      state.textContent = (scheduler.enabled ? "Scheduler enabled" : "Scheduler disabled")
+        + " · " + Number(scheduler.runs_today || 0) + "/1 cycle used today";
+      const metrics = document.createElement("small");
+      metrics.textContent = "30-day recorded outcomes · " + Number(counts.success || 0) + " success · "
+        + Number(counts.failure || 0) + " failure · " + Number(counts.deferred || 0) + " deferred"
+        + " · " + total + " total";
+      statusPanel.append(heading, state, metrics);
+
+      const runsHeading = document.createElement("strong");
+      runsHeading.textContent = "Recent cycles";
+      statusPanel.append(runsHeading);
+      const runs = Array.isArray(status.runs) ? status.runs : [];
+      if (!runs.length) {
+        const empty = document.createElement("small");
+        empty.textContent = "No recorded improvement cycles yet.";
+        statusPanel.append(empty);
+      } else {
+        runs.slice(0, 6).forEach(run => {
+          const row = document.createElement("p");
+          row.className = "improvement-history-row";
+          const date = run.started_at ? new Date(run.started_at).toLocaleString() : "Date unavailable";
+          row.textContent = date + " · " + String(run.status || "unknown").toUpperCase()
+            + " · " + (run.trigger || "unknown") + " · " + (run.summary || run.error_code || "No summary");
+          statusPanel.append(row);
+        });
+      }
+
+      const findings = Array.isArray(status.findings) ? status.findings : [];
+      const findingsHeading = document.createElement("strong");
+      findingsHeading.textContent = "Diagnostic evidence";
+      statusPanel.append(findingsHeading);
+      const findingSummary = document.createElement("small");
+      findingSummary.textContent = findings.length
+        ? findings.length + " recent finding(s); model-generated findings remain unverified until independently checked."
+        : "No diagnostic findings recorded.";
+      statusPanel.append(findingSummary);
+
+      const lessons = Array.isArray(status.lessons) ? status.lessons : [];
+      const lessonsHeading = document.createElement("strong");
+      lessonsHeading.textContent = "Persisted lessons";
+      statusPanel.append(lessonsHeading);
+      if (!lessons.length) {
+        const empty = document.createElement("small");
+        empty.textContent = "No lessons recorded yet.";
+        statusPanel.append(empty);
+      } else {
+        lessons.slice(0, 4).forEach(lesson => {
+          const row = document.createElement("small");
+          row.textContent = (lesson.category || "General") + " · " + lesson.lesson
+            + " · evidence " + Number(lesson.evidence_count || 0);
+          statusPanel.append(row);
+        });
+      }
+    } catch (error) {
+      statusPanel.textContent = "Engine status unavailable: " + (error.message || "status request failed");
+    }
+
+    const list = document.createElement("div");
+    list.className = "proposal-list";
     content.append(list);
     try {
       const data = await api("/v1/self-improvement/pull-requests");
@@ -1510,7 +1582,7 @@
           if (!window.confirm("Merge PR #" + item.number + " into main and trigger the Cloudflare production deployment? Only do this after reviewing the proposal and its passing CI.")) return;
           approve.disabled = true; approve.textContent = "Verifying CI…";
           try {
-            const result = await api("/v1/self-improvement/pull-requests/" + item.number + "/approve-deploy", {
+            await api("/v1/self-improvement/pull-requests/" + item.number + "/approve-deploy", {
               method: "POST", body: JSON.stringify({ head_sha: item.head_sha })
             });
             approve.textContent = "Merged · deployment triggered";
@@ -1522,7 +1594,9 @@
         });
         card.append(title, branch, approve); list.append(card);
       });
-    } catch { list.textContent = "Self-improvement proposals could not be loaded."; }
+    } catch (error) {
+      list.textContent = "Self-improvement proposals could not be loaded: " + (error.message || "request failed");
+    }
   }
 
   $("#memory-close").addEventListener("click", () => $("#memory-dialog").close());

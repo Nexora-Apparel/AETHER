@@ -81,7 +81,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v5", self.sw)
+        self.assertIn("aether-shell-v6", self.sw)
         self.assertIn("/static/icon-192.png", self.sw)
         self.assertIn("/static/icon-512.png", self.sw)
         icon_sources = [item["src"] for item in manifest["icons"]]
@@ -96,6 +96,18 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("Kilo anonymous free-model routing enabled", self.client)
         self.assertIn("data-section=\"self-improvement\"", self.html)
         self.assertIn('data-prompt="Create a video of "', self.html)
+
+    def test_self_improvement_section_exposes_owner_scoped_health_and_run_history(self):
+        self.assertIn('@app.get("/v1/self-improvement/status")', self.main)
+        self.assertIn('await _verified_owner(cf_access_jwt_assertion)', self.main)
+        self.assertIn('await repository.recent_runs(8)', self.main)
+        self.assertIn('await repository.scheduler_status()', self.main)
+        self.assertIn('await repository.recent_diagnostic_findings(6)', self.main)
+        self.assertIn('api("/v1/self-improvement/status")', self.client)
+        self.assertIn('Recent cycles', self.client)
+        self.assertIn('Diagnostic evidence', self.client)
+        self.assertIn('Persisted lessons', self.client)
+        self.assertIn('aether-shell-v6', self.sw)
 
     def test_chat_history_delete_is_directly_accessible_and_clears_device_cache(self):
         self.assertIn('@app.delete("/v1/conversations/{conversation_id}")', self.main)

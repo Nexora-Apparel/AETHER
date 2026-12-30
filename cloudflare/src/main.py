@@ -559,6 +559,37 @@ async def add_creator_wishlist_item(
         raise HTTPException(status_code=503, detail="Wishlist item could not be saved") from None
 
 
+@app.get("/v1/self-improvement/status")
+async def self_improvement_status(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Return owner-scoped cycle history, scheduler state and learning evidence."""
+    await _verified_owner(cf_access_jwt_assertion)
+    try:
+        repository = D1ImprovementRepository(D1Database(env.AETHER_DB))
+        if not await repository.migration_ready():
+            raise HTTPException(status_code=503, detail="Self-improvement storage schema is not ready")
+        performance = await repository.performance_summary()
+        lessons = await repository.recent_lessons(6)
+        findings = await repository.recent_diagnostic_findings(6)
+        return {
+            "ok": True,
+            "scheduler": await repository.scheduler_status(),
+            "runs": await repository.recent_runs(8),
+            "performance": {
+                "success": int(performance.get("success", 0)),
+                "failure": int(performance.get("failure", 0)),
+                "deferred": int(performance.get("deferred", 0)),
+            },
+            "lessons": lessons,
+            "findings": findings,
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Self-improvement status is temporarily unavailable") from None
+
+
 @app.get("/v1/self-improvement/pull-requests")
 async def list_self_improvement_pull_requests(
     cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
