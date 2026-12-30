@@ -1590,6 +1590,20 @@ async def _complete_live_chat(
     else:
         emit_provider_diagnostic("cloudflare", "configuration", "not_configured")
 
+    # Auto mode must not become unavailable merely because the daily
+    # Cloudflare Workers AI Neuron allocation is exhausted. Kilo's anonymous
+    # free route is the first keyless fallback; no credential is sent.
+    if provider_mode == "auto":
+        try:
+            result = await KiloAnonymousFreeProvider(
+                diagnostic=emit_provider_diagnostic
+            ).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result is not None:
+                return result.payload, result.model, result.provider
+            emit_provider_diagnostic("kilo", "response", "invalid_response")
+        except Exception:
+            emit_provider_diagnostic("kilo", "inference", "runtime_error")
+
     # Pollinations requires a user-created secret key and a positive eligible
     # account/key budget. It is never called unless that secret is configured.
     if provider_mode != "cloudflare" and pollinations_key and provider_mode != "nvidia":
