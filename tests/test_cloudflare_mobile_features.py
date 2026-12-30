@@ -50,6 +50,29 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("CREATOR_SECRET", self.main)
         self.assertIn("AETHER_ENCRYPTION_KEY", self.main)
 
+
+    def test_basic_chat_survives_cloudflare_neuron_exhaustion_with_kilo_fallback(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        route = source[source.index("async def _complete_live_chat("):source.index("def _is_source_inspection_refusal")]
+        self.assertIn('if provider_mode == "auto":', route)
+        self.assertIn("KiloAnonymousFreeProvider(", route)
+        self.assertIn("falling back to Kilo Auto Free", route)
+        # A casual prompt such as "You good?" must not require a search API or
+        # an explicit search toggle before provider fallback can answer it.
+        self.assertIn('provider_mode: Literal["auto"', source)
+        self.assertIn('research_enabled: bool = False', source)
+
+    def test_chat_streams_real_operational_events_and_has_no_fake_thinking_placeholders(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('media_type="text/event-stream"', source)
+        self.assertIn('await progress("action"', source)
+        self.assertIn("async function chatStream", client)
+        self.assertIn("appendThinkingEvent(pending, value)", client)
+        self.assertNotIn("Preparing your request", client)
+        self.assertNotIn("Requesting model output", client)
+        self.assertIn("let searchEnabled = true;", client)
+
     def test_image_generation_uses_flux_then_keyless_pollinations_fallback(self):
         self.assertIn("@cf/black-forest-labs/flux-1-schnell", self.main)
         self.assertIn('"steps": 4', self.main)
