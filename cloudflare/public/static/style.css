@@ -50,9 +50,9 @@
 .voice-overlay.listening .voice-orb{animation-duration:2.1s}
 @keyframes voice-cloud-pulse{0%,100%{transform:scale(.96);filter:saturate(.92);box-shadow:0 0 0 9px #277bff18,0 0 58px #267cff70,0 0 120px #0c4cb744}50%{transform:scale(1.045);filter:saturate(1.2);box-shadow:0 0 0 20px #277bff12,0 0 88px #4b9bffb0,0 0 170px #0c4cb777}}
 .voice-overlay:not(.listening):not(.speaking) .voice-orb{animation:none}
-.section-page,.memory-page{position:fixed;inset:0;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:#171717;color:#eee;overflow:hidden}
+.section-page,.memory-page{position:fixed;inset:0;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:none;margin:0;padding:0;border:0;border-radius:0;background:#171717;color:#eee;overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;touch-action:pan-y}
 .section-page::backdrop,.memory-page::backdrop{background:#171717}
-.section-page .memory-dialog-content,.memory-page .memory-dialog-content{width:100%;height:100%;max-height:100dvh;display:flex;flex-direction:column;gap:16px;padding:max(18px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;border-radius:0}
+.section-page .memory-dialog-content,.memory-page .memory-dialog-content{width:100%;height:100dvh;min-height:100dvh;max-height:none;display:flex;flex-direction:column;gap:16px;padding:max(18px,env(safe-area-inset-top)) 18px max(20px,env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;touch-action:pan-y;border-radius:0}
 .section-page .memory-dialog-heading,.memory-page .memory-dialog-heading{position:sticky;top:0;z-index:2;flex:none;padding:4px 0 12px;background:#171717}
 .section-page #section-content,.memory-page #memory-content{flex:1;min-height:0;overflow:visible}
 .section-page .memory-dialog-actions{display:none}
@@ -142,3 +142,7 @@
 .project-card-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .workspace-text-button{min-height:34px;padding:0 10px;border:1px solid #414141;border-radius:8px;background:#292929;color:#eee;font-size:12px}
 .workspace-text-button.danger{color:#e5a5a5;border-color:#674444}
+
+/* Keep every full-screen drawer page independently touch-scrollable on Android Chrome. */
+#section-dialog,#memory-dialog{overscroll-behavior-y:contain;touch-action:pan-y}
+#section-content,#memory-content{min-height:max-content;touch-action:pan-y}

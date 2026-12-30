@@ -20,6 +20,7 @@
   let voiceListening = false;
   let voiceSpeaking = false;
   let voiceRecognition = null;
+  let voiceAudio = null;
   let voiceRestartTimer = 0;
   let voiceSilenceTimer = 0;
   let voiceFinalTranscript = "";
@@ -367,41 +368,56 @@
     return voices.find(voice => voice.voiceURI === selectedVoiceURI && /^en(-|$)/i.test(voice.lang || "")) || chooseNaturalVoice();
   }
 
-  function speakText(source, resumeListening = false) {
-    if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
-      if (resumeListening && voiceActive) startVoiceRecognition();
-      else toast("Speech output is unavailable in this browser.");
-      return;
-    }
+    async function speakText(source, resumeListening = false) {
     const text = stripMarkdownForSpeech(source);
     if (!text) {
       if (resumeListening && voiceActive) startVoiceRecognition();
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice = selectedSpeechVoice();
-    if (!voice) {
-      toast("No English speech voice is available on this device. Install an English voice in Android text-to-speech settings.");
-      if (resumeListening && voiceActive) startVoiceRecognition();
-      return;
+    if (voiceAudio) {
+      try { voiceAudio.pause(); voiceAudio.src = ""; } catch {}
+      voiceAudio = null;
     }
-    utterance.voice = voice;
-    utterance.lang = /^en-GB/i.test(voice.lang || "") ? "en-GB" : "en-US";
-    utterance.rate = 0.98;
-    utterance.pitch = 1.05;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     if (resumeListening) voiceSpeaking = true;
-    utterance.onstart = () => {
-      voiceSpeaking = true;
-      if (voiceActive) {
-        $("#voice-overlay").classList.add("speaking");
-      }
-    };
-    utterance.onend = utterance.onerror = () => {
+    const finish = () => {
       voiceSpeaking = false;
       $("#voice-overlay")?.classList.remove("speaking");
       if (resumeListening && voiceActive && !voicePaused) startVoiceRecognition();
     };
+    try {
+      const result = await api("/v1/tts", {
+        method: "POST",
+        body: JSON.stringify({ text: text.slice(0, 3500) }),
+        signal: null
+      });
+      if (!result.audio_base64) throw new Error("Cloud TTS returned no audio.");
+      const audio = new Audio("data:" + (result.content_type || "audio/mpeg") + ";base64," + result.audio_base64);
+      voiceAudio = audio;
+      audio.onplay = () => {
+        voiceSpeaking = true;
+        if (voiceActive) $("#voice-overlay")?.classList.add("speaking");
+      };
+      audio.onended = finish;
+      audio.onerror = finish;
+      await audio.play();
+      return;
+    } catch (cloudError) {
+      if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
+        finish();
+        toast("Cloud voice is unavailable and this browser has no speech fallback.");
+        return;
+      }
+    }
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-US";
+    utterance.rate = 0.98;
+    utterance.pitch = 1.05;
+    utterance.onstart = () => {
+      voiceSpeaking = true;
+      if (voiceActive) $("#voice-overlay")?.classList.add("speaking");
+    };
+    utterance.onend = utterance.onerror = finish;
     window.speechSynthesis.speak(utterance);
   }
 
@@ -1490,6 +1506,35 @@
       testVoice.textContent = "Test Voice";
       testVoice.addEventListener("click", () => speakText("Hello. This is AETHER voice testing."));
       content.append(testVoice);
+      const healthButton = document.createElement("button");
+      healthButton.type = "button";
+      healthButton.className = "section-primary-button";
+      healthButton.textContent = "Check Live Model Status";
+      const healthPanel = document.createElement("div");
+      healthPanel.className = "plugin-list";
+      healthButton.addEventListener("click", async () => {
+        healthButton.disabled = true;
+        healthButton.textContent = "Checking…";
+        healthPanel.textContent = "Checking provider configuration…";
+        try {
+          const health = await api("/v1/models/health");
+          healthPanel.replaceChildren();
+          (health.models || []).forEach(model => {
+            const row = document.createElement("article");
+            row.className = "plugin-card";
+            const name = document.createElement("strong"); name.textContent = model.name;
+            const state = document.createElement("small"); state.textContent = model.status;
+            const detail = document.createElement("p"); detail.textContent = model.detail || "";
+            row.append(name, state, detail); healthPanel.append(row);
+          });
+        } catch (error) {
+          healthPanel.textContent = error.message || "Model status could not be checked.";
+        } finally {
+          healthButton.disabled = false;
+          healthButton.textContent = "Check Live Model Status";
+        }
+      });
+      content.append(healthButton, healthPanel);
       return;
     }
     if (section === "goals") {
@@ -1674,8 +1719,15 @@
           const items = Array.isArray(data.items) ? data.items : [];
           const selected = items.filter(item => activeTab === "connected" ? item.installed : !item.installed);
           panel.replaceChildren();
+          const customNote = document.createElement("p");
+          customNote.className = "workspace-empty";
+          customNote.textContent = "External connectors can store credentials securely. A connector is only executable when AETHER has a registered action adapter; saving credentials alone does not grant remote execution.";
+          panel.append(customNote);
           if (!selected.length) {
-            panel.textContent = activeTab === "connected" ? "No plugins are connected yet." : "No additional registered plugins are available.";
+            const empty = document.createElement("p");
+            empty.className = "workspace-empty";
+            empty.textContent = activeTab === "connected" ? "No plugins are connected yet." : "No additional connectors are available.";
+            panel.append(empty);
             return;
           }
           selected.forEach(item => {
@@ -1690,7 +1742,7 @@
             const permissions = [...new Set((item.actions || []).flatMap(action => action.permissions || []))];
             const scope = document.createElement("small");
             scope.className = "plugin-permissions";
-            scope.textContent = "Permissions: " + (permissions.join(", ") || "None required");
+            scope.textContent = item.connector_only ? "Encrypted connector configuration · runtime adapter availability varies" : "Permissions: " + (permissions.join(", ") || "None required");
             const action = document.createElement("button");
             action.type = "button";
             action.className = "section-primary-button";
@@ -1698,22 +1750,57 @@
             action.addEventListener("click", async () => {
               action.disabled = true;
               try {
+                let config = {};
+                if (activeTab === "available" && item.connector_only) {
+                  if (item.plugin_id === "custom_mcp") {
+                    const serverUrl = window.prompt("Public HTTPS MCP server URL:");
+                    if (!serverUrl) { action.disabled = false; return; }
+                    config.server_url = serverUrl.trim();
+                    const token = window.prompt("MCP bearer token (leave blank if not required):");
+                    if (token) config.token = token;
+                  } else {
+                    const key = window.prompt("Optional API token for " + item.name + " (leave blank to save a keyless connection):");
+                    if (key) config.api_key = key.trim();
+                  }
+                }
                 await api("/v1/plugins/" + encodeURIComponent(item.plugin_id), {
                   method: "PUT",
-                  body: JSON.stringify({ enabled: activeTab === "available" ? true : !item.enabled, granted_permissions: activeTab === "available" ? permissions : (item.granted_permissions || []) })
+                  body: JSON.stringify({
+                    enabled: activeTab === "available" ? true : !item.enabled,
+                    granted_permissions: activeTab === "available" ? permissions : (item.granted_permissions || []),
+                    config
+                  })
                 });
-                toast(activeTab === "available" ? item.name + " connected." : (item.enabled ? item.name + " disabled." : item.name + " enabled."));
-                await renderPlugins(activeTab === "available" ? "connected" : "connected");
+                toast(activeTab === "available" ? item.name + " configuration saved." : (item.enabled ? item.name + " disabled." : item.name + " enabled."));
+                await renderPlugins("connected");
               } catch (error) {
                 toast(error.message || "Plugin settings could not be saved.");
                 action.disabled = false;
               }
             });
             card.append(title, description, status, scope, action);
+            if (activeTab === "connected") {
+              const disconnect = document.createElement("button");
+              disconnect.type = "button";
+              disconnect.className = "workspace-text-button danger";
+              disconnect.textContent = "Disconnect";
+              disconnect.addEventListener("click", async () => {
+                disconnect.disabled = true;
+                try {
+                  await api("/v1/plugins/" + encodeURIComponent(item.plugin_id), { method: "DELETE" });
+                  toast(item.name + " disconnected and stored credentials cleared.");
+                  await renderPlugins("connected");
+                } catch (error) {
+                  toast(error.message || "Plugin could not be disconnected.");
+                  disconnect.disabled = false;
+                }
+              });
+              card.append(disconnect);
+            }
             panel.append(card);
           });
-        } catch {
-          panel.textContent = "Connected plugins could not be loaded. Check your connection and try again.";
+        } catch (error) {
+          panel.textContent = error.message || "Connected plugins could not be loaded. Check your connection and try again.";
         }
       }
       await renderPlugins("connected");

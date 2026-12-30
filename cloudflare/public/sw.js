@@ -1,5 +1,5 @@
 "use strict";
-const CACHE_NAME = "aether-shell-v13";
+const CACHE_NAME = "aether-shell-v14";
 const SHELL = [
   "/",
   "/static/app.js",

@@ -9,7 +9,7 @@ import secrets
 import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -17,7 +17,7 @@ from fastapi.responses import Response
 from workers import WorkerEntrypoint, asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
-from crypto import encrypt_task_input
+from crypto import encrypt_task_input, decrypt_task_input
 from d1 import D1Database
 from runtime_bindings import read_runtime_binding
 from identity_repository import D1AccessIdentityRepository, OwnerRecord
@@ -32,7 +32,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
-from research_runtime import execute_research
+from research_runtime import execute_research, validate_public_http_url
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
@@ -298,6 +298,69 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
         "email": owner.email,
         "created_at": owner.created_at,
         "last_seen_at": owner.last_seen_at,
+    }
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=3500)
+
+
+@app.post("/v1/tts")
+async def generate_neural_speech(
+    payload: TTSRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Generate cloud neural speech; no Android speech pack is required."""
+    await _verified_owner(cf_access_jwt_assertion)
+    ai_binding = getattr(env, "AI", None)
+    if ai_binding is None:
+        raise HTTPException(status_code=503, detail="Cloud neural speech is not configured")
+    text_value = re.sub(r"\\s+", " ", payload.text).strip()
+    if not text_value:
+        raise HTTPException(status_code=422, detail="Speech text is empty")
+    try:
+        audio_response = await ai_binding.run(
+            "@cf/deepgram/aura-1",
+            {"text": text_value, "speaker": "asteria", "encoding": "mp3"},
+            {"returnRawResponse": True},
+        )
+        if not hasattr(audio_response, "arrayBuffer"):
+            raise RuntimeError("TTS provider did not return an audio response")
+        from pyodide.ffi import to_py
+        buffer = await audio_response.arrayBuffer()
+        audio_bytes = bytes(to_py(buffer))
+        if not audio_bytes:
+            raise RuntimeError("TTS provider returned empty audio")
+        return {
+            "ok": True,
+            "provider": "cloudflare-workers-ai-deepgram-aura-1",
+            "content_type": "audio/mpeg",
+            "audio_base64": base64.b64encode(audio_bytes).decode("ascii"),
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
+        raise HTTPException(status_code=503, detail="Cloud neural speech is temporarily unavailable") from None
+
+
+@app.get("/v1/models/health")
+async def model_health(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Return safe live configuration/availability signals without exposing secrets."""
+    await _verified_owner(cf_access_jwt_assertion)
+    ai_ready = getattr(env, "AI", None) is not None
+    openrouter_ready = bool(getattr(env, "OPENROUTER_API_KEY", None))
+    # Kilo's anonymous free route is keyless; service reachability is checked on use.
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "models": [
+            {"id": "cloudflare-workers-ai", "name": "Cloudflare Workers AI", "status": "Active" if ai_ready else "Needs Key", "detail": "Worker AI binding " + ("available" if ai_ready else "not bound") + "; provider capacity is checked per request."},
+            {"id": "openrouter-free", "name": "OpenRouter :free", "status": "Active" if openrouter_ready else "Needs Key", "detail": "Server-side API key " + ("configured" if openrouter_ready else "not configured") + "; free-model rate limits apply."},
+            {"id": "kilo-auto-free", "name": "Kilo Auto Free", "status": "Active", "detail": "Keyless route enabled; live capacity is verified when a request is made."},
+            {"id": "pollinations", "name": "Pollinations.ai", "status": "Active", "detail": "Keyless community image fallback; availability and limits are not guaranteed."},
+        ],
     }
 
 
@@ -982,10 +1045,9 @@ async def generate_image(
         raise HTTPException(status_code=422, detail="Describe the image you want to create")
     database = D1Database(env.AETHER_DB)
     try:
-        if not await _reserve_media_budget(database, "image", 5):
-            raise HTTPException(status_code=429, detail="The free image allowance for today is used. Try again tomorrow.")
+        cloudflare_image_budget = await _reserve_media_budget(database, "image", 15)
         ai_binding = getattr(env, "AI", None)
-        if ai_binding is not None and payload.provider != "pollinations":
+        if cloudflare_image_budget and ai_binding is not None and payload.provider != "pollinations":
             try:
                 generated = _plain_ai_value(await ai_binding.run(
                     "@cf/black-forest-labs/flux-1-schnell",
@@ -1010,7 +1072,7 @@ async def generate_image(
         image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=1024&height=1024&model=flux&nologo=true"
         return {"ok": True, "provider": "pollinations-keyless-fallback",
                 "image_url": image_url, "download_name": "aether-image.png",
-                "notice": "Free community fallback; availability and rate limits are not guaranteed."}
+                "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Free community fallback; availability and rate limits are not guaranteed."}
     except HTTPException:
         raise
     except Exception:
@@ -1716,10 +1778,10 @@ async def chat(
             context.append({"role": "system", "content": inspection_context})
         research_result = None
         if payload.research_enabled or re.search(
-            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online)\b",
+            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online|best[- ]selling|trending|current trends|latest|today|this week|recent|live web|market research|current price|price comparison)\b",
             payload.message or "", re.IGNORECASE,
         ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\b", payload.message or "", re.IGNORECASE)):
-            research_result = await execute_research(payload.message, force=payload.research_enabled)
+            research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
             context.append({
                 "role": "system",
                 "content": (
@@ -2131,6 +2193,7 @@ class ProjectUpdateRequest(BaseModel):
 class PluginInstallationRequest(BaseModel):
     enabled: bool
     granted_permissions: list[str] = Field(default_factory=list, max_length=20)
+    config: dict = Field(default_factory=dict)
 
 
 class PluginActionRequest(BaseModel):
@@ -2140,6 +2203,21 @@ class PluginActionRequest(BaseModel):
 
 class PluginApprovalDecisionRequest(BaseModel):
     approved: bool
+
+
+_CONNECTOR_CATALOG = [
+    {"plugin_id":"github","name":"GitHub","description":"Repository inspection, branches, commits and pull-request workflows."},
+    {"plugin_id":"hatchable","name":"Hatchable","description":"Full-stack application hosting and managed Postgres connector settings."},
+    {"plugin_id":"vercel","name":"Vercel","description":"Frontend and serverless deployment connector settings."},
+    {"plugin_id":"neon","name":"Neon","description":"Serverless Postgres database connector settings."},
+    {"plugin_id":"supabase","name":"Supabase","description":"Postgres, authentication and storage connector settings."},
+    {"plugin_id":"huggingface","name":"Hugging Face","description":"Open model and Spaces connector settings."},
+    {"plugin_id":"tavily","name":"Tavily Search","description":"Optional broad AI web search API."},
+    {"plugin_id":"exa","name":"Exa Search","description":"Optional neural web search API."},
+    {"plugin_id":"brave_search","name":"Brave Search","description":"Optional web search API."},
+    {"plugin_id":"custom_mcp","name":"Custom MCP Server","description":"Store a custom MCP endpoint and access credential for a future registered adapter."},
+]
+_CONNECTOR_IDS = {item["plugin_id"] for item in _CONNECTOR_CATALOG}
 
 
 def _plugin_manifest_payload(manifest, installation=None):
@@ -2514,12 +2592,20 @@ async def list_plugins(
                 owner.owner_id, "calculator", enabled=True, granted_permissions=()
             )
         installations = {item.plugin_id: item for item in await repository.list_for_owner(owner.owner_id)}
-        return {
-            "items": [
-                _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
-                for manifest in registry.manifests()
-            ]
-        }
+        items = [
+            _plugin_manifest_payload(manifest, installations.get(manifest.plugin_id))
+            for manifest in registry.manifests()
+        ]
+        for connector in _CONNECTOR_CATALOG:
+            installation = installations.get(connector["plugin_id"])
+            items.append({
+                **connector, "version": "connector-config-v1",
+                "installed": installation is not None,
+                "enabled": bool(installation.enabled) if installation else False,
+                "granted_permissions": list(installation.granted_permissions) if installation else [],
+                "actions": [], "connector_only": True,
+            })
+        return {"items": items}
     except Exception:
         raise HTTPException(status_code=503, detail="Plugin registry could not be loaded") from None
 
@@ -2533,21 +2619,54 @@ async def set_plugin_installation(
     owner = await _verified_owner(cf_access_jwt_assertion)
     registry = build_builtin_registry()
     manifest = next((item for item in registry.manifests() if item.plugin_id == plugin_id), None)
-    if manifest is None:
-        raise HTTPException(status_code=404, detail="Plugin is not registered in this Worker")
-    allowed = {permission for action in manifest.actions for permission in action.permissions}
+    if manifest is None and plugin_id not in _CONNECTOR_IDS:
+        raise HTTPException(status_code=404, detail="Connector is not in the supported catalog")
+    allowed = {permission for action in manifest.actions for permission in action.permissions} if manifest else set()
     requested = set(payload.granted_permissions)
     if not requested.issubset(allowed):
         raise HTTPException(status_code=422, detail="Requested plugin permissions exceed its registered manifest")
+    if len(json.dumps(payload.config, ensure_ascii=False)) > 12000:
+        raise HTTPException(status_code=413, detail="Plugin configuration is too large")
+    if plugin_id == "custom_mcp":
+        endpoint = payload.config.get("server_url", "")
+        try:
+            parsed = urlsplit(validate_public_http_url(endpoint))
+            if parsed.scheme != "https":
+                raise ValueError("https_required")
+        except Exception:
+            raise HTTPException(status_code=422, detail="Custom MCP servers must use a public HTTPS URL") from None
     try:
-        await D1PluginRepository(D1Database(env.AETHER_DB)).set_installation(
-            owner.owner_id, plugin_id, enabled=payload.enabled,
-            granted_permissions=tuple(requested),
-        )
+        database = D1Database(env.AETHER_DB)
+        repository = D1PluginRepository(database)
+        await repository.set_installation(owner.owner_id, plugin_id, enabled=payload.enabled, granted_permissions=tuple(requested))
+        if payload.config:
+            key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+            if not key:
+                raise HTTPException(status_code=503, detail="Encrypted plugin configuration is not ready")
+            nonce, ciphertext = await encrypt_task_input(
+                json.dumps(payload.config, ensure_ascii=False), key_b64=key,
+                owner_id=owner.owner_id, task_id="plugin:" + plugin_id,
+            )
+            await repository.set_encrypted_config(owner.owner_id, plugin_id, nonce, ciphertext)
         return {"ok": True, "plugin_id": plugin_id, "enabled": payload.enabled,
-                "granted_permissions": sorted(requested)}
+                "configured": bool(payload.config), "granted_permissions": sorted(requested)}
     except Exception:
         raise HTTPException(status_code=503, detail="Plugin installation could not be saved") from None
+
+
+@app.delete("/v1/plugins/{plugin_id}")
+async def disconnect_plugin(
+    plugin_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if plugin_id not in _CONNECTOR_IDS and plugin_id != "calculator":
+        raise HTTPException(status_code=404, detail="Plugin is not registered")
+    try:
+        removed = await D1PluginRepository(D1Database(env.AETHER_DB)).disconnect(owner.owner_id, plugin_id)
+        return {"ok": True, "plugin_id": plugin_id, "disconnected": removed}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Plugin could not be disconnected") from None
 
 
 @app.post("/v1/plugins/{plugin_id}/actions/{action_name}")

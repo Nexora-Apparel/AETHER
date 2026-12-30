@@ -47,15 +47,22 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_search_executes_without_api_key_and_returns_sources(self):
         async def fake_fetch(url, headers):
-            self.assertIn("api.duckduckgo.com", url)
-            self.assertEqual(headers.get("Accept"), "application/json")
-            payload = {
-                "Heading": "D1",
-                "AbstractText": "D1 is a serverless SQL database.",
-                "AbstractURL": "https://developers.cloudflare.com/d1/",
-                "RelatedTopics": [],
-            }
-            return 200, json.dumps(payload)
+            if "api.duckduckgo.com" in url:
+                self.assertEqual(headers.get("Accept"), "application/json")
+                payload = {
+                    "Heading": "D1",
+                    "AbstractText": "D1 is a serverless SQL database.",
+                    "AbstractURL": "https://developers.cloudflare.com/d1/",
+                    "RelatedTopics": [],
+                }
+                return 200, json.dumps(payload)
+            if "wikipedia.org" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "Live web result for D1"
+            return 404, "not found"
 
         result = await execute_research("Search the web for Cloudflare D1", fetcher=fake_fetch)
         self.assertTrue(result["available"])
