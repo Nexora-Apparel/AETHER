@@ -377,7 +377,7 @@ class PollinationsLiveProvider:
         if status < 200 or status >= 300 or not isinstance(choices, list) or not choices:
             return None
         provider = "pollinations" if self._key else "pollinations-anonymous"
-        return ProviderResult(payload=payload, model=str(payload.get("model") or "openai"), provider=provider)
+        return ProviderResult(payload=payload, model=str(payload.get("model") or self._model), provider=provider)
 
 
 class PollinationsImageProvider:
