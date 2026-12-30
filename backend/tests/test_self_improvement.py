@@ -7,6 +7,7 @@ from cloudflare.src.self_improvement import (
     evaluate_ci_gate,
     is_repository_inspection_request,
     is_self_improvement_request,
+    has_regression_test_function,
 )
 
 
@@ -19,6 +20,16 @@ class RepositoryInspectionIntentTests(unittest.TestCase):
     def test_ignores_unrelated_messages(self):
         self.assertFalse(is_repository_inspection_request("Explain how JWT authentication works"))
         self.assertFalse(is_repository_inspection_request("What can you do?"))
+
+
+class RegressionTestContentValidationTests(unittest.TestCase):
+    def test_accepts_sync_and_async_test_functions(self):
+        self.assertTrue(has_regression_test_function("def test_patch():\n    assert True\n"))
+        self.assertTrue(has_regression_test_function("async def test_patch():\n    assert True\n"))
+
+    def test_rejects_content_without_a_test_function(self):
+        self.assertFalse(has_regression_test_function("def helper():\n    return True\n"))
+        self.assertFalse(has_regression_test_function(""))
 
 
 class SelfImprovementIntentTests(unittest.TestCase):
