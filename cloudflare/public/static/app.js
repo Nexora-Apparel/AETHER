@@ -1215,7 +1215,6 @@
     resizeComposer();
     addMessage("user", message);
     const pending = addMessage("assistant", "", true);
-    updateThinking(pending, 0);
     $("#suggestion-chips").hidden = true;
     try {
       let answer = "";
@@ -1301,7 +1300,7 @@
           } else {
             activeModelDriver = "cloudflare";
             $("#model-selector").value = "cloudflare";
-            const fallback = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null, research_enabled: searchEnabled }) });
+            const fallback = await chatStream({ message, conversation_id: selectedTaskId || null, research_enabled: searchEnabled }, pending);
             selectedTaskId = fallback.conversation_id || selectedTaskId;
             answer = fallback.answer;
             await refreshHistory();
@@ -1309,10 +1308,9 @@
           }
         }
       } else {
-        updateThinking(pending, 3);
-        const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({
+        const result = await chatStream({
           message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver, research_enabled: searchEnabled
-        }) });
+        }, pending);
         selectedTaskId = result.conversation_id || selectedTaskId;
         answer = result.answer;
         await refreshHistory();
