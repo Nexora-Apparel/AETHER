@@ -938,7 +938,7 @@ async def _complete_live_chat(
 
     # Pollinations requires a user-created secret key and a positive eligible
     # account/key budget. It is never called unless that secret is configured.
-    if provider_mode not in {"cloudflare", "nvidia"} and pollinations_key:
+    if provider_mode != "cloudflare" and pollinations_key and provider_mode != "nvidia":
         try:
             result = await PollinationsLiveProvider(pollinations_key).complete(
                 messages, tools, max_tokens=max_tokens, temperature=temperature
