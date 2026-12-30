@@ -31,3 +31,5 @@ The Cloudflare account currently returns an R2-disabled response. Before deploym
 
 
 Validation branch note: this copy exists only to exercise the full CI workflow and is not part of the implementation branch.
+
+CI validation-only branch is closed to pull-request events; the next run is a push-only check.
