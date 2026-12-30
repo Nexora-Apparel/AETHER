@@ -642,7 +642,7 @@ class GitHubWorkspace:
     async def read_repo_file(self, path: str, *, ref: str | None = None,
                              max_chars: int = 60000) -> str:
         """Read one validated UTF-8 repository file from a pinned Git ref."""
-        if not validate_patch_path(path) or not isinstance(max_chars, int) or not 1 <= max_chars <= 60000:
+        if not validate_patch_path(path) or not isinstance(max_chars, int) or not 1 <= max_chars <= 180000:
             raise ValueError("repository_file_read_rejected")
         metadata = await self.request("GET", f"/repos/{self.repository}")
         selected_ref = ref or metadata.get("default_branch")
@@ -780,7 +780,7 @@ class GitHubWorkspace:
                 or not isinstance(test_content, str) or not test_content.strip()
                 or len(test_content) > 24000):
             raise ValueError("regression test proposal is invalid")
-        if not isinstance(content, str) or not content.strip() or len(content) > 60000:
+        if not isinstance(content, str) or not content.strip() or len(content) > 180000:
             raise ValueError("source proposal is invalid")
         repo = self.repository
         metadata = await self.request("GET", f"/repos/{repo}")
@@ -1077,7 +1077,7 @@ class SelfImprovementEngine:
                     return ""
                 raise RuntimeError("self_improvement_source_not_found")
             return await workspace.read_repo_file(path, ref=base_sha, max_chars=limit)
-        source = await read_pinned(target, 60000)
+        source = await read_pinned(target, 180000)
         test_source = await read_pinned(test_path, 30000, optional=True)
         if progress:
             await progress("action", "🧠 Preparing a bounded code patch with Qwen 2.5 Coder")
@@ -1120,7 +1120,7 @@ class SelfImprovementEngine:
         candidate = apply_unified_hunks(source, patch)
         if candidate == source:
             raise RuntimeError("self_improvement_patch_no_change")
-        if len(candidate)>60000:
+        if len(candidate)>180000:
             raise RuntimeError("self_improvement_candidate_too_large")
         if progress:
             await progress("action", "🛠️ Opening self-improvement PR")
