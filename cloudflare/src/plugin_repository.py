@@ -88,6 +88,24 @@ class D1PluginRepository:
             (owner_id, plugin_id, 1 if enabled else 0, json.dumps(permissions), now, now),
         )
 
+    async def set_encrypted_config(self, owner_id: str, plugin_id: str, nonce: bytes, ciphertext: bytes) -> None:
+        if not owner_id or not plugin_id or not nonce or not ciphertext:
+            raise ValueError("invalid encrypted plugin configuration")
+        await self._db.execute(
+            """UPDATE plugin_installations
+               SET config_nonce = ?, config_ciphertext = ?, updated_at = ?
+               WHERE owner_id = ? AND plugin_id = ?""",
+            (bytes(nonce), bytes(ciphertext), self._now(), owner_id, plugin_id),
+        )
+
+    async def disconnect(self, owner_id: str, plugin_id: str) -> bool:
+        result = await self._db.execute(
+            "DELETE FROM plugin_installations WHERE owner_id = ? AND plugin_id = ?",
+            (owner_id, plugin_id),
+        )
+        meta = result.get("meta", {}) if isinstance(result, dict) else {}
+        return bool(meta.get("changes", 0))
+
     async def create_approval(
         self, owner_id: str, plugin_id: str, action_name: str,
         arguments: Mapping[str, Any], *, lifetime_seconds: int = 600,
