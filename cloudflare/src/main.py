@@ -428,20 +428,20 @@ async def generate_image(
             try:
                 generated = _plain_ai_value(await ai_binding.run(
                     "@cf/black-forest-labs/flux-1-schnell",
-                    {"prompt": prompt, "num_steps": 4},
+                    {"prompt": prompt, "steps": 4},
                 ))
                 image_value = generated.get("image") if isinstance(generated, dict) else generated
                 if isinstance(image_value, str) and image_value:
                     if image_value.startswith("data:image/"):
                         image_data_url = image_value
                     else:
-                        image_data_url = "data:image/png;base64," + image_value
+                        image_data_url = "data:image/jpeg;charset=utf-8;base64," + image_value
                     return {"ok": True, "provider": "cloudflare-workers-ai",
                             "image_data_url": image_data_url, "download_name": "aether-image.png"}
                 if isinstance(image_value, (bytes, bytearray, memoryview)):
                     encoded = base64.b64encode(bytes(image_value)).decode("ascii")
                     return {"ok": True, "provider": "cloudflare-workers-ai",
-                            "image_data_url": "data:image/png;base64," + encoded,
+                            "image_data_url": "data:image/jpeg;charset=utf-8;base64," + encoded,
                             "download_name": "aether-image.png"}
             except Exception:
                 emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
@@ -504,11 +504,34 @@ async def list_creator_wishlist(
 ):
     owner = await _verified_owner(cf_access_jwt_assertion)
     try:
-        rows = await D1Database(env.AETHER_DB).fetch_all(
+        database = D1Database(env.AETHER_DB)
+        rows = await database.fetch_all(
             """SELECT wishlist_id, title, description, priority, status, created_at, updated_at
                FROM creator_wishlist WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 100""",
             (owner.owner_id,),
         )
+        if not rows:
+            now = datetime.now(timezone.utc).isoformat()
+            starter_items = [
+                ("mobile-offline-cache", "Reliable mobile offline cache", "Keep the installable app shell and owner-selected recent chats available when connectivity is weak.", "high"),
+                ("creator-device-auth", "Persistent creator device authentication", "Use expiring, signed, revocable device sessions with server-side verification.", "high"),
+                ("free-media-studio", "Free media studio", "Generate images within free quotas and attempt experimental video with a storyboard fallback.", "normal"),
+                ("transparent-progress", "Transparent task progress", "Show operational progress stages and elapsed time without exposing hidden reasoning.", "normal"),
+                ("owner-release-controls", "Owner-controlled releases", "Require passing CI and explicit in-app owner approval before merging and deploying self-improvement PRs.", "high"),
+                ("hands-free-voice", "Hands-free voice controls", "Support continuous listen/reply cycles and user-selectable device voices.", "normal"),
+            ]
+            for item_id, title, description, priority in starter_items:
+                await database.execute(
+                    """INSERT OR IGNORE INTO creator_wishlist
+                       (wishlist_id, owner_id, title, description, priority, status, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?)""",
+                    (item_id, owner.owner_id, title, description, priority, now, now),
+                )
+            rows = await database.fetch_all(
+                """SELECT wishlist_id, title, description, priority, status, created_at, updated_at
+                   FROM creator_wishlist WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 100""",
+                (owner.owner_id,),
+            )
         return {"items": [dict(row) for row in rows]}
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER wishlist could not be loaded") from None
