@@ -1581,7 +1581,8 @@
       node.textContent = "Open or download saved file";
       node.download = file.file_name || "saved-file";
     }
-    node.src = url;
+    if (node.tagName === "A") node.href = url;
+    else node.src = url;
     node.dataset.objectUrl = url;
     preview.append(node);
     container.append(preview);
