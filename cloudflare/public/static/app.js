@@ -1510,8 +1510,36 @@
     content.textContent = "Loading…";
     try {
       const data = await api(section === "goals" ? "/v1/goals" : section === "plugins" ? "/v1/plugins" : "/v1/tasks");
-      const items = data.items || [];
-      content.textContent = items.length ? items.map(item => (item.title || item.name || item.plugin_id || item.task_id) + " · " + (item.status || (item.enabled ? "Enabled" : "Disabled"))).join("\\n") : "Nothing here yet.";
+      const items = Array.isArray(data.items) ? data.items : [];
+      if (!items.length) {
+        content.textContent = "Nothing here yet.";
+        return;
+      }
+      const cleanDisplayText = value => String(value == null ? "" : value)
+        .replace(/\\n/g, "\n")
+        .replace(/\r\n?/g, "\n")
+        .trim();
+      const list = document.createElement("div");
+      list.className = "section-list";
+      items.forEach(item => {
+        const row = document.createElement(section === "goals" ? "article" : "div");
+        row.className = "section-list-row";
+        const title = document.createElement("strong");
+        title.textContent = cleanDisplayText(item.title || item.name || item.plugin_id || item.task_id || item.goal_id || "Untitled");
+        const descriptionText = cleanDisplayText(item.description || item.summary || "");
+        const status = document.createElement("small");
+        status.className = section === "goals" ? "goal-status" : "";
+        status.textContent = cleanDisplayText(item.status || (section === "goals" ? "Not started" : (item.enabled ? "Enabled" : "Disabled")));
+        row.append(title);
+        if (section === "goals" && descriptionText) {
+          const description = document.createElement("p");
+          description.textContent = descriptionText;
+          row.append(description);
+        }
+        row.append(status);
+        list.append(row);
+      });
+      content.replaceChildren(list);
     } catch { content.textContent = "This section could not be loaded."; }
   }));
 

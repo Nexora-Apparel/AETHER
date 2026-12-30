@@ -269,3 +269,12 @@ class CreatorPrivateStorageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectsGoalsRenderingTests(unittest.TestCase):
+    def test_projects_goals_are_rendered_as_safe_structured_rows(self):
+        source = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('section === "goals" ? "article" : "div"', source)
+        self.assertIn('replace(/\\\\n/g, "\\n")', source)
+        self.assertIn('content.replaceChildren(list)', source)
+        self.assertIn('item.status || (section === "goals" ? "Not started"', source)
