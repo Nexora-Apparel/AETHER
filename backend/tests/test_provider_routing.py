@@ -35,6 +35,9 @@ class ProviderRoutingTests(unittest.TestCase):
     def test_openrouter_mode_always_prefers_openrouter(self):
         self.assertTrue(should_use_openrouter("openrouter", "Hi there"))
 
+    def test_kilo_mode_never_uses_openrouter_even_for_coding(self):
+        self.assertFalse(should_use_openrouter("kilo", "Implement a Python API"))
+
     def test_cloudflare_mode_pins_requested_everyday_model(self):
         self.assertEqual(
             cloudflare_model_for_mode("cloudflare", "write code"),
