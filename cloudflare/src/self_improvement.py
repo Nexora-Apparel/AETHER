@@ -1113,7 +1113,7 @@ class SelfImprovementEngine:
             raise RuntimeError("self_improvement_rationale_invalid")
         if not isinstance(patch,str) or not patch.strip() or len(patch)>16000:
             raise RuntimeError("self_improvement_patch_invalid")
-        if not isinstance(test_content,str) or not test_content.strip() or len(test_content)>30000:
+        if not isinstance(test_content,str) or not test_content.strip() or len(test_content)>24000:
             raise RuntimeError("self_improvement_regression_test_invalid")
         if not re.search(r"^\\s*(?:async\\s+)?def test_[A-Za-z0-9_]+\\(",test_content,re.MULTILINE):
             raise RuntimeError("self_improvement_regression_test_missing")
