@@ -16,6 +16,8 @@ TARGET = ROOT / "cloudflare" / "public"
 FILES = {
     "manifest.webmanifest": "static/manifest.webmanifest",
     "icon.svg": "static/icon.svg",
+    "icon-192.png": "static/icon-192.png",
+    "icon-512.png": "static/icon-512.png",
     "sw.js": "sw.js",
 }
 
