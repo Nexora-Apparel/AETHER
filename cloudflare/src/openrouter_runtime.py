@@ -333,7 +333,7 @@ class NVIDIANIMProvider:
 
 
 class PollinationsLiveProvider:
-    """Optional user-authorized fallback; requires a secret key and provider budget."""
+    """Use the secret-key API when configured; otherwise try the legacy anonymous route."""
 
     authenticated_endpoint = "https://gen.pollinations.ai/v1/chat/completions"
     # Legacy public text route is retained only as a best-effort, keyless fallback.
