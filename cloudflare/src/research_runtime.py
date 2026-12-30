@@ -221,6 +221,7 @@ async def execute_research(message: str, force: bool = False, fetcher=None, *, b
         if not content.strip():
             content = "The keyless research providers returned no usable results. No live facts have been verified."
         content += "\\n\\nCoverage: multiple public sources were queried; search coverage varies by provider and is not a complete commercial web index."
-        return {"available": bool(notes or unique), "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16]}
+        has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:", "Jina live search results")) for note in notes))
+        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16]}
     except Exception:
         return {"available": False, "kind": request["kind"], "content": "The free research services could not be reached. No live result is available for this turn.", "sources": []}
