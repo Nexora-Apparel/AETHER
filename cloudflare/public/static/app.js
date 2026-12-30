@@ -2,6 +2,7 @@
   "use strict";
   const $ = (selector) => document.querySelector(selector);
   let ownerEmail = "";
+  let activeView = "chat";
   let conversations = [];
   let selectedTaskId = "";
   let activeModelDriver = "auto";
@@ -1384,7 +1385,23 @@
     $("#voice-button").hidden = !!field.value.trim() || isGenerating;
   }
 
+  function setActiveView(view) {
+    activeView = view;
+    document.body.dataset.activeView = view;
+  }
+
+  function resetInitialView() {
+    setActiveView("chat");
+    ["memory-dialog", "section-dialog", "creator-dialog"].forEach(id => {
+      const dialog = document.getElementById(id);
+      if (dialog?.open) dialog.close();
+      dialog?.removeAttribute("open");
+    });
+    closeDrawer();
+  }
+
   async function openMemorySettings() {
+    setActiveView("memory");
     const dialog = $("#memory-dialog");
     const content = $("#memory-content");
     content.textContent = "Loading your saved memory…";
@@ -1415,6 +1432,7 @@
   }
 
   async function start() {
+    resetInitialView();
     try {
       await hydrateDeviceToken();
       if ("serviceWorker" in navigator) {
@@ -1488,6 +1506,7 @@
   $("#memory-settings").addEventListener("click", openMemorySettings);
   $("#creator-profile").addEventListener("click", async () => {
     const dialog = $("#creator-dialog");
+    setActiveView("creator");
     const status = $("#creator-status");
     status.textContent = creatorIdentity?.creator_authenticated ? "Yes, you are my creator, Yusuf Humphrey. Your identity is verified by Cloudflare Access." : "Your creator identity has not been verified.";
     if (typeof dialog.showModal === "function") dialog.showModal();
@@ -1498,6 +1517,7 @@
   $("#section-done").addEventListener("click", () => $("#section-dialog").close());
   document.querySelectorAll("[data-section]").forEach(button => button.addEventListener("click", async () => {
     const section = button.dataset.section, dialog = $("#section-dialog"), content = $("#section-content");
+    setActiveView(section);
     const titles = { goals: "Projects / Goals", plugins: "Plugins", tasks: "Background Tasks", settings: "Voice Settings", wishlist: "AETHER Wishlist", storage: "Cloud Storage", "self-improvement": "Self-Improvement" };
     $("#section-title").textContent = titles[section] || "AETHER";
     content.replaceChildren();
@@ -2416,6 +2436,9 @@
     }
   }
 
+  $("#memory-dialog").addEventListener("close", () => { if (activeView === "memory") setActiveView("chat"); });
+  $("#section-dialog").addEventListener("close", () => { if (activeView !== "chat") setActiveView("chat"); });
+  $("#creator-dialog").addEventListener("close", () => { if (activeView === "creator") setActiveView("chat"); });
   $("#memory-close").addEventListener("click", () => $("#memory-dialog").close());
   $("#memory-done").addEventListener("click", () => $("#memory-dialog").close());
   $("#memory-delete").addEventListener("click", clearPersonalMemory);

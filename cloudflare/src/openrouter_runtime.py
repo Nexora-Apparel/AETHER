@@ -5,6 +5,7 @@ Every :free generation attempt reserves one UTC-day slot before the request.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -117,6 +118,15 @@ class FetchTransport:
             payload = {}
         return int(response.status), _native(payload)
 
+    async def get_bytes(self, url: str, headers: dict[str, str]) -> tuple[int, bytes, str]:
+        from js import Object, Uint8Array, fetch
+        from pyodide.ffi import to_js
+        options = to_js({"method": "GET", "headers": headers}, dict_converter=Object.fromEntries)
+        response = await fetch(url, options)
+        buffer = await response.arrayBuffer()
+        raw = _native(Uint8Array.new(buffer))
+        return int(response.status), bytes(raw), str(response.headers.get("content-type") or "image/jpeg")
+
 
 class OpenRouterLiveProvider:
     """Try pinned free models in order, then return control for CF fallback."""
@@ -197,10 +207,12 @@ class OpenRouterLiveProvider:
 
 
 class KiloAnonymousFreeProvider:
-    """Kilo's anonymous free-model router; never sends an API key or paid model ID."""
+    """Kilo's anonymous free-model router with one bounded transient retry."""
 
     endpoint = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
     model = "kilo-auto/free"
+    max_attempts = 2
+    retry_delay_seconds = 0.25
 
     def __init__(self, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
         self._transport = transport or FetchTransport()
@@ -223,40 +235,56 @@ class KiloAnonymousFreeProvider:
             body["tools"] = tools
             body["tool_choice"] = "auto"
             body["parallel_tool_calls"] = False
-        try:
-            # Anonymous requests intentionally contain no Authorization header.
-            status, payload = await self._transport.post_json(
-                self.endpoint,
-                {"Content-Type": "application/json", "Accept": "application/json"},
-                body,
+
+        for attempt in range(self.max_attempts):
+            try:
+                # Anonymous requests intentionally contain no Authorization header.
+                status, payload = await self._transport.post_json(
+                    self.endpoint,
+                    {"Content-Type": "application/json", "Accept": "application/json"},
+                    body,
+                )
+            except Exception:
+                self.last_failure_reason = "network_error"
+                self._diagnostic("kilo", "transport", self.last_failure_reason)
+                if attempt + 1 < self.max_attempts:
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                return None
+
+            if status == 429:
+                # Do not retry rate limits: another immediate request increases
+                # pressure on the same anonymous quota and delays other providers.
+                self.last_failure_reason = "rate_limited"
+                self._diagnostic("kilo", "response", "http_429")
+                return None
+            if status >= 500:
+                self.last_failure_reason = "temporarily_unavailable"
+                self._diagnostic("kilo", "response", "http_5xx")
+                if attempt + 1 < self.max_attempts:
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                return None
+            if status < 200 or status >= 300:
+                self.last_failure_reason = "request_rejected"
+                self._diagnostic("kilo", "response", "http_4xx")
+                return None
+            choices = payload.get("choices") if isinstance(payload, dict) else None
+            if not isinstance(choices, list) or not choices:
+                self.last_failure_reason = "empty_response"
+                self._diagnostic("kilo", "response", "empty_choices")
+                if attempt + 1 < self.max_attempts:
+                    await asyncio.sleep(self.retry_delay_seconds)
+                    continue
+                return None
+
+            self.last_failure_reason = ""
+            return ProviderResult(
+                payload=payload,
+                model=str(payload.get("model") or self.model),
+                provider="kilo",
             )
-        except Exception:
-            self.last_failure_reason = "network_error"
-            self._diagnostic("kilo", "transport", self.last_failure_reason)
-            return None
-        if status == 429:
-            self.last_failure_reason = "rate_limited"
-            self._diagnostic("kilo", "response", "http_429")
-            return None
-        if status >= 500:
-            self.last_failure_reason = "temporarily_unavailable"
-            self._diagnostic("kilo", "response", "http_5xx")
-            return None
-        if status < 200 or status >= 300:
-            self.last_failure_reason = "request_rejected"
-            self._diagnostic("kilo", "response", "http_4xx")
-            return None
-        choices = payload.get("choices") if isinstance(payload, dict) else None
-        if not isinstance(choices, list) or not choices:
-            self.last_failure_reason = "empty_response"
-            self._diagnostic("kilo", "response", "empty_choices")
-            return None
-        self.last_failure_reason = ""
-        return ProviderResult(
-            payload=payload,
-            model=str(payload.get("model") or self.model),
-            provider="kilo",
-        )
+        return None
 
 
 class NVIDIANIMProvider:
@@ -348,3 +376,34 @@ class PollinationsLiveProvider:
         if status < 200 or status >= 300 or not isinstance(choices, list) or not choices:
             return None
         return ProviderResult(payload=payload, model=str(payload.get("model") or "openai"), provider="pollinations")
+
+
+class PollinationsImageProvider:
+    """Server-side authenticated image generation; API credentials never reach the browser."""
+
+    endpoint = "https://gen.pollinations.ai/image/"
+
+    def __init__(self, api_key: str, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("Pollinations secret key is required")
+        self._key = api_key.strip()
+        self._transport = transport or FetchTransport()
+        self._diagnostic = diagnostic or emit_provider_diagnostic
+
+    async def generate(self, prompt: str, *, width: int = 1024, height: int = 1024) -> tuple[bytes, str] | None:
+        from urllib.parse import quote
+        url = self.endpoint + quote(str(prompt).strip(), safe="") + f"?width={width}&height={height}&model=flux&nologo=true"
+        try:
+            status, content, content_type = await self._transport.get_bytes(
+                url, {"Authorization": f"Bearer {self._key}", "Accept": "image/*"}
+            )
+        except Exception:
+            self._diagnostic("pollinations", "transport", "network_error")
+            return None
+        if status < 200 or status >= 300:
+            self._diagnostic("pollinations", "response", "http_5xx" if status >= 500 else "http_4xx")
+            return None
+        if not content or not content_type.lower().startswith("image/"):
+            self._diagnostic("pollinations", "response", "invalid_response")
+            return None
+        return content, content_type.split(";", 1)[0]

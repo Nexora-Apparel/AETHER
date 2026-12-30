@@ -65,12 +65,17 @@ class KeylessInferenceContractTests(unittest.TestCase):
 
     def test_auto_failover_chains_kilo_openrouter_and_pollinations(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
         provider = (ROOT / "cloudflare/src/openrouter_runtime.py").read_text()
         self.assertIn("Kilo Auto Free ", source)
         self.assertIn("falling back to OpenRouter :free", source)
         self.assertIn("OpenRouter unavailable; trying Pollinations.ai", source)
         self.assertIn("last_failure_reason = \"rate_limited\"", provider)
         self.assertIn("PollinationsLiveProvider(pollinations_key)", source)
+        self.assertIn("PollinationsImageProvider(pollinations_key)", source)
+        self.assertIn('let activeView = "chat";', script)
+        self.assertIn("resetInitialView();", script)
+        self.assertIn("Authorization", provider)
 
     def test_cloudflare_daily_quota_is_persisted_and_skips_second_model(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()

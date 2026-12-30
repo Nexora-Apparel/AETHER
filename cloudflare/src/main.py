@@ -35,7 +35,7 @@ from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
 from research_runtime import execute_research, validate_public_http_url, should_auto_research, parse_research_request
 from context_window import build_bounded_context
-from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
+from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, PollinationsImageProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request)
 from improvement_runner import execute_improvement_cycle
@@ -1045,6 +1045,7 @@ async def generate_image(
     if len(prompt) < 4:
         raise HTTPException(status_code=422, detail="Describe the image you want to create")
     database = D1Database(env.AETHER_DB)
+    pollinations_key = getattr(env, "POLLINATIONS_API_KEY", None)
     try:
         cloudflare_image_budget = await _reserve_media_budget(database, "image", 15)
         ai_binding = getattr(env, "AI", None)
@@ -1069,11 +1070,25 @@ async def generate_image(
                             "download_name": "aether-image.png"}
             except Exception:
                 emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
-        # Keyless community fallback. Availability and rate limits are controlled by Pollinations.
+        # Prefer the owner-authorized Pollinations key when configured. The
+        # authenticated request stays server-side; never expose the key to the PWA.
+        if pollinations_key:
+            try:
+                generated = await PollinationsImageProvider(pollinations_key).generate(prompt)
+                if generated:
+                    image_bytes, content_type = generated
+                    encoded = base64.b64encode(image_bytes).decode("ascii")
+                    return {"ok": True, "provider": "pollinations-authenticated",
+                            "image_data_url": f"data:{content_type};base64," + encoded,
+                            "download_name": "aether-image.png"}
+            except Exception:
+                emit_provider_diagnostic("pollinations", "inference", "runtime_error")
+        # Keyless community fallback remains available when no key is set or
+        # the authenticated endpoint is unavailable.
         image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=1024&height=1024&model=flux&nologo=true"
         return {"ok": True, "provider": "pollinations-keyless-fallback",
                 "image_url": image_url, "download_name": "aether-image.png",
-                "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Free community fallback; availability and rate limits are not guaranteed."}
+                "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Pollinations fallback; availability and rate limits are not guaranteed."}
     except HTTPException:
         raise
     except Exception:
