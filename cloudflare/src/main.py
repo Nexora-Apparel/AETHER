@@ -1718,6 +1718,8 @@ async def _chat_response(
     conversation_id = payload.conversation_id
     failure_stage = "context"
     try:
+        if progress:
+            await progress("status", "Session verified; loading conversation context")
         # This chat route is reachable only after a valid Cloudflare Access JWT,
         # exact configured-owner email match, and D1 identity-registry match.
         # Bind the canonical creator profile to that same verified identity so
@@ -1829,7 +1831,16 @@ async def _chat_response(
             context.append({"role": "system", "content": inspection_context})
         research_result = None
         if payload.research_enabled or should_auto_research(payload.message) or (re.search(r"https?://[^\\s<>]+", payload.message or "") and re.search(r"\\b(?:read|open|summari[sz]e|review|extract)\\b", payload.message or "", re.IGNORECASE)):
+            research_request = parse_research_request(payload.message, force=payload.research_enabled)
+            if progress and research_request:
+                if research_request.get("kind") == "read":
+                    await progress("action", "Reading " + research_request.get("url", "the supplied webpage"))
+                else:
+                    await progress("action", "Searching the web for " + json.dumps(research_request.get("query", payload.message)))
             research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
+            if progress:
+                source_count = len(research_result.get("sources", [])) if isinstance(research_result, dict) else 0
+                await progress("status", "Research completed; " + str(source_count) + " source link(s) collected")
             context.append({
                 "role": "system",
                 "content": (
@@ -1896,6 +1907,8 @@ async def _chat_response(
         }]
         selected_model = _cloudflare_model_for_message(payload.message)
         failure_stage = "inference"
+        if progress:
+            await progress("status", "Context prepared; starting model inference")
         result, selected_model, selected_provider = await _complete_live_chat(
             bounded,
             model_tools,
@@ -1907,7 +1920,10 @@ async def _chat_response(
             provider_mode=payload.provider_mode,
             max_tokens=1024,
             temperature=0.6,
+            progress=progress,
         )
+        if progress:
+            await progress("status", "Response received from " + selected_provider + " (" + selected_model + ")")
         initial_choices = result.get("choices") if isinstance(result, dict) else None
         if initial_choices:
             initial_choice = _plain_ai_value(initial_choices[0])
@@ -1975,6 +1991,8 @@ async def _chat_response(
             else:
                 answer = "GitHub inspection unavailable: " + repository_inspection_failure
         failure_stage = "persistence"
+        if progress:
+            await progress("status", "Saving the conversation")
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=conversation_id,
@@ -2048,6 +2066,7 @@ async def _chat_response(
             "answer": answer.strip(),
             "model": selected_model,
             "provider": selected_provider,
+            "research": research_result,
         }
     except HTTPException:
         raise
