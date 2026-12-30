@@ -257,7 +257,9 @@ def validate_patch_path(path: str) -> bool:
     if not isinstance(path, str) or not path or path.startswith("/") or ".." in path.split("/"):
         return False
     normalized = path.casefold()
-    if not any(normalized.startswith(prefix) for prefix in ALLOWED_PATH_PREFIXES):
+    if normalized == "wishlist.md":
+        return True
+    if not any(normalized.startswith(prefix) for prefix in ALLOWED_PATH_PREFIXES if prefix != "WISHLIST.md"):
         return False
     if any(part in normalized for part in FORBIDDEN_PATH_PARTS):
         return False
