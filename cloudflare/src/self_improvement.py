@@ -625,6 +625,13 @@ class GitHubWorkspace:
                 pr_baseline_runs = baseline_runs
             for candidate in candidate_runs[:5]:
                 run_id = int(candidate.get("id", 0))
+                # Only a pull_request run for this exact head branch is valid
+                # candidate evidence. Push/dispatch/scheduled runs can share a
+                # commit SHA but do not prove that the PR's required CI passed.
+                if (candidate.get("event") != "pull_request"
+                        or candidate.get("head_branch") != branch):
+                    skipped += 1
+                    continue
                 if not run_id or await repository.has_ci_observation(run_id):
                     continue
                 if candidate.get("status") != "completed":
@@ -634,6 +641,7 @@ class GitHubWorkspace:
                 baseline = next((item for item in pr_baseline_runs
                                  if item.get("workflow_id") == workflow_id
                                  and item.get("status") == "completed"
+                                 and item.get("event") == "push"
                                  and (not expected_base_sha or item.get("head_sha") == expected_base_sha)
                                  and (not expected_base_sha or item.get("head_branch") == "main")), None)
                 gate = evaluate_ci_gate(candidate, baseline, expected_base_sha)
