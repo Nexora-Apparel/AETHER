@@ -106,19 +106,19 @@ def is_self_improvement_request(message: str, history: list[dict[str, Any]] | No
     """Recognize explicit fix/implementation requests and contextual follow-ups to an AETHER code audit."""
     text = str(message or "").casefold()
     direct = re.search(
-        r"\\b(?:fix|repair|correct|address|implement|apply|make|perform|create|open)\\b.{0,120}\\b(?:fix(?:es)?|changes?|patch(?:es)?|issues?|problems?|bugs?|errors?|exceptions?|findings?|those|these|it|them|pr|pull request|code)\\b"
-        r"|\\b(?:can you|could you|please)\\b.{0,80}\\b(?:fix|implement|perform|apply)\\b",
+        r"\b(?:fix|repair|correct|address|implement|apply|make|perform|create|open)\b.{0,120}\b(?:fix(?:es)?|changes?|patch(?:es)?|issues?|problems?|bugs?|errors?|exceptions?|findings?|those|these|it|them|pr|pull request|code)\b"
+        r"|\b(?:can you|could you|please)\b.{0,80}\b(?:fix|implement|perform|apply)\b",
         text,
     )
     if direct:
         return True
-    follow_up = re.search(r"\\b(?:those|these|that|the)\\s+(?:fix(?:es)?|issues?|changes?|problems?|recommendations?)\\b|\\b(?:do|make|apply|perform|implement)\\s+(?:it|them|that)\\b", text)
+    follow_up = re.search(r"\b(?:those|these|that|the)\s+(?:fix(?:es)?|issues?|changes?|problems?|recommendations?)\b|\b(?:do|make|apply|perform|implement)\s+(?:it|them|that)\b", text)
     if not follow_up:
         return False
     recent = history or []
     return any(
         item.get("role") == "assistant"
-        and re.search(r"\\b(?:issue|bug|fix|recommend|should change|broad exception|self-improvement)\\b", str(item.get("content", "")).casefold())
+        and re.search(r"\b(?:issue|bug|fix|recommend|should change|broad exception|self-improvement)\b", str(item.get("content", "")).casefold())
         for item in recent[-8:] if isinstance(item, dict)
     )
 
@@ -644,8 +644,10 @@ class GitHubWorkspace:
         """Read one validated UTF-8 repository file from a pinned Git ref."""
         if not validate_patch_path(path) or not isinstance(max_chars, int) or not 1 <= max_chars <= 180000:
             raise ValueError("repository_file_read_rejected")
-        metadata = await self.request("GET", f"/repos/{self.repository}")
-        selected_ref = ref or metadata.get("default_branch")
+        selected_ref = ref
+        if not selected_ref:
+            metadata = await self.request("GET", f"/repos/{self.repository}")
+            selected_ref = metadata.get("default_branch")
         if not isinstance(selected_ref, str) or not selected_ref:
             raise RuntimeError("repository_default_branch_unavailable")
         record = await self.request(
