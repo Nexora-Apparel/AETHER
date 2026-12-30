@@ -1719,8 +1719,15 @@
           const items = Array.isArray(data.items) ? data.items : [];
           const selected = items.filter(item => activeTab === "connected" ? item.installed : !item.installed);
           panel.replaceChildren();
+          const customNote = document.createElement("p");
+          customNote.className = "workspace-empty";
+          customNote.textContent = "External connectors can store credentials securely. A connector is only executable when AETHER has a registered action adapter; saving credentials alone does not grant remote execution.";
+          panel.append(customNote);
           if (!selected.length) {
-            panel.textContent = activeTab === "connected" ? "No plugins are connected yet." : "No additional registered plugins are available.";
+            const empty = document.createElement("p");
+            empty.className = "workspace-empty";
+            empty.textContent = activeTab === "connected" ? "No plugins are connected yet." : "No additional connectors are available.";
+            panel.append(empty);
             return;
           }
           selected.forEach(item => {
@@ -1735,7 +1742,7 @@
             const permissions = [...new Set((item.actions || []).flatMap(action => action.permissions || []))];
             const scope = document.createElement("small");
             scope.className = "plugin-permissions";
-            scope.textContent = "Permissions: " + (permissions.join(", ") || "None required");
+            scope.textContent = item.connector_only ? "Encrypted connector configuration · runtime adapter availability varies" : "Permissions: " + (permissions.join(", ") || "None required");
             const action = document.createElement("button");
             action.type = "button";
             action.className = "section-primary-button";
@@ -1743,22 +1750,57 @@
             action.addEventListener("click", async () => {
               action.disabled = true;
               try {
+                let config = {};
+                if (activeTab === "available" && item.connector_only) {
+                  if (item.plugin_id === "custom_mcp") {
+                    const serverUrl = window.prompt("Public HTTPS MCP server URL:");
+                    if (!serverUrl) { action.disabled = false; return; }
+                    config.server_url = serverUrl.trim();
+                    const token = window.prompt("MCP bearer token (leave blank if not required):");
+                    if (token) config.token = token;
+                  } else {
+                    const key = window.prompt("Optional API token for " + item.name + " (leave blank to save a keyless connection):");
+                    if (key) config.api_key = key.trim();
+                  }
+                }
                 await api("/v1/plugins/" + encodeURIComponent(item.plugin_id), {
                   method: "PUT",
-                  body: JSON.stringify({ enabled: activeTab === "available" ? true : !item.enabled, granted_permissions: activeTab === "available" ? permissions : (item.granted_permissions || []) })
+                  body: JSON.stringify({
+                    enabled: activeTab === "available" ? true : !item.enabled,
+                    granted_permissions: activeTab === "available" ? permissions : (item.granted_permissions || []),
+                    config
+                  })
                 });
-                toast(activeTab === "available" ? item.name + " connected." : (item.enabled ? item.name + " disabled." : item.name + " enabled."));
-                await renderPlugins(activeTab === "available" ? "connected" : "connected");
+                toast(activeTab === "available" ? item.name + " configuration saved." : (item.enabled ? item.name + " disabled." : item.name + " enabled."));
+                await renderPlugins("connected");
               } catch (error) {
                 toast(error.message || "Plugin settings could not be saved.");
                 action.disabled = false;
               }
             });
             card.append(title, description, status, scope, action);
+            if (activeTab === "connected") {
+              const disconnect = document.createElement("button");
+              disconnect.type = "button";
+              disconnect.className = "workspace-text-button danger";
+              disconnect.textContent = "Disconnect";
+              disconnect.addEventListener("click", async () => {
+                disconnect.disabled = true;
+                try {
+                  await api("/v1/plugins/" + encodeURIComponent(item.plugin_id), { method: "DELETE" });
+                  toast(item.name + " disconnected and stored credentials cleared.");
+                  await renderPlugins("connected");
+                } catch (error) {
+                  toast(error.message || "Plugin could not be disconnected.");
+                  disconnect.disabled = false;
+                }
+              });
+              card.append(disconnect);
+            }
             panel.append(card);
           });
-        } catch {
-          panel.textContent = "Connected plugins could not be loaded. Check your connection and try again.";
+        } catch (error) {
+          panel.textContent = error.message || "Connected plugins could not be loaded. Check your connection and try again.";
         }
       }
       await renderPlugins("connected");
