@@ -701,6 +701,7 @@
       } else {
         pending.body.textContent = "I couldn’t open this chat. Reconnect to sync this conversation.";
       }
+      finishThinking(pending, "failed");
       pending.article.classList.remove("message-pending");
     }
   }
@@ -1210,6 +1211,11 @@
       finishThinking(pending, "complete");
       renderMarkdownInto(pending.body, answer);
       pending.article.classList.remove("message-pending");
+      if (selectedTaskId) {
+        clientHistory.push({ role: "user", content: message }, { role: "assistant", content: answer });
+        clientHistory = clientHistory.slice(-60);
+        await cacheWrite("conversation:" + selectedTaskId, clientHistory);
+      }
       if (voiceActive) speakVoiceReply(answer);
       addResponseActions(pending.article, answer);
     } catch (error) {
