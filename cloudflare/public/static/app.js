@@ -1600,8 +1600,19 @@
                   await renderWorkspace("projects");
                 } catch (error) { toast(error.message || "Project could not be deleted."); }
               });
+              const build = document.createElement("button");
+              build.type = "button";
+              build.className = "section-primary-button";
+              build.textContent = "Build with AETHER";
+              build.addEventListener("click", () => {
+                $("#section-dialog").close();
+                const field = $("#chat-message");
+                field.value = "Design and build this app project: " + item.title + ". Requirements and context: " + (item.description || "Propose a sensible first version, explain assumptions, and generate a complete starter implementation with tests.");
+                resizeComposer();
+                field.focus();
+              });
               controls.append(status, edit, remove);
-              card.append(title, description, controls);
+              card.append(title, description, controls, build);
               panel.append(card);
             });
             return;
