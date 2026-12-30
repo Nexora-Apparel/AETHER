@@ -81,7 +81,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v8", self.sw)
+        self.assertIn("aether-shell-v9", self.sw)
         self.assertIn("Test Voice", self.client)
         self.assertIn("attempts >= 15", self.client)
         self.assertIn("utterance.pitch = 1.06", self.client)
@@ -112,7 +112,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('Recent cycles', self.client)
         self.assertIn('Diagnostic evidence', self.client)
         self.assertIn('Persisted lessons', self.client)
-        self.assertIn('aether-shell-v8', self.sw)
+        self.assertIn('aether-shell-v9', self.sw)
 
     def test_private_storage_ui_supports_wifi_only_uploads_and_offline_media(self):
         self.assertIn('data-section="storage"', self.html)
@@ -133,9 +133,9 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('navigator.storage.estimate', self.client)
         self.assertIn('navigator.storage.persist', self.client)
         self.assertIn('20 MiB', self.client)
-        self.assertIn('aether-shell-v8', self.sw)
+        self.assertIn('aether-shell-v9', self.sw)
         backend_sw = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('aether-shell-v8', backend_sw)
+        self.assertIn('aether-shell-v9', backend_sw)
 
     def test_chat_history_delete_is_directly_accessible_and_clears_device_cache(self):
         self.assertIn('@app.delete("/v1/conversations/{conversation_id}")', self.main)
@@ -278,3 +278,22 @@ class ProjectsGoalsRenderingTests(unittest.TestCase):
         self.assertIn('replace(/\\\\n/g, "\\n")', source)
         self.assertIn('content.replaceChildren(list)', source)
         self.assertIn('item.status || (section === "goals" ? "Not started"', source)
+
+
+class AndroidScrollingRegressionTests(unittest.TestCase):
+    def test_chat_scroll_region_supports_android_touch_and_constrained_flex(self):
+        css = (ROOT / "cloudflare" / "public" / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn("height:calc(100vh - 56px);height:calc(100dvh - 56px)", css)
+        self.assertIn("flex:1 1 0%;width:100%;height:100%;min-width:0;min-height:0", css)
+        self.assertIn("-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;touch-action:pan-y", css)
+
+    def test_modal_uses_one_touch_scroll_container_without_nested_scroll_trap(self):
+        css = (ROOT / "cloudflare" / "public" / "static" / "style.css").read_text(encoding="utf-8")
+        self.assertIn(".memory-dialog-content{padding:20px;max-height:75dvh;max-height:75vh;overflow-x:hidden;overflow-y:auto", css)
+        self.assertIn(".memory-content{max-height:none;overflow:visible;touch-action:auto", css)
+
+    def test_service_worker_cache_version_is_synchronized(self):
+        cloudflare = (ROOT / "cloudflare" / "public" / "sw.js").read_text(encoding="utf-8")
+        packaged = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
+        self.assertIn('const CACHE_NAME = "aether-shell-v9"', cloudflare)
+        self.assertEqual(cloudflare, packaged)
