@@ -106,7 +106,7 @@ def is_self_improvement_request(message: str, history: list[dict[str, Any]] | No
     """Recognize explicit fix/implementation requests and contextual follow-ups to an AETHER code audit."""
     text = str(message or "").casefold()
     direct = re.search(
-        r"\\b(?:fix|implement|apply|make|perform|create|open)\\b.{0,100}\\b(?:fix(?:es)?|changes?|patch(?:es)?|issues?|problems?|those|these|it|them|pr|pull request|code)\\b"
+        r"\\b(?:fix|repair|correct|address|implement|apply|make|perform|create|open)\\b.{0,120}\\b(?:fix(?:es)?|changes?|patch(?:es)?|issues?|problems?|bugs?|errors?|exceptions?|findings?|those|these|it|them|pr|pull request|code)\\b"
         r"|\\b(?:can you|could you|please)\\b.{0,80}\\b(?:fix|implement|perform|apply)\\b",
         text,
     )
