@@ -196,11 +196,13 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
             if "?head_sha=main-base-sha" in path:
                 return {"workflow_runs": [
                     {"id": 10, "workflow_id": 7, "status": "completed",
-                     "conclusion": "success", "head_sha": "main-base-sha", "head_branch": "main"}
+                     "conclusion": "success", "head_sha": "main-base-sha", "head_branch": "main",
+                     "event": "push"}
                 ]}
             if "?head_sha=candidate-sha" in path:
                 return {"workflow_runs": [
-                    {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                    {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_branch": "agent/self-improve-test", "event": "pull_request"}
                 ]}
             raise AssertionError(f"Unexpected GitHub path: {path}")
 
@@ -225,6 +227,72 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(repository.observations), 1)
         self.assertEqual(repository.observations[0]["outcome"], "success")
         self.assertEqual(repository.observations[0]["baseline_run_id"], 10)
+
+    async def test_push_run_on_candidate_sha_is_not_accepted_as_pr_ci(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        async def transport(method, path, body):
+            if path.endswith("/pulls?state=open&per_page=20"):
+                return [{"number": 42, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"},
+                         "base": {"sha": "main-base-sha"}}]
+            if "?branch=main" in path:
+                return {"workflow_runs": []}
+            if "?head_sha=main-base-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_sha": "main-base-sha", "head_branch": "main", "event": "push"}
+                ]}
+            if "?head_sha=candidate-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 23, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_branch": "agent/self-improve-test", "event": "push"}
+                ]}
+            raise AssertionError(f"Unexpected GitHub path: {path}")
+
+        class FakeRepository:
+            async def has_ci_observation(self, run_id):
+                return False
+            async def record_ci_observation(self, **kwargs):
+                raise AssertionError("non-PR CI must not be persisted")
+
+        result = await GitHubWorkspace("test-token", transport=transport).collect_ci_observations(
+            FakeRepository()
+        )
+        self.assertEqual(result["observed"], 0)
+        self.assertEqual(result["skipped"], 1)
+
+    async def test_dispatch_run_on_base_sha_is_not_accepted_as_main_baseline(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        async def transport(method, path, body):
+            if path.endswith("/pulls?state=open&per_page=20"):
+                return [{"number": 43, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"},
+                         "base": {"sha": "main-base-sha"}}]
+            if "?branch=main" in path:
+                return {"workflow_runs": []}
+            if "?head_sha=main-base-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_sha": "main-base-sha", "head_branch": "main", "event": "workflow_dispatch"}
+                ]}
+            if "?head_sha=candidate-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 24, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_branch": "agent/self-improve-test", "event": "pull_request"}
+                ]}
+            raise AssertionError(f"Unexpected GitHub path: {path}")
+
+        class FakeRepository:
+            async def has_ci_observation(self, run_id):
+                return False
+            async def record_ci_observation(self, **kwargs):
+                raise AssertionError("inconclusive CI must not be persisted")
+
+        result = await GitHubWorkspace("test-token", transport=transport).collect_ci_observations(
+            FakeRepository()
+        )
+        self.assertEqual(result["observed"], 0)
+        self.assertEqual(result["skipped"], 1)
 
 
 class DiagnosticGuardrailRegressionTests(unittest.TestCase):
