@@ -1870,19 +1870,59 @@
       catch (error) { toast(error.message); return; }
       uploadButton.disabled = true;
       for (const file of selected) {
-        if (file.size > 20 * 1024 * 1024) {
-          toast(file.name + " exceeds the 20 MiB per-file limit.");
+        if (file.size > 1024 * 1024 * 1024) {
+          toast(file.name + " exceeds the 1 GiB per-file limit.");
           continue;
         }
-        uploadButton.textContent = "Uploading " + file.name + "…";
         try {
-          await api("/v1/storage/files", {
-            method: "POST",
-            headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
-            body: file
-          });
+          if (file.size <= 20 * 1024 * 1024) {
+            uploadButton.textContent = "Uploading " + file.name + "…";
+            await api("/v1/storage/files", {
+              method: "POST",
+              headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+              body: file
+            });
+          } else {
+            const resumeKey = "aether-storage-upload:" + file.name + ":" + file.size + ":" + file.lastModified;
+            let uploadId = "";
+            try { uploadId = localStorage.getItem(resumeKey) || ""; } catch {}
+            let session = null;
+            if (uploadId) {
+              try { session = await api("/v1/storage/uploads/" + encodeURIComponent(uploadId)); }
+              catch { try { localStorage.removeItem(resumeKey); } catch {} uploadId = ""; }
+            }
+            if (!uploadId || !session) {
+              uploadButton.textContent = "Starting " + file.name + "…";
+              const created = await api("/v1/storage/uploads", {
+                method: "POST",
+                body: JSON.stringify({ file_name: file.name, content_type: file.type || "application/octet-stream", size_bytes: file.size })
+              });
+              uploadId = created.upload.upload_id;
+              session = { upload: created.upload, parts: [] };
+              try { localStorage.setItem(resumeKey, uploadId); } catch {}
+            }
+            const partSize = Number(session.upload.part_size_bytes || 8 * 1024 * 1024);
+            const uploaded = new Set((session.parts || []).map(part => Number(part.part_number)));
+            const totalParts = Number(session.upload.expected_parts || Math.ceil(file.size / partSize));
+            for (let partNumber = 1; partNumber <= totalParts; partNumber += 1) {
+              if (uploaded.has(partNumber)) continue;
+              const start = (partNumber - 1) * partSize;
+              const chunk = file.slice(start, Math.min(file.size, start + partSize));
+              uploadButton.textContent = "Uploading " + file.name + " · " + partNumber + "/" + totalParts;
+              await api("/v1/storage/uploads/" + encodeURIComponent(uploadId) + "/parts/" + partNumber, {
+                method: "PUT",
+                headers: { "Content-Type": "application/octet-stream" },
+                body: chunk
+              });
+            }
+            uploadButton.textContent = "Finalizing " + file.name + "…";
+            await api("/v1/storage/uploads/" + encodeURIComponent(uploadId) + "/complete", { method: "POST" });
+            try { localStorage.removeItem(resumeKey); } catch {}
+          }
           toast(file.name + " uploaded to private cloud storage.");
-        } catch (error) { toast(file.name + ": " + (error.message || "upload failed")); }
+        } catch (error) {
+          toast(file.name + ": " + (error.message || "upload failed") + " Resume by selecting the same file again.");
+        }
       }
       uploadButton.disabled = false;
       uploadButton.textContent = "Upload files";
@@ -1891,7 +1931,7 @@
     if (offlineOnly) uploadButton.disabled = true;
     const note = document.createElement("small");
     note.className = "storage-limit-note";
-    note.textContent = "This release supports files up to 20 MiB each and shows the 100 most recent cloud files. Cloud uploads and playback require internet; saved offline copies use this device's storage and may be evicted by the browser.";
+    note.textContent = "Files up to 1 GiB are supported. Files above 20 MiB upload in resumable 8 MiB chunks; if a connection drops, select the same file again to resume. The list shows the 100 most recent cloud files. Cloud uploads and playback require internet; saved offline copies use this device's storage and may be evicted by the browser.";
     content.append(note);
   }
 
