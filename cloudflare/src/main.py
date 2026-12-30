@@ -1489,6 +1489,8 @@ def _plain_ai_value(value):
 def _cloudflare_ai_error_code(error: Exception) -> str:
     """Classify an inference failure without logging prompts, tokens, or raw errors."""
     message = str(error).casefold()
+    if "neuron" in message or "daily quota" in message or "quota exceeded" in message or "daily limit" in message:
+        return "daily_quota_exhausted"
     if "429" in message or "rate limit" in message or "too many requests" in message:
         return "http_429"
     if any(token in message for token in ("timeout", "timed out", "deadline exceeded")):
@@ -1585,7 +1587,7 @@ async def _complete_live_chat(
                 except Exception as error:
                     code = _cloudflare_ai_error_code(error)
                     emit_provider_diagnostic("cloudflare", "inference", code)
-                    if code == "http_429":
+                    if code == "daily_quota_exhausted":
                         try:
                             await database.execute(
                                 """INSERT INTO workers_ai_quota_state (budget_day, exhausted_at)
