@@ -1400,6 +1400,10 @@
     closeDrawer();
   }
 
+  // Android may restore a standalone PWA from the back-forward cache with a
+  // previously open section dialog. Always resume at the chat composer.
+  window.addEventListener("pageshow", resetInitialView);
+
   async function openMemorySettings() {
     setActiveView("memory");
     const dialog = $("#memory-dialog");
