@@ -163,7 +163,13 @@
     return { article, body };
   }
 
-  const THINKING_STAGES = ["Recalling context", "Checking tools", "Planning solution", "Generating response", "Saving conversation"];
+  const THINKING_STAGES = [
+    { icon: "💡", label: "Preparing your request" },
+    { icon: "🔍", label: "Loading conversation context" },
+    { icon: "⚡", label: "Starting media generation" },
+    { icon: "💡", label: "Requesting model output" },
+    { icon: "✓", label: "Saving conversation" }
+  ];
   function createThinkingAccordion() {
     const root = document.createElement("section");
     root.className = "thinking-accordion";
@@ -171,26 +177,22 @@
     toggle.type = "button";
     toggle.className = "thinking-toggle";
     toggle.setAttribute("aria-expanded", "false");
-    const title = document.createElement("span");
-    title.className = "thinking-title";
-    title.textContent = "Thinking / Reasoning";
+    const grid = document.createElement("span");
+    grid.className = "thinking-grid-icon";
+    grid.setAttribute("aria-hidden", "true");
+    grid.textContent = "▦";
     const elapsed = document.createElement("span");
     elapsed.className = "thinking-elapsed";
-    elapsed.textContent = "Working…";
+    elapsed.textContent = "Thinking for 0s";
     const chevron = document.createElement("span");
     chevron.className = "thinking-chevron";
-    chevron.textContent = "▾";
-    toggle.append(title, elapsed, chevron);
+    chevron.textContent = "›";
+    toggle.append(grid, elapsed, chevron);
     const panel = document.createElement("div");
     panel.className = "thinking-panel";
     panel.hidden = true;
     const list = document.createElement("ol");
     list.className = "thinking-steps";
-    THINKING_STAGES.forEach(stage => {
-      const item = document.createElement("li");
-      item.textContent = stage;
-      list.append(item);
-    });
     panel.append(list);
     toggle.addEventListener("click", () => {
       const expanded = toggle.getAttribute("aria-expanded") === "true";
@@ -199,25 +201,42 @@
       root.classList.toggle("expanded", !expanded);
     });
     root.append(toggle, panel);
-    return { root, toggle, elapsed, list, startedAt: Date.now(), current: 0, timer: 0 };
+    return { root, toggle, elapsed, list, startedAt: Date.now(), current: -1, timer: 0 };
   }
 
   function updateThinking(pending, stageIndex) {
     const thinking = pending && pending.thinking;
     if (!thinking) return;
-    thinking.current = Math.max(thinking.current, Math.min(stageIndex, THINKING_STAGES.length - 1));
-    Array.from(thinking.list.children).forEach((item, index) => {
-      item.classList.toggle("complete", index < thinking.current);
-      item.classList.toggle("active", index === thinking.current);
-      if (index === thinking.current) item.setAttribute("aria-current", "step");
+    const index = Math.max(0, Math.min(stageIndex, THINKING_STAGES.length - 1));
+    if (index <= thinking.current) return;
+    for (let step = thinking.current + 1; step <= index; step++) {
+      const stage = THINKING_STAGES[step];
+      const item = document.createElement("li");
+      item.className = "thinking-step";
+      item.dataset.stage = String(step);
+      const icon = document.createElement("span");
+      icon.className = "thinking-step-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = stage.icon;
+      const label = document.createElement("span");
+      label.className = "thinking-step-label";
+      label.textContent = stage.label;
+      item.append(icon, label);
+      thinking.list.append(item);
+    }
+    Array.from(thinking.list.children).forEach((item, i) => {
+      item.classList.toggle("complete", i < index);
+      item.classList.toggle("active", i === index);
+      if (i === index) item.setAttribute("aria-current", "step");
       else item.removeAttribute("aria-current");
     });
+    thinking.current = index;
     const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
-    thinking.elapsed.textContent = "Thinking · " + seconds + "s";
+    thinking.elapsed.textContent = "Thinking for " + seconds + "s";
     if (!thinking.timer) {
       thinking.timer = window.setInterval(() => {
         const elapsedSeconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
-        thinking.elapsed.textContent = "Thinking · " + elapsedSeconds + "s";
+        thinking.elapsed.textContent = "Thinking for " + elapsedSeconds + "s";
       }, 1000);
     }
   }
@@ -227,14 +246,12 @@
     if (!thinking) return;
     if (thinking.timer) window.clearInterval(thinking.timer);
     const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
-    thinking.elapsed.textContent = "Thought for " + seconds + "s";
+    thinking.elapsed.textContent = (outcome === "complete" ? "Thought for " : "Stopped after ") + seconds + "s";
     if (outcome === "complete") {
       Array.from(thinking.list.children).forEach(item => {
         item.classList.add("complete");
         item.classList.remove("active");
       });
-    } else {
-      thinking.elapsed.textContent = "Stopped after " + seconds + "s";
     }
     pending.body.hidden = false;
   }
