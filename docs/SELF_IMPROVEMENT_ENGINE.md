@@ -55,3 +55,14 @@ Repository CI validates the generated PR using the existing unit-test workflow. 
 The owner may start a self-improvement cycle through the authenticated POST /v1/self-improvement/run endpoint. It invokes the same credential verification, CI feedback, evaluation, evidence-backed research, and isolated proposal workflow used by cron. The manual trigger bypasses only the scheduled next_run_at timestamp; it does not bypass the existing one-cycle-per-UTC-day budget or the active-cycle guard. A run can therefore start immediately only when the daily slot is still available. The endpoint executes the bounded cycle in the request and returns its final result; it does not create an unbounded background queue. All generated changes remain isolated pull requests and require owner review and a separate release action.
 
 The immediate endpoint is intentionally synchronous so the caller receives a completed or failed outcome rather than a misleading queued acknowledgement.
+
+
+## Mobile app, media and creator sessions
+
+The Cloudflare Worker serves a standalone PWA with a versioned offline app-shell cache. Authenticated conversation content is cached in the owner's browser IndexedDB for offline reading; API responses and credentials are not cached by the service worker. Creator device tokens are signed server-side, time-limited, revocable and stored as SHA-256 digests in D1. The dedicated CREATOR_SECRET binding is preferred; the signing key falls back to a domain-separated derivation from the existing AETHER_ENCRYPTION_KEY secret until a dedicated secret is provisioned. The token itself is stored locally by the app and is never embedded in static assets.
+
+Image generation uses Cloudflare Workers AI FLUX.1 schnell as the primary provider, subject to Workers AI free-tier quotas, and Pollinations as a keyless best-effort fallback. Media requests have a D1 daily cap. Video generation is experimental: the public Hugging Face endpoint may require authentication or paid inference credits, so AETHER sends no token and falls back to a four-frame Pollinations storyboard when the endpoint is unavailable. Neither provider is described as unlimited or guaranteed.
+
+The progress accordion reports operational stages and elapsed time only. It never displays private chain-of-thought. Voice mode uses device-provided Web Speech APIs and available speech voices; voice gender, naturalness and availability vary by device and browser.
+
+Self-improvement proposals are restricted to reviewed source/document/test paths, including the exact root WISHLIST.md and Cloudflare public assets. Owner release approval verifies the exact PR head SHA and requires every check run to be completed successfully before merging. A merge to main triggers the existing Cloudflare deployment workflow.
