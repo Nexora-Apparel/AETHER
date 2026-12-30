@@ -17,6 +17,12 @@ from typing import Any
 REPOSITORY = "Nexora-Apparel/AETHER"
 BRANCH_PREFIX = "agent/self-improve-"
 MAX_DAILY_CYCLES = 1
+SELF_IMPROVEMENT_OPENROUTER_MODELS = (
+    "z-ai/glm-5.3:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+)
+SELF_IMPROVEMENT_CLOUDFLARE_MODEL = "@cf/qwen/qwen2.5-coder-32b-instruct"
+SELF_IMPROVEMENT_POLLINATIONS_MODEL = "qwen-coder"
 ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "cloudflare/public/", "backend/", "tests/", "docs/", "SESSION_REPORT.md", "WISHLIST.md")
 FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
 IMPROVEMENT_TARGET_TEST_PAIRS = {
@@ -1260,7 +1266,7 @@ class SelfImprovementEngine:
                     openrouter_key, D1OpenRouterQuotaLedger(self.repository.db)
                 ).complete(
                     messages, [], max_tokens=6000, temperature=0.1,
-                    models=("z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free"),
+                    models=SELF_IMPROVEMENT_OPENROUTER_MODELS,
                 )
             except Exception:
                 result = None
@@ -1269,7 +1275,7 @@ class SelfImprovementEngine:
                 await progress("action", "🧠 Trying Cloudflare Workers AI Qwen 2.5 Coder 32B")
             try:
                 raw = await ai_binding.run(
-                    "@cf/qwen/qwen2.5-coder-32b-instruct",
+                    SELF_IMPROVEMENT_CLOUDFLARE_MODEL,
                     {"messages":messages,"max_tokens":6000,"temperature":0.1,
                      "chat_template_kwargs":{"enable_thinking":False}},
                 )
@@ -1281,7 +1287,7 @@ class SelfImprovementEngine:
                 if isinstance(raw, dict) and raw.get("choices"):
                     from openrouter_runtime import ProviderResult
                     result = ProviderResult(
-                        payload=raw, model="@cf/qwen/qwen2.5-coder-32b-instruct",
+                        payload=raw, model=SELF_IMPROVEMENT_CLOUDFLARE_MODEL,
                         provider="cloudflare",
                     )
             except Exception:
@@ -1291,7 +1297,7 @@ class SelfImprovementEngine:
                 await progress("action", "🧠 Trying authenticated Pollinations Qwen Coder")
             try:
                 result = await PollinationsLiveProvider(
-                    pollinations_key, model="qwen-coder"
+                    pollinations_key, model=SELF_IMPROVEMENT_POLLINATIONS_MODEL
                 ).complete(messages, [], max_tokens=6000, temperature=0.1)
             except Exception:
                 result = None
