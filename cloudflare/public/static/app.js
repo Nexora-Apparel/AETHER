@@ -1586,12 +1586,16 @@
   });
   $("#model-selector").addEventListener("change", event => {
     const choice = event.target.value;
-    if (!["auto", "cloudflare", "openrouter", "kilo"].includes(choice)) {
+    if (!["auto", "cloudflare", "openrouter", "kilo", "nvidia"].includes(choice)) {
       activeModelDriver = "auto";
       event.target.value = "auto";
       return;
     }
     if (choice === "kilo" && !window.confirm("Kilo Free is an anonymous external AI service. Your current message and relevant conversation context will be sent to Kilo; some free models may require data collection and are processed under upstream providers' data policies. No API key or payment is used. Continue?")) {
+      event.target.value = activeModelDriver;
+      return;
+    }
+    if (choice === "nvidia" && !window.confirm("NVIDIA NIM uses your configured NVIDIA API key. Your current message and relevant conversation context will be sent to NVIDIA. Trial access has provider-defined limits and is not guaranteed to be permanently free. Continue?")) {
       event.target.value = activeModelDriver;
       return;
     }
@@ -1601,7 +1605,8 @@
       auto: "Auto routing enabled: everyday chat uses Cloudflare; complex engineering tasks use OpenRouter with Cloudflare failover.",
       cloudflare: "Cloudflare-only mode enabled. All chat uses Llama 3.3 Workers AI; OpenRouter quota is untouched.",
       openrouter: "OpenRouter mode enabled. Free models are attempted first; HTTP 429 silently falls back to Cloudflare.",
-      kilo: "Kilo anonymous free-model routing enabled. No API key is sent; 429 and provider failures fall back to Cloudflare."
+      kilo: "Kilo anonymous free-model routing enabled. No API key is sent; 429 and provider failures fall back to Cloudflare.",
+      nvidia: "NVIDIA NIM enabled. Uses the configured key and trial quota; provider failures fall back to Cloudflare."
     };
     toast(messages[choice]);
   });
