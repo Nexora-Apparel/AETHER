@@ -377,7 +377,7 @@
     if (voice) { utterance.voice = voice; utterance.lang = voice.lang || "en-US"; }
     else utterance.lang = navigator.language || "en-US";
     utterance.rate = 1.02;
-    utterance.pitch = 1.08;
+    utterance.pitch = 1.06;
     if (resumeListening) voiceSpeaking = true;
     utterance.onstart = () => {
       voiceSpeaking = true;
@@ -420,7 +420,7 @@
     recognition.onstart = () => {
       voiceListening = true;
       $("#voice-overlay").classList.add("listening");
-      setVoiceStatus("Listening… speak naturally");
+      setVoiceStatus("Listening…");
     };
     recognition.onresult = event => {
       let finalText = "";
@@ -476,7 +476,7 @@
       setVoiceStatus("This browser does not provide SpeechRecognition.");
       return;
     }
-    setVoiceStatus("Starting microphone…");
+    setVoiceStatus("Listening…");
     startVoiceRecognition();
   }
 
@@ -1444,7 +1444,17 @@
       label.append(select);
       content.append(label);
       refreshVoiceChoices(select);
-      if ("speechSynthesis" in window) window.speechSynthesis.addEventListener("voiceschanged", () => refreshVoiceChoices(select), { once: true });
+      if ("speechSynthesis" in window) {
+        const refresh = () => refreshVoiceChoices(select);
+        window.speechSynthesis.addEventListener("voiceschanged", refresh);
+        refresh();
+        let attempts = 0;
+        const voicePoll = window.setInterval(() => {
+          refresh();
+          attempts += 1;
+          if (voiceChoices.length || attempts >= 15) window.clearInterval(voicePoll);
+        }, 400);
+      }
       select.addEventListener("change", () => {
         selectedVoiceURI = select.value;
         try { localStorage.setItem("aether-voice-uri", selectedVoiceURI); } catch {}
@@ -1453,6 +1463,12 @@
       const note = document.createElement("p");
       note.textContent = "Voice speed 1.02 · pitch 1.08. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
       content.append(note);
+      const testVoice = document.createElement("button");
+      testVoice.type = "button";
+      testVoice.className = "section-primary-button";
+      testVoice.textContent = "Test Voice";
+      testVoice.addEventListener("click", () => speakText("Hello. This is AETHER voice testing."));
+      content.append(testVoice);
       return;
     }
     if (section === "storage") {
@@ -1619,7 +1635,7 @@
     content.replaceChildren();
     const intro = document.createElement("p");
     intro.className = "storage-intro";
-    intro.textContent = "Private files stored in your AETHER account. Cloud uploads use internet data; Wi-Fi-only mode is enabled by default.";
+    intro.textContent = "Private files stored in your AETHER account. Wi-Fi and mobile data are available by default; enable Wi-Fi Only Mode below to restrict transfers.";
     content.append(intro);
 
     const controls = document.createElement("div");
@@ -1628,9 +1644,9 @@
     wifiLabel.className = "storage-toggle";
     const wifiOnly = document.createElement("input");
     wifiOnly.type = "checkbox";
-    try { wifiOnly.checked = localStorage.getItem("aether-storage-wifi-only") !== "false"; }
-    catch { wifiOnly.checked = true; }
-    wifiLabel.append(wifiOnly, document.createTextNode("Wi-Fi-only uploads"));
+    try { wifiOnly.checked = localStorage.getItem("aether-storage-wifi-only") === "true"; }
+    catch { wifiOnly.checked = false; }
+    wifiLabel.append(wifiOnly, document.createTextNode("Wi-Fi Only Mode (off by default)"));
     const confirmLabel = document.createElement("label");
     confirmLabel.className = "storage-toggle";
     const confirmWifi = document.createElement("input");
