@@ -1714,9 +1714,9 @@ async def chat(
             context.append({"role": "system", "content": inspection_context})
         research_result = None
         if payload.research_enabled or re.search(
-            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online)\\b",
+            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online)\b",
             payload.message or "", re.IGNORECASE,
-        ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\\b", payload.message or "", re.IGNORECASE)):
+        ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\b", payload.message or "", re.IGNORECASE)):
             research_result = await execute_research(payload.message, force=payload.research_enabled)
             context.append({
                 "role": "system",
