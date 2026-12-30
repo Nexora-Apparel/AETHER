@@ -110,18 +110,17 @@
       </div>
     </section>
   </main>
-  <section id="voice-overlay" class="voice-overlay" role="dialog" aria-modal="true" aria-labelledby="voice-title" hidden>
+  <section id="voice-overlay" class="voice-overlay" role="dialog" aria-modal="true" aria-label="Voice conversation" hidden>
     <div class="voice-panel">
-      <button id="voice-close" class="voice-close" type="button" aria-label="Close voice mode">×</button>
-      <div class="voice-orb" aria-hidden="true"><span></span></div>
-      <h2 id="voice-title">AETHER Voice Mode</h2>
-      <p id="voice-status" class="voice-status" aria-live="polite">Starting microphone…</p>
-      <p id="voice-transcript" class="voice-transcript">Speak naturally. AETHER will listen and reply aloud.</p>
-      <div class="voice-controls">
-        <button id="voice-mute" type="button" class="voice-secondary">Pause listening</button>
-        <button id="voice-stop" type="button" class="voice-primary">End voice mode</button>
+      <div class="voice-top-controls">
+        <button id="voice-menu" class="voice-icon-button" type="button" aria-label="Open menu">=</button>
+        <button id="voice-settings" class="voice-icon-button" type="button" aria-label="Voice settings">⚙</button>
       </div>
-      <p class="voice-note">Uses native browser speech recognition and speech synthesis. Audio is not sent to AETHER’s AI endpoint; browser speech services may require internet access.</p>
+      <div class="voice-orb" aria-hidden="true"><span></span></div>
+      <div class="voice-bottom-controls">
+        <button id="voice-mute" class="voice-icon-button voice-mic" type="button" aria-label="Mute microphone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"/></svg></button>
+        <button id="voice-close" class="voice-icon-button voice-exit" type="button" aria-label="Close voice mode">×</button>
+      </div>
     </div>
   </section>
   <dialog id="creator-dialog" class="memory-dialog" aria-labelledby="creator-title">
@@ -135,21 +134,21 @@
       <div class="memory-dialog-actions"><button id="creator-done" class="memory-done" type="button">Done</button></div>
     </div>
   </dialog>
-  <dialog id="section-dialog" class="memory-dialog" aria-labelledby="section-title">
+  <dialog id="section-dialog" class="memory-dialog section-page" aria-labelledby="section-title">
     <div class="memory-dialog-content">
       <div class="memory-dialog-heading">
         <h2 id="section-title">AETHER</h2>
-        <button id="section-close" class="icon-button" type="button" aria-label="Close section">×</button>
+        <button id="section-close" class="icon-button section-back" type="button" aria-label="Back to chat">←</button>
       </div>
       <div id="section-content" class="memory-content" aria-live="polite">Loading…</div>
       <div class="memory-dialog-actions"><button id="section-done" class="memory-done" type="button">Done</button></div>
     </div>
   </dialog>
-  <dialog id="memory-dialog" class="memory-dialog" aria-labelledby="memory-title">
+  <dialog id="memory-dialog" class="memory-dialog memory-page" aria-labelledby="memory-title">
     <div class="memory-dialog-content">
       <div class="memory-dialog-heading">
         <h2 id="memory-title">Your memory</h2>
-        <button id="memory-close" class="icon-button" type="button" aria-label="Close memory">×</button>
+        <button id="memory-close" class="icon-button section-back" type="button" aria-label="Back to chat">←</button>
       </div>
       <p class="memory-description">AETHER can use useful details from earlier chats to keep your conversations connected.</p>
       <div id="memory-content" class="memory-content" aria-live="polite">Loading your saved memory…</div>
