@@ -195,10 +195,10 @@ async def trigger_self_improvement(
         raise
     except Exception:
         raise HTTPException(status_code=503, detail="Self-improvement could not be started") from None
-    if not result.get("started"):
-        raise HTTPException(status_code=409, detail="Daily budget is used or another improvement cycle is running")
     if result.get("status") == "failed":
         raise HTTPException(status_code=502, detail="The improvement cycle failed; its safe diagnostic is stored")
+    if not result.get("started"):
+        raise HTTPException(status_code=409, detail="Daily budget is used or another improvement cycle is running")
     return result
 
 
