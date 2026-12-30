@@ -157,6 +157,7 @@ class CreatorPrivateStorageTests(unittest.TestCase):
             "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
         )
         connection.execute("INSERT INTO access_identities(owner_id,email) VALUES ('owner-a','a@example.test')")
+        connection.execute("INSERT INTO access_identities(owner_id,email) VALUES ('owner-b','b@example.test')")
         migration = ROOT / "cloudflare" / "migrations" / "0016_private_creator_storage.sql"
         connection.executescript(migration.read_text(encoding="utf-8"))
         tables = {row[0] for row in connection.execute(
