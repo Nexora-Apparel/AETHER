@@ -340,8 +340,12 @@ class PollinationsLiveProvider:
     # Legacy public text route is retained only as a best-effort, keyless fallback.
     anonymous_endpoint = "https://text.pollinations.ai/openai"
 
-    def __init__(self, api_key: str | None = None, *, transport: Any | None = None) -> None:
+    def __init__(self, api_key: str | None = None, *, model: str = "openai",
+                 transport: Any | None = None) -> None:
         self._key = api_key.strip() if isinstance(api_key, str) else ""
+        if model not in {"openai", "qwen-coder"}:
+            raise ValueError("Pollinations model is not allowlisted")
+        self._model = model
         self._transport = transport or FetchTransport()
 
     async def complete(
@@ -349,7 +353,7 @@ class PollinationsLiveProvider:
         *, max_tokens: int = 1024, temperature: float = 0.6,
     ) -> ProviderResult | None:
         body: dict[str, Any] = {
-            "model": "openai",
+            "model": self._model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
