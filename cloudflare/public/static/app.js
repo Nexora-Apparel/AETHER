@@ -36,7 +36,10 @@
 
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
-    if (options.body) headers.set("Content-Type", "application/json");
+    const binaryBody = typeof Blob !== "undefined" && options.body instanceof Blob
+      || options.body instanceof ArrayBuffer
+      || ArrayBuffer.isView(options.body);
+    if (options.body && !binaryBody && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     try { const deviceToken = localStorage.getItem(DEVICE_TOKEN_KEY); if (deviceToken) headers.set("X-Aether-Device-Token", deviceToken); } catch {}
     let response;
     try {
@@ -1427,7 +1430,7 @@
   $("#section-done").addEventListener("click", () => $("#section-dialog").close());
   document.querySelectorAll("[data-section]").forEach(button => button.addEventListener("click", async () => {
     const section = button.dataset.section, dialog = $("#section-dialog"), content = $("#section-content");
-    const titles = { goals: "Projects / Goals", plugins: "Plugins", tasks: "Background Tasks", settings: "Voice Settings", wishlist: "AETHER Wishlist", "self-improvement": "Self-Improvement" };
+    const titles = { goals: "Projects / Goals", plugins: "Plugins", tasks: "Background Tasks", settings: "Voice Settings", wishlist: "AETHER Wishlist", storage: "Cloud Storage", "self-improvement": "Self-Improvement" };
     $("#section-title").textContent = titles[section] || "AETHER";
     content.replaceChildren();
     closeDrawer();
@@ -1450,6 +1453,10 @@
       const note = document.createElement("p");
       note.textContent = "Voice speed 1.02 · pitch 1.08. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
       content.append(note);
+      return;
+    }
+    if (section === "storage") {
+      await loadCreatorStorageSection(content);
       return;
     }
     if (section === "self-improvement") {
@@ -1491,6 +1498,341 @@
       content.textContent = items.length ? items.map(item => (item.title || item.name || item.plugin_id || item.task_id) + " · " + (item.status || (item.enabled ? "Enabled" : "Disabled"))).join("\\n") : "Nothing here yet.";
     } catch { content.textContent = "This section could not be loaded."; }
   }));
+
+  async function fetchCreatorStorageBlob(file) {
+    const headers = new Headers();
+    try {
+      const token = localStorage.getItem(DEVICE_TOKEN_KEY);
+      if (token) headers.set("X-Aether-Device-Token", token);
+    } catch {}
+    const response = await fetch("/v1/storage/files/" + encodeURIComponent(file.file_id), {
+      method: "GET", headers, credentials: "same-origin", cache: "no-store"
+    });
+    if (!response.ok) throw new Error(response.status === 404 ? "File not found." : "File download failed (HTTP " + response.status + ").");
+    return await response.blob();
+  }
+
+  async function saveCreatorMediaOffline(file, blob) {
+    if (navigator.storage && typeof navigator.storage.estimate === "function") {
+      const estimate = await navigator.storage.estimate();
+      const free = Number(estimate.quota || 0) - Number(estimate.usage || 0);
+      if (estimate.quota && free < blob.size + 8 * 1024 * 1024) {
+        throw new Error("Not enough estimated device storage. Free space before saving offline.");
+      }
+    }
+    if (navigator.storage && typeof navigator.storage.persist === "function") {
+      try { await navigator.storage.persist(); } catch {}
+    }
+    const db = await openDeviceCache();
+    if (!db) throw new Error("This browser does not support offline file storage.");
+    try {
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("records", "readwrite");
+        transaction.objectStore("records").put({
+          key: "offline-media:" + file.file_id,
+          value: { blob, file_name: file.file_name, content_type: file.content_type, size_bytes: blob.size },
+          updated_at: Date.now()
+        });
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+        transaction.onabort = () => reject(transaction.error || new Error("Offline save was interrupted."));
+      });
+    } finally { db.close(); }
+  }
+
+  async function listCreatorOfflineMedia() {
+    const db = await openDeviceCache();
+    if (!db) return [];
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction("records", "readonly").objectStore("records").getAll();
+        request.onsuccess = () => resolve((request.result || [])
+          .filter(item => item && typeof item.key === "string" && item.key.startsWith("offline-media:"))
+          .map(item => ({ file_id: item.key.slice("offline-media:".length), ...(item.value || {}) })));
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  }
+
+  function renderCreatorMediaPreview(container, file, blob) {
+    container.querySelectorAll("[data-object-url]").forEach(node => {
+      try { URL.revokeObjectURL(node.dataset.objectUrl); } catch {}
+    });
+    container.querySelector(".storage-preview")?.remove();
+    const preview = document.createElement("div");
+    preview.className = "storage-preview";
+    preview.setAttribute("aria-label", "Media preview");
+    const url = URL.createObjectURL(blob);
+    let node;
+    if (String(file.content_type || "").startsWith("video/")) {
+      node = document.createElement("video");
+      node.controls = true;
+      node.playsInline = true;
+      node.preload = "metadata";
+    } else if (String(file.content_type || "").startsWith("audio/")) {
+      node = document.createElement("audio");
+      node.controls = true;
+      node.preload = "metadata";
+    } else if (String(file.content_type || "").startsWith("image/")) {
+      node = document.createElement("img");
+      node.alt = file.file_name || "Saved image";
+    } else {
+      node = document.createElement("a");
+      node.textContent = "Open or download saved file";
+      node.download = file.file_name || "saved-file";
+    }
+    node.src = url;
+    node.dataset.objectUrl = url;
+    preview.append(node);
+    container.append(preview);
+  }
+
+  async function loadCreatorStorageSection(content) {
+    content.querySelectorAll("[data-object-url]").forEach(node => {
+      try { URL.revokeObjectURL(node.dataset.objectUrl); } catch {}
+    });
+    content.replaceChildren();
+    const intro = document.createElement("p");
+    intro.className = "storage-intro";
+    intro.textContent = "Private files stored in your AETHER account. Cloud uploads use internet data; Wi-Fi-only mode is enabled by default.";
+    content.append(intro);
+
+    const controls = document.createElement("div");
+    controls.className = "storage-controls";
+    const wifiLabel = document.createElement("label");
+    wifiLabel.className = "storage-toggle";
+    const wifiOnly = document.createElement("input");
+    wifiOnly.type = "checkbox";
+    try { wifiOnly.checked = localStorage.getItem("aether-storage-wifi-only") !== "false"; }
+    catch { wifiOnly.checked = true; }
+    wifiLabel.append(wifiOnly, document.createTextNode("Wi-Fi-only uploads"));
+    const confirmLabel = document.createElement("label");
+    confirmLabel.className = "storage-toggle";
+    const confirmWifi = document.createElement("input");
+    confirmWifi.type = "checkbox";
+    confirmLabel.append(confirmWifi, document.createTextNode("I confirm this connection is Wi-Fi if automatic detection is unavailable"));
+    controls.append(wifiLabel, confirmLabel);
+    content.append(controls);
+    wifiOnly.addEventListener("change", () => {
+      try { localStorage.setItem("aether-storage-wifi-only", String(wifiOnly.checked)); } catch {}
+    });
+
+    const status = document.createElement("p");
+    status.className = "storage-status";
+    status.textContent = "Loading private storage…";
+    content.append(status);
+
+    const uploadButton = document.createElement("button");
+    uploadButton.type = "button";
+    uploadButton.className = "section-primary-button";
+    uploadButton.textContent = "Upload files";
+    const picker = document.createElement("input");
+    picker.type = "file";
+    picker.multiple = true;
+    picker.hidden = true;
+    uploadButton.addEventListener("click", () => picker.click());
+    content.append(uploadButton, picker);
+
+    let data = null;
+    let offlineOnly = false;
+    try {
+      data = await api("/v1/storage/files");
+      await cacheWrite("storage-file-list", data.files || []);
+      status.textContent = "Connected to private cloud storage.";
+    } catch (error) {
+      offlineOnly = true;
+      const cached = await cacheRead("storage-file-list");
+      data = { files: Array.isArray(cached) ? cached : [], usage: null };
+      status.textContent = "Cloud is offline. Only files saved on this device can be played without internet. " + (error.message || "");
+    }
+
+    const usagePanel = document.createElement("div");
+    usagePanel.className = "storage-usage";
+    if (data.usage) {
+      const used = Number(data.usage.used_bytes || 0);
+      const quota = Number(data.usage.quota_bytes || 0);
+      const label = document.createElement("small");
+      const format = bytes => {
+        if (bytes < 1024 * 1024) return Math.round(bytes / 1024) + " KB";
+        if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+        return (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB";
+      };
+      label.textContent = format(used) + " used of " + format(quota);
+      const progress = document.createElement("progress");
+      progress.max = Math.max(1, quota);
+      progress.value = Math.min(used, quota);
+      usagePanel.append(label, progress);
+    } else {
+      usagePanel.textContent = "Cloud usage will appear when you reconnect.";
+    }
+    content.append(usagePanel);
+
+    const list = document.createElement("div");
+    list.className = "storage-file-list";
+    content.append(list);
+    const files = Array.isArray(data.files) ? data.files : [];
+    if (!files.length) {
+      const empty = document.createElement("p");
+      empty.textContent = offlineOnly ? "No previously synced file list is available on this device." : "No files uploaded yet.";
+      list.append(empty);
+    }
+    if (!offlineOnly) {
+      files.forEach(file => {
+        const row = document.createElement("div");
+        row.className = "storage-file-row";
+        const title = document.createElement("strong");
+        title.textContent = file.file_name || "Unnamed file";
+        const meta = document.createElement("small");
+        const size = Number(file.size_bytes || 0);
+        meta.textContent = (size < 1048576 ? Math.round(size / 1024) + " KB" : (size / 1048576).toFixed(1) + " MB")
+          + " · " + (file.content_type || "file");
+        const actions = document.createElement("div");
+        actions.className = "storage-file-actions";
+        const play = document.createElement("button");
+        play.type = "button";
+        play.textContent = "Play / Open";
+        play.addEventListener("click", async () => {
+          play.disabled = true;
+          try {
+            const saved = await cacheRead("offline-media:" + file.file_id);
+            const blob = saved && saved.blob ? saved.blob : await fetchCreatorStorageBlob(file);
+            renderCreatorMediaPreview(row, file, blob);
+          } catch (error) { toast(error.message || "File could not be opened."); }
+          finally { play.disabled = false; }
+        });
+        const offline = document.createElement("button");
+        offline.type = "button";
+        offline.textContent = "Save offline";
+        const saved = await cacheRead("offline-media:" + file.file_id);
+        if (saved && saved.blob) offline.textContent = "Remove offline";
+        offline.addEventListener("click", async () => {
+          offline.disabled = true;
+          try {
+            const existing = await cacheRead("offline-media:" + file.file_id);
+            if (existing && existing.blob) {
+              await cacheDelete("offline-media:" + file.file_id);
+              offline.textContent = "Save offline";
+              toast("Offline copy removed from this device.");
+            } else {
+              if (wifiOnly.checked) {
+                const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+                if (connection && connection.type !== "wifi" && connection.type) {
+                  throw new Error("Wi-Fi-only mode blocked this upload because the connection is not Wi-Fi.");
+                }
+                if ((!connection || !connection.type) && !confirmWifi.checked) {
+                  throw new Error("Confirm that this device is on Wi-Fi before uploading.");
+                }
+              }
+              const blob = await fetchCreatorStorageBlob(file);
+              await saveCreatorMediaOffline(file, blob);
+              offline.textContent = "Remove offline";
+              toast("Saved on this device for offline access.");
+            }
+          } catch (error) { toast(error.message || "Offline save failed."); }
+          finally { offline.disabled = false; }
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Delete cloud file";
+        remove.addEventListener("click", async () => {
+          if (!window.confirm("Permanently delete " + (file.file_name || "this file") + " from your private cloud storage?")) return;
+          remove.disabled = true;
+          try {
+            await api("/v1/storage/files/" + encodeURIComponent(file.file_id), { method: "DELETE" });
+            await cacheDelete("offline-media:" + file.file_id);
+            toast("Cloud file deleted.");
+            await loadCreatorStorageSection(content);
+          } catch (error) { remove.disabled = false; toast(error.message || "Delete failed."); }
+        });
+        actions.append(play, offline, remove);
+        row.append(title, meta, actions);
+        list.append(row);
+      });
+    }
+
+    const offlineHeading = document.createElement("strong");
+    offlineHeading.className = "storage-offline-heading";
+    offlineHeading.textContent = "Available offline on this device";
+    content.append(offlineHeading);
+    const offlineList = document.createElement("div");
+    offlineList.className = "storage-file-list";
+    content.append(offlineList);
+    try {
+      const offlineFiles = await listCreatorOfflineMedia();
+      if (!offlineFiles.length) {
+        const note = document.createElement("small");
+        note.textContent = "No offline copies saved. Browser storage can be cleared or evicted; keep a second copy of important files.";
+        offlineList.append(note);
+      }
+      offlineFiles.forEach(file => {
+        const row = document.createElement("div");
+        row.className = "storage-file-row";
+        const title = document.createElement("strong");
+        title.textContent = file.file_name || "Offline file";
+        const play = document.createElement("button");
+        play.type = "button";
+        play.textContent = "Open offline";
+        play.addEventListener("click", async () => {
+          const saved = await cacheRead("offline-media:" + file.file_id);
+          if (saved && saved.blob) renderCreatorMediaPreview(row, file, saved.blob);
+        });
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove offline copy";
+        remove.addEventListener("click", async () => {
+          await cacheDelete("offline-media:" + file.file_id);
+          await loadCreatorStorageSection(content);
+        });
+        row.append(title, play, remove);
+        offlineList.append(row);
+      });
+    } catch {
+      const note = document.createElement("small");
+      note.textContent = "Offline file index is unavailable in this browser.";
+      offlineList.append(note);
+    }
+
+    picker.addEventListener("change", async () => {
+      const selected = Array.from(picker.files || []);
+      picker.value = "";
+      if (!selected.length) return;
+      const connection = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+      if (wifiOnly.checked) {
+        if (connection && connection.type && connection.type !== "wifi") {
+          toast("Wi-Fi-only mode blocked uploads on this connection.");
+          return;
+        }
+        if ((!connection || !connection.type) && !confirmWifi.checked) {
+          toast("Confirm that this device is on Wi-Fi before uploading.");
+          return;
+        }
+      }
+      uploadButton.disabled = true;
+      for (const file of selected) {
+        if (file.size > 20 * 1024 * 1024) {
+          toast(file.name + " exceeds the 20 MiB per-file limit.");
+          continue;
+        }
+        uploadButton.textContent = "Uploading " + file.name + "…";
+        try {
+          await api("/v1/storage/files", {
+            method: "POST",
+            headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+            body: file
+          });
+          toast(file.name + " uploaded to private cloud storage.");
+        } catch (error) { toast(file.name + ": " + (error.message || "upload failed")); }
+      }
+      uploadButton.disabled = false;
+      uploadButton.textContent = "Upload files";
+      await loadCreatorStorageSection(content);
+    });
+    if (offlineOnly) uploadButton.disabled = true;
+    const note = document.createElement("small");
+    note.className = "storage-limit-note";
+    note.textContent = "This release supports files up to 20 MiB each and shows the 100 most recent cloud files. Cloud uploads and playback require internet; saved offline copies use this device's storage and may be evicted by the browser.";
+    content.append(note);
+  }
 
   async function loadSelfImprovementSection(content) {
     content.querySelector(".improvement-status")?.remove();
