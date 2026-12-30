@@ -289,29 +289,40 @@ class D1ImprovementRepository:
                 and diagnostic_migration is not None)
 
     async def scheduler_due(self, now: datetime | None = None) -> bool:
-        stamp = (now or utc_now()).astimezone(timezone.utc).isoformat()
-        day = stamp[:10]
+        current = (now or utc_now()).astimezone(timezone.utc)
+        stamp, day = current.isoformat(), current.date().isoformat()
+        active_cutoff = (current - timedelta(hours=2)).isoformat()
         row = await self.db.fetch_one(
             """SELECT 1 AS due FROM improvement_scheduler
                WHERE scheduler_key = 'self-improvement' AND enabled = 1
                  AND julianday(next_run_at) <= julianday(?)
                  AND (budget_day <> ? OR runs_today < ?)
-               LIMIT 1""", (stamp, day, MAX_DAILY_CYCLES))
+                 AND NOT EXISTS (
+                   SELECT 1 FROM improvement_runs
+                   WHERE status = 'running' AND julianday(started_at) >= julianday(?)
+                 )
+               LIMIT 1""", (stamp, day, MAX_DAILY_CYCLES, active_cutoff))
         return row is not None
 
-    async def reserve_cycle(self, now: datetime | None = None) -> bool:
+    async def reserve_cycle(self, now: datetime | None = None, *, force: bool = False) -> bool:
+        """Atomically reserve the daily slot; manual runs may bypass only the due timestamp."""
         current = (now or utc_now()).astimezone(timezone.utc)
         stamp, day = current.isoformat(), current.date().isoformat()
+        active_cutoff = (current - timedelta(hours=2)).isoformat()
         result = await self.db.execute(
             """UPDATE improvement_scheduler
                SET runs_today = CASE WHEN budget_day = ? THEN runs_today + 1 ELSE 1 END,
                    budget_day = ?, last_run_at = ?, next_run_at = ?,
                    updated_at = ?
                WHERE scheduler_key = 'self-improvement' AND enabled = 1
-                 AND julianday(next_run_at) <= julianday(?)
-                 AND (budget_day <> ? OR runs_today < ?)""",
+                 AND (? = 1 OR julianday(next_run_at) <= julianday(?))
+                 AND (budget_day <> ? OR runs_today < ?)
+                 AND NOT EXISTS (
+                   SELECT 1 FROM improvement_runs
+                   WHERE status = 'running' AND julianday(started_at) >= julianday(?)
+                 )""",
             (day, day, stamp, (current + timedelta(days=1)).isoformat(),
-             stamp, stamp, day, MAX_DAILY_CYCLES))
+             stamp, int(force), stamp, day, MAX_DAILY_CYCLES, active_cutoff))
         meta = result.get("meta", {}) if isinstance(result, dict) else {}
         return int(meta.get("changes", 0)) == 1
 
@@ -755,13 +766,19 @@ class SelfImprovementEngine:
     async def idle_preflight(self) -> bool:
         return await self.repository.migration_ready() and await self.repository.scheduler_due()
 
-    async def begin_cycle(self, github_token: str | None) -> str | None:
-        if not github_token:
+    async def begin_cycle(self, github_token: str | None, *,
+                          trigger: str = "cron", force_due: bool = False) -> str | None:
+        if not github_token or trigger not in {"cron", "manual"}:
             return None
-        if not await self.repository.reserve_cycle():
+        if force_due and trigger != "manual":
+            return None
+        if not await self.repository.reserve_cycle(force=force_due):
             return None
         run_id = secrets.token_hex(16)
-        await self.repository.record_run(run_id,"running","cron","Scheduled self-improvement research started")
+        description = ("Owner-triggered" if trigger == "manual" else "Scheduled")
+        await self.repository.record_run(
+            run_id, "running", trigger, description + " self-improvement research started"
+        )
         return run_id
 
     async def research_and_propose(self, ai_binding: Any, github_token: str,

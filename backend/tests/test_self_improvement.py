@@ -474,3 +474,62 @@ class UnifiedPatchApplicationTests(unittest.TestCase):
             ),
             "first\nsecond\nthird\n",
         )
+
+
+class ImmediateSelfImprovementReservationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_manual_cycle_bypasses_schedule_but_keeps_daily_reservation(self):
+        from cloudflare.src.self_improvement import SelfImprovementEngine
+
+        class FakeRepository:
+            def __init__(self):
+                self.force = None
+                self.recorded = None
+            async def reserve_cycle(self, *, force=False):
+                self.force = force
+                return True
+            async def record_run(self, *args, **kwargs):
+                self.recorded = (args, kwargs)
+
+        repository = FakeRepository()
+        run_id = await SelfImprovementEngine(repository).begin_cycle(
+            "test-token", trigger="manual", force_due=True
+        )
+        self.assertTrue(run_id)
+        self.assertTrue(repository.force)
+        self.assertEqual(repository.recorded[0][2], "manual")
+        self.assertIn("Owner-triggered", repository.recorded[0][3])
+
+    async def test_manual_cycle_does_not_start_when_daily_slot_is_taken(self):
+        from cloudflare.src.self_improvement import SelfImprovementEngine
+
+        class FakeRepository:
+            async def reserve_cycle(self, *, force=False):
+                self.force = force
+                return False
+
+        repository = FakeRepository()
+        run_id = await SelfImprovementEngine(repository).begin_cycle(
+            "test-token", trigger="manual", force_due=True
+        )
+        self.assertIsNone(run_id)
+        self.assertTrue(repository.force)
+
+    async def test_scheduler_reservation_is_atomic_and_blocks_active_cycles(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            def __init__(self):
+                self.statement = None
+                self.params = None
+            async def execute(self, statement, params):
+                self.statement, self.params = statement, params
+                return {"meta": {"changes": 1}}
+
+        database = FakeDatabase()
+        result = await D1ImprovementRepository(database).reserve_cycle(force=True)
+        self.assertTrue(result)
+        self.assertIn("? = 1 OR julianday(next_run_at)", database.statement)
+        self.assertIn("NOT EXISTS", database.statement)
+        self.assertIn("status = 'running'", database.statement)
+        self.assertEqual(database.params[5], 1)
+        self.assertEqual(database.params[8], 1)
