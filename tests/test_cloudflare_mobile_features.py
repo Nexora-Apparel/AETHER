@@ -102,7 +102,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertFalse(validate_patch_path("WISHLIST.md.evil"))
         self.assertIn("creator_wishlist", self.main)
         self.assertIn("aether_add_wishlist_item", self.client)
-        self.assertIn("WISHLIST.md", (ROOT / "WISHLIST.md").read_text(encoding="utf-8"))
+        self.assertIn("owner-visible engineering wishlist", (ROOT / "WISHLIST.md").read_text(encoding="utf-8"))
 
     def test_mobile_shell_retains_dark_design_and_existing_chat_composer(self):
         self.assertIn("--app-bg:#212121", self.css)
