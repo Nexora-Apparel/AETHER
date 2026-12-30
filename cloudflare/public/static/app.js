@@ -389,7 +389,7 @@
       voiceSpeaking = true;
       if (voiceActive) {
         $("#voice-overlay").classList.add("speaking");
-        $("#voice-status").textContent = "AETHER is speaking…";
+        $("#voice-overlay").classList.add("speaking");
       }
     };
     utterance.onend = utterance.onerror = () => {
@@ -2165,7 +2165,6 @@
   $("#voice-menu").addEventListener("click", () => { endVoiceMode(); $("#open-drawer").click(); });
   $("#voice-settings").addEventListener("click", () => { endVoiceMode(); document.querySelector("[data-section=\"settings\"]")?.click(); });
   $("#voice-close").addEventListener("click", endVoiceMode);
-  $("#voice-stop").addEventListener("click", endVoiceMode);
   $("#voice-mute").addEventListener("click", () => {
     voicePaused = !voicePaused;
     if (voicePaused) {
