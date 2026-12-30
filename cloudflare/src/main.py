@@ -379,6 +379,7 @@ async def complete_cloud_file_upload(
         raise HTTPException(status_code=409, detail="Uploaded part sizes do not match the original file")
     if not await repository.begin_completion(upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()):
         raise HTTPException(status_code=409, detail="Upload state changed; refresh and retry")
+    r2_completed = False
     try:
         multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
         uploaded_parts = [
@@ -386,6 +387,7 @@ async def complete_cloud_file_upload(
             for part in parts
         ]
         obj = await multipart.complete(uploaded_parts)
+        r2_completed = True
         etag = str(_r2_field(obj, "httpEtag") or _r2_field(obj, "etag") or "")
         if not etag:
             head = await bucket.head(upload["object_key"])
@@ -396,9 +398,10 @@ async def complete_cloud_file_upload(
         ):
             raise RuntimeError("cloud_file_metadata_commit_failed")
     except Exception:
-        await repository.reset_completion(
-            upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()
-        )
+        if not r2_completed:
+            await repository.reset_completion(
+                upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()
+            )
         raise HTTPException(status_code=503, detail="Upload completed but metadata finalization needs retry") from None
     file = await repository.get_file(upload["file_id"], owner.owner_id)
     return {"ok": True, "file": file}
@@ -417,11 +420,20 @@ async def list_cloud_files(
         items = await D1CloudFileRepository(D1Database(env.AETHER_DB)).list_files(
             owner.owner_id, limit, offset
         )
-        used = await D1Database(env.AETHER_DB).fetch_one(
+        database = D1Database(env.AETHER_DB)
+        used = await database.fetch_one(
             "SELECT COALESCE(SUM(size_bytes),0) AS used_bytes FROM cloud_files WHERE owner_id = ?",
             (owner.owner_id,),
         )
+        reserved = await database.fetch_one(
+            """SELECT COALESCE(SUM(expected_size),0) AS reserved_bytes
+               FROM cloud_storage_uploads WHERE owner_id = ?
+                 AND status IN ('creating','uploading','completing')
+                 AND julianday(expires_at) > julianday(?)""",
+            (owner.owner_id, datetime.now(timezone.utc).isoformat()),
+        )
         return {"items": items, "used_bytes": int((used or {}).get("used_bytes", 0)),
+                "reserved_bytes": int((reserved or {}).get("reserved_bytes", 0)),
                 "quota_bytes": D1CloudFileRepository.STORAGE_QUOTA_BYTES}
     except Exception:
         raise HTTPException(status_code=503, detail="Cloud files could not be loaded") from None
@@ -444,7 +456,7 @@ async def abort_cloud_file_upload(
         try:
             await bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"]).abort()
         except Exception:
-            pass
+            raise HTTPException(status_code=503, detail="R2 upload could not be aborted; reservation retained") from None
     if not await repository.abort_upload(
         upload_id, owner.owner_id, datetime.now(timezone.utc).isoformat()
     ):
