@@ -20,6 +20,9 @@
   let voiceSpeaking = false;
   let voiceRecognition = null;
   let voiceRestartTimer = 0;
+  let voiceSilenceTimer = 0;
+  let voiceFinalTranscript = "";
+  let voiceInterimTranscript = "";
   let selectedVoiceURI = localStorage.getItem("aether-voice-uri") || "";
   let voiceChoices = [];
   const DEVICE_TOKEN_KEY = "aether.creator-device-token.v1";
@@ -320,14 +323,17 @@
   }
 
 
+  function englishSpeechVoices() {
+    return (window.speechSynthesis ? window.speechSynthesis.getVoices() : [])
+      .filter(voice => /^en(-|$)/i.test(String(voice.lang || "")));
+  }
+
   function chooseNaturalVoice() {
-    const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
-    if (!voices.length) return null;
-    const english = voices.filter(voice => /^en(-|$)/i.test(voice.lang || ""));
-    const pool = english.length ? english : voices;
+    const pool = englishSpeechVoices();
+    if (!pool.length) return null;
     const priority = [
-      /google uk english female/i, /samantha/i, /aria/i, /jenny/i,
-      /google us english/i, /zira/i, /ava/i, /serena/i, /tessa/i, /moira/i
+      /google uk english female/i, /google us english/i, /microsoft aria/i,
+      /microsoft jenny/i, /samantha/i, /\bava\b/i
     ];
     for (const pattern of priority) {
       const match = pool.find(voice => pattern.test(voice.name || ""));
@@ -338,7 +344,7 @@
 
   function refreshVoiceChoices(select) {
     if (!("speechSynthesis" in window)) return;
-    voiceChoices = window.speechSynthesis.getVoices() || [];
+    voiceChoices = englishSpeechVoices();
     if (!select) return;
     const previous = selectedVoiceURI || select.value;
     select.replaceChildren();
@@ -357,7 +363,7 @@
 
   function selectedSpeechVoice() {
     const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
-    return voices.find(voice => voice.voiceURI === selectedVoiceURI) || chooseNaturalVoice();
+    return voices.find(voice => voice.voiceURI === selectedVoiceURI && /^en(-|$)/i.test(voice.lang || "")) || chooseNaturalVoice();
   }
 
   function speakText(source, resumeListening = false) {
@@ -374,16 +380,20 @@
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     const voice = selectedSpeechVoice();
-    if (voice) { utterance.voice = voice; utterance.lang = voice.lang || "en-US"; }
-    else utterance.lang = navigator.language || "en-US";
-    utterance.rate = 1.02;
-    utterance.pitch = 1.06;
+    if (!voice) {
+      toast("No English speech voice is available on this device. Install an English voice in Android text-to-speech settings.");
+      if (resumeListening && voiceActive) startVoiceRecognition();
+      return;
+    }
+    utterance.voice = voice;
+    utterance.lang = /^en-GB/i.test(voice.lang || "") ? "en-GB" : "en-US";
+    utterance.rate = 0.98;
+    utterance.pitch = 1.05;
     if (resumeListening) voiceSpeaking = true;
     utterance.onstart = () => {
       voiceSpeaking = true;
       if (voiceActive) {
         $("#voice-overlay").classList.add("speaking");
-        $("#voice-status").textContent = "AETHER is speaking…";
       }
     };
     utterance.onend = utterance.onerror = () => {
@@ -404,46 +414,57 @@
     if (node) node.textContent = status;
   }
 
+  function scheduleVoiceSubmission() {
+    window.clearTimeout(voiceSilenceTimer);
+    voiceSilenceTimer = window.setTimeout(() => {
+      const text = (voiceFinalTranscript + " " + voiceInterimTranscript).replace(/\s+/g, " ").trim();
+      if (!voiceActive || voicePaused || isGenerating || !text) return;
+      voiceFinalTranscript = "";
+      voiceInterimTranscript = "";
+      if (voiceRecognition) {
+        const active = voiceRecognition;
+        voiceRecognition = null;
+        try { active.onend = null; active.stop(); } catch {}
+      }
+      voiceListening = false;
+      $("#voice-overlay")?.classList.remove("listening");
+      sendMessage(text);
+    }, 5000);
+  }
+
   function startVoiceRecognition() {
     if (!voiceActive || voicePaused || isGenerating || voiceSpeaking || voiceListening) return;
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!Recognition) {
-      setVoiceStatus("Speech recognition is not supported by this browser.");
-      return;
-    }
+    if (!Recognition) return;
     const recognition = new Recognition();
     voiceRecognition = recognition;
-    recognition.lang = navigator.language || "en-US";
+    recognition.lang = "en-US";
     recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     recognition.onstart = () => {
       voiceListening = true;
       $("#voice-overlay").classList.add("listening");
-      setVoiceStatus("Listening…");
     };
     recognition.onresult = event => {
-      let finalText = "";
-      let interimText = "";
+      let changed = false;
       for (let i = event.resultIndex; i < event.results.length; i++) {
-        const part = event.results[i][0]?.transcript || "";
-        if (event.results[i].isFinal) finalText += part + " ";
-        else interimText += part;
+        const part = String(event.results[i][0]?.transcript || "").trim();
+        if (!part) continue;
+        if (event.results[i].isFinal) {
+          voiceFinalTranscript = (voiceFinalTranscript + " " + part).trim();
+          voiceInterimTranscript = "";
+        } else {
+          voiceInterimTranscript = part;
+        }
+        changed = true;
       }
-      const displayText = (finalText + interimText).trim();
-      if (displayText) $("#voice-transcript").textContent = displayText;
-      if (finalText.trim() && !isGenerating) {
-        recognition.stop();
-        setVoiceStatus("AETHER is thinking…");
-        sendMessage(finalText.trim());
-      }
+      if (changed) scheduleVoiceSubmission();
     };
     recognition.onerror = event => {
       if (event.error === "not-allowed" || event.error === "service-not-allowed") {
         voiceActive = false;
-        setVoiceStatus("Microphone permission was denied. Allow microphone access and restart Voice Mode.");
-      } else if (event.error !== "no-speech" && event.error !== "aborted") {
-        setVoiceStatus("Voice recognition paused. Reconnecting…");
+        window.clearTimeout(voiceSilenceTimer);
       }
     };
     recognition.onend = () => {
@@ -455,22 +476,18 @@
         voiceRestartTimer = window.setTimeout(startVoiceRecognition, 350);
       }
     };
-    try {
-      recognition.start();
-    } catch {
-      voiceRecognition = null;
-      voiceListening = false;
-      setVoiceStatus("Could not start the microphone. Check browser permission.");
-    }
+    try { recognition.start(); }
+    catch { voiceRecognition = null; voiceListening = false; }
   }
 
   function beginVoiceMode() {
     voiceActive = true;
     voicePaused = false;
+    voiceFinalTranscript = "";
+    voiceInterimTranscript = "";
+    window.clearTimeout(voiceSilenceTimer);
     $("#voice-overlay").hidden = false;
     $("#voice-overlay").classList.remove("speaking");
-    $("#voice-transcript").textContent = "Speak naturally. AETHER will listen and reply aloud.";
-    $("#voice-mute").textContent = "Pause listening";
     $("#voice-close").focus();
     if (!(window.SpeechRecognition || window.webkitSpeechRecognition)) {
       setVoiceStatus("This browser does not provide SpeechRecognition.");
@@ -484,6 +501,9 @@
     voiceActive = false;
     voicePaused = false;
     window.clearTimeout(voiceRestartTimer);
+    window.clearTimeout(voiceSilenceTimer);
+    voiceFinalTranscript = "";
+    voiceInterimTranscript = "";
     if (voiceRecognition) {
       try { voiceRecognition.onend = null; voiceRecognition.stop(); } catch {}
     }
@@ -1461,7 +1481,7 @@
         toast("Voice preference saved on this device.");
       });
       const note = document.createElement("p");
-      note.textContent = "Voice speed 1.02 · pitch 1.08. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
+      note.textContent = "Voice speed 0.98 · pitch 1.05. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
       content.append(note);
       const testVoice = document.createElement("button");
       testVoice.type = "button";
@@ -1469,6 +1489,73 @@
       testVoice.textContent = "Test Voice";
       testVoice.addEventListener("click", () => speakText("Hello. This is AETHER voice testing."));
       content.append(testVoice);
+      return;
+    }
+    if (section === "plugins") {
+      async function renderPlugins(activeTab) {
+        content.replaceChildren();
+        const tabs = document.createElement("div");
+        tabs.className = "plugin-tabs";
+        const panel = document.createElement("div");
+        panel.className = "plugin-list";
+        for (const [key, label] of [["connected", "Connected Plugins"], ["available", "Available Plugins"]]) {
+          const tab = document.createElement("button");
+          tab.type = "button";
+          tab.className = "plugin-tab" + (activeTab === key ? " active" : "");
+          tab.textContent = label;
+          tab.addEventListener("click", () => renderPlugins(key));
+          tabs.append(tab);
+        }
+        content.append(tabs, panel);
+        panel.textContent = "Loading plugins…";
+        try {
+          const data = await api("/v1/plugins");
+          const items = Array.isArray(data.items) ? data.items : [];
+          const selected = items.filter(item => activeTab === "connected" ? item.installed : !item.installed);
+          panel.replaceChildren();
+          if (!selected.length) {
+            panel.textContent = activeTab === "connected" ? "No plugins are connected yet." : "No additional registered plugins are available.";
+            return;
+          }
+          selected.forEach(item => {
+            const card = document.createElement("article");
+            card.className = "plugin-card";
+            const title = document.createElement("strong");
+            title.textContent = item.name || item.plugin_id;
+            const description = document.createElement("p");
+            description.textContent = item.description || "Registered AETHER capability.";
+            const status = document.createElement("small");
+            status.textContent = item.enabled ? "Connected · Active" : item.installed ? "Connected · Disabled" : "Available to connect";
+            const permissions = [...new Set((item.actions || []).flatMap(action => action.permissions || []))];
+            const scope = document.createElement("small");
+            scope.className = "plugin-permissions";
+            scope.textContent = "Permissions: " + (permissions.join(", ") || "None required");
+            const action = document.createElement("button");
+            action.type = "button";
+            action.className = "section-primary-button";
+            action.textContent = activeTab === "connected" ? (item.enabled ? "Disable" : "Enable") : "Connect";
+            action.addEventListener("click", async () => {
+              action.disabled = true;
+              try {
+                await api("/v1/plugins/" + encodeURIComponent(item.plugin_id), {
+                  method: "PUT",
+                  body: JSON.stringify({ enabled: activeTab === "available" ? true : !item.enabled, granted_permissions: activeTab === "available" ? permissions : (item.granted_permissions || []) })
+                });
+                toast(activeTab === "available" ? item.name + " connected." : (item.enabled ? item.name + " disabled." : item.name + " enabled."));
+                await renderPlugins(activeTab === "available" ? "connected" : "connected");
+              } catch (error) {
+                toast(error.message || "Plugin settings could not be saved.");
+                action.disabled = false;
+              }
+            });
+            card.append(title, description, status, scope, action);
+            panel.append(card);
+          });
+        } catch {
+          panel.textContent = "Connected plugins could not be loaded. Check your connection and try again.";
+        }
+      }
+      await renderPlugins("connected");
       return;
     }
     if (section === "storage") {
@@ -2146,20 +2233,20 @@
     toast(active ? "Search isn’t available yet." : "Search turned off.");
   });
   $("#voice-button").addEventListener("click", beginVoiceMode);
+  $("#voice-menu").addEventListener("click", () => { endVoiceMode(); $("#open-drawer").click(); });
+  $("#voice-settings").addEventListener("click", () => { endVoiceMode(); document.querySelector("[data-section=\"settings\"]")?.click(); });
   $("#voice-close").addEventListener("click", endVoiceMode);
-  $("#voice-stop").addEventListener("click", endVoiceMode);
   $("#voice-mute").addEventListener("click", () => {
     voicePaused = !voicePaused;
     if (voicePaused) {
       if (voiceRecognition) { try { voiceRecognition.stop(); } catch {} }
       voiceRecognition = null;
       voiceListening = false;
-      $("#voice-mute").textContent = "Resume listening";
-      setVoiceStatus("Listening paused. AETHER can still finish speaking.");
+      $("#voice-mute").setAttribute("aria-label", "Resume microphone");
+      window.clearTimeout(voiceSilenceTimer);
       $("#voice-overlay").classList.remove("listening");
     } else {
-      $("#voice-mute").textContent = "Pause listening";
-      setVoiceStatus("Reconnecting microphone…");
+      $("#voice-mute").setAttribute("aria-label", "Mute microphone");
       startVoiceRecognition();
     }
   });
