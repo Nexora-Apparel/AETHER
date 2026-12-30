@@ -1085,7 +1085,7 @@ async def generate_image(
                 emit_provider_diagnostic("pollinations", "inference", "runtime_error")
         # Keyless community fallback remains available when no key is set or
         # the authenticated endpoint is unavailable.
-        image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=1024&height=1024&model=flux&nologo=true"
+        image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=768&height=768&nologo=true"
         return {"ok": True, "provider": "pollinations-keyless-fallback",
                 "image_url": image_url, "download_name": "aether-image.png",
                 "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Pollinations fallback; availability and rate limits are not guaranteed."}
@@ -1641,18 +1641,18 @@ async def _complete_live_chat(
             return result
 
     if provider_mode in {"auto", "kilo", "openrouter"}:
-        if pollinations_key:
-            await emit("OpenRouter unavailable; trying Pollinations.ai")
-            try:
-                result = await PollinationsLiveProvider(pollinations_key).complete(
-                    messages, tools, max_tokens=max_tokens, temperature=temperature)
-                if result:
-                    return result.payload, result.model, result.provider
-            except Exception:
-                emit_provider_diagnostic("pollinations", "inference", "runtime_error")
-        else:
-            await emit("Pollinations.ai text API needs a configured key; skipping this unavailable fallback")
-            emit_provider_diagnostic("pollinations", "configuration", "not_configured")
+        await emit(
+            "OpenRouter unavailable; trying authenticated Pollinations.ai"
+            if pollinations_key else
+            "OpenRouter unavailable; trying Pollinations keyless text fallback"
+        )
+        try:
+            result = await PollinationsLiveProvider(pollinations_key).complete(
+                messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result:
+                return result.payload, result.model, result.provider
+        except Exception:
+            emit_provider_diagnostic("pollinations", "inference", "runtime_error")
 
     raise RuntimeError("All available interactive inference providers are unavailable")
 
