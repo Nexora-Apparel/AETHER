@@ -38,6 +38,9 @@ class ProviderRoutingTests(unittest.TestCase):
     def test_kilo_mode_never_uses_openrouter_even_for_coding(self):
         self.assertFalse(should_use_openrouter("kilo", "Implement a Python API"))
 
+    def test_nvidia_mode_never_uses_openrouter_even_for_coding(self):
+        self.assertFalse(should_use_openrouter("nvidia", "Implement a Python API"))
+
     def test_cloudflare_mode_pins_requested_everyday_model(self):
         self.assertEqual(
             cloudflare_model_for_mode("cloudflare", "write code"),
@@ -63,6 +66,7 @@ class ProviderRoutingTests(unittest.TestCase):
 
     def test_kilo_mode_is_preserved_and_unknown_mode_defaults_to_auto(self):
         self.assertEqual(normalize_provider_mode("kilo"), "kilo")
+        self.assertEqual(normalize_provider_mode("nvidia"), "nvidia")
         self.assertEqual(normalize_provider_mode("unexpected"), "auto")
 
 
