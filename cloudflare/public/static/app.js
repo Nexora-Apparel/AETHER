@@ -1354,6 +1354,7 @@
       }
       finishThinking(pending, "complete");
       renderMarkdownInto(pending.body, answer);
+      renderChatAction(pending.article, chatAction);
       pending.article.classList.remove("message-pending");
       if (selectedTaskId) {
         clientHistory.push({ role: "user", content: message }, { role: "assistant", content: answer });
