@@ -5,6 +5,7 @@
   let conversations = [];
   let selectedTaskId = "";
   let activeModelDriver = "auto";
+  let searchEnabled = false;
   let deferredInstallPrompt = null;
   let puterModel = "claude-opus-5-5";
   let puterConsentGranted = false;
@@ -1252,7 +1253,7 @@
           } else {
             activeModelDriver = "cloudflare";
             $("#model-selector").value = "cloudflare";
-            const fallback = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null }) });
+            const fallback = await api("/v1/chat", { method: "POST", body: JSON.stringify({ message, conversation_id: selectedTaskId || null, research_enabled: searchEnabled }) });
             selectedTaskId = fallback.conversation_id || selectedTaskId;
             answer = fallback.answer;
             await refreshHistory();
@@ -1262,7 +1263,7 @@
       } else {
         updateThinking(pending, 3);
         const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({
-          message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver
+          message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver, research_enabled: searchEnabled
         }) });
         selectedTaskId = result.conversation_id || selectedTaskId;
         answer = result.answer;
@@ -2227,10 +2228,11 @@
     event.target.value = "";
   });
   $("#search-toggle").addEventListener("click", () => {
-    const button = $("#search-toggle");
-    const active = button.getAttribute("aria-pressed") !== "true";
-    button.setAttribute("aria-pressed", String(active));
-    toast(active ? "Search isn’t available yet." : "Search turned off.");
+    searchEnabled = !searchEnabled;
+    $("#search-toggle").setAttribute("aria-pressed", String(searchEnabled));
+    toast(searchEnabled
+      ? "Live research enabled. AETHER will use limited keyless instant answers and webpage reading when you send a message."
+      : "Live research turned off.");
   });
   $("#voice-button").addEventListener("click", beginVoiceMode);
   $("#voice-menu").addEventListener("click", () => { endVoiceMode(); $("#open-drawer").click(); });
