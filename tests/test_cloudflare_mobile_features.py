@@ -54,7 +54,7 @@ class MobileExperienceContractTests(unittest.TestCase):
     def test_basic_chat_survives_cloudflare_neuron_exhaustion_with_kilo_fallback(self):
         source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
         route = source[source.index("async def _complete_live_chat("):source.index("def _is_source_inspection_refusal")]
-        self.assertIn('if provider_mode == "auto":', route)
+        self.assertIn('provider_mode in {"auto", "kilo"}', route)
         self.assertIn("KiloAnonymousFreeProvider(", route)
         self.assertIn("falling back to Kilo Auto Free", route)
         # A casual prompt such as "You good?" must not require a search API or
