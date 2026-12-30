@@ -321,6 +321,43 @@ class DiagnosticGuardrailRegressionTests(unittest.TestCase):
         self.assertTrue(result["accepted"])
 
 
+class ImprovementStatusRepositoryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recent_runs_are_bounded_and_sanitized(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            async def fetch_all(self, sql, params):
+                self.limit = params[0]
+                return [{
+                    "run_id": "r" * 64, "status": "completed", "trigger": "manual",
+                    "started_at": "2026-12-30T10:00:00Z", "finished_at": None,
+                    "score": 1.4, "summary": "  Completed  safely  ",
+                    "branch_name": "agent/self-improve-test", "pr_number": 12,
+                    "error_code": "cycle_failed",
+                }]
+
+        database = FakeDatabase()
+        runs = await D1ImprovementRepository(database).recent_runs(100)
+        self.assertEqual(database.limit, 20)
+        self.assertEqual(len(runs[0]["run_id"]), 32)
+        self.assertEqual(runs[0]["score"], 1.0)
+        self.assertEqual(runs[0]["summary"], "Completed safely")
+        self.assertIsNone(runs[0]["finished_at"])
+
+    async def test_scheduler_status_returns_safe_defaults_and_bounded_counters(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            async def fetch_one(self, sql):
+                return {"enabled": 1, "next_run_at": "2026-12-31T00:00:00Z",
+                        "last_run_at": None, "runs_today": 9, "budget_day": "2026-12-30"}
+
+        status = await D1ImprovementRepository(FakeDatabase()).scheduler_status()
+        self.assertTrue(status["enabled"])
+        self.assertEqual(status["runs_today"], 1)
+        self.assertIsNone(status["last_run_at"])
+
+
 class ExperienceLessonRetrievalTests(unittest.IsolatedAsyncioTestCase):
     async def test_recent_lessons_returns_bounded_sanitized_context(self):
         from cloudflare.src.self_improvement import D1ImprovementRepository
