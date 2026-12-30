@@ -32,10 +32,11 @@ class D1CloudFileRepository:
                SELECT ?,?,?,?,NULL,?,?,?,'creating',?,?,?
                WHERE COALESCE((SELECT SUM(size_bytes) FROM cloud_files WHERE owner_id = ?),0)
                  + COALESCE((SELECT SUM(expected_size) FROM cloud_storage_uploads
-                             WHERE owner_id = ? AND status IN ('creating','uploading','completing')),0)
+                             WHERE owner_id = ? AND status IN ('creating','uploading','completing')
+                               AND julianday(expires_at) > julianday(?)),0)
                  + ? <= ?""",
             (upload_id,file_id,owner_id,object_key,file_name,content_type,size_bytes,
-             now,now,expires_at,owner_id,owner_id,size_bytes,self.STORAGE_QUOTA_BYTES),
+             now,now,expires_at,owner_id,owner_id,now,size_bytes,self.STORAGE_QUOTA_BYTES),
         )
         return self._changes(result) == 1
 
