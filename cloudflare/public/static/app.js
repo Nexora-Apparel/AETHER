@@ -209,27 +209,25 @@
     if (!thinking) return;
     const index = Math.max(0, Math.min(stageIndex, THINKING_STAGES.length - 1));
     if (index <= thinking.current) return;
-    for (let step = thinking.current + 1; step <= index; step++) {
-      const stage = THINKING_STAGES[step];
-      const item = document.createElement("li");
-      item.className = "thinking-step";
-      item.dataset.stage = String(step);
-      const icon = document.createElement("span");
-      icon.className = "thinking-step-icon";
-      icon.setAttribute("aria-hidden", "true");
-      icon.textContent = stage.icon;
-      const label = document.createElement("span");
-      label.className = "thinking-step-label";
-      label.textContent = stage.label;
-      item.append(icon, label);
-      thinking.list.append(item);
-    }
-    Array.from(thinking.list.children).forEach((item, i) => {
-      item.classList.toggle("complete", i < index);
-      item.classList.toggle("active", i === index);
-      if (i === index) item.setAttribute("aria-current", "step");
-      else item.removeAttribute("aria-current");
+    const stage = THINKING_STAGES[index];
+    const item = document.createElement("li");
+    item.className = "thinking-step active";
+    item.dataset.stage = String(index);
+    item.setAttribute("aria-current", "step");
+    const icon = document.createElement("span");
+    icon.className = "thinking-step-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = stage.icon;
+    const label = document.createElement("span");
+    label.className = "thinking-step-label";
+    label.textContent = stage.label;
+    item.append(icon, label);
+    thinking.list.querySelectorAll(".thinking-step.active").forEach(previous => {
+      previous.classList.remove("active");
+      previous.classList.add("complete");
+      previous.removeAttribute("aria-current");
     });
+    thinking.list.append(item);
     thinking.current = index;
     const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
     thinking.elapsed.textContent = "Thinking for " + seconds + "s";
