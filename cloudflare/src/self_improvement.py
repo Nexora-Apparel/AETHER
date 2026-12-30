@@ -1076,13 +1076,7 @@ class SelfImprovementEngine:
                 if optional:
                     return ""
                 raise RuntimeError("self_improvement_source_not_found")
-            record = await workspace.request("GET", f"/repos/{REPOSITORY}/contents/{path}?ref={base_sha}")
-            if record.get("encoding") != "base64":
-                raise RuntimeError("self_improvement_source_unreadable")
-            content = base64.b64decode(record.get("content", "")).decode("utf-8")
-            if len(content) > limit:
-                raise RuntimeError("self_improvement_source_too_large")
-            return content
+            return await workspace.read_repo_file(path, ref=base_sha, max_chars=limit)
         source = await read_pinned(target, 60000)
         test_source = await read_pinned(test_path, 30000, optional=True)
         if progress:
