@@ -1216,6 +1216,11 @@
         clientHistory = clientHistory.slice(-60);
         await cacheWrite("conversation:" + selectedTaskId, clientHistory);
       }
+      if (selectedTaskId) {
+        clientHistory.push({ role: "user", content: message }, { role: "assistant", content: answer });
+        clientHistory = clientHistory.slice(-60);
+        await cacheWrite("conversation:" + selectedTaskId, clientHistory);
+      }
       if (voiceActive) speakVoiceReply(answer);
       addResponseActions(pending.article, answer);
     } catch (error) {
