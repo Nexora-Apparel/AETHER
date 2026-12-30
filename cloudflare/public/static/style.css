@@ -130,3 +130,15 @@
 .plugin-card small{color:#9dbaaa;font-size:11px}
 .plugin-card .plugin-permissions{color:#999}
 .plugin-card .section-primary-button{align-self:flex-start}
+
+.workspace-list{display:flex;flex-direction:column;gap:12px}
+.project-create-form{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid #373737;border-radius:13px;background:#202020}
+.project-create-form input,.project-create-form textarea{width:100%;min-height:42px;padding:11px 12px;border:1px solid #414141;border-radius:9px;background:#171717;color:#f1f1f1;font:inherit;font-size:13px;resize:vertical}
+.project-create-form textarea{min-height:76px}
+.project-card{display:flex;flex-direction:column;gap:9px;padding:15px;border:1px solid #353535;border-radius:13px;background:#202020}
+.project-card strong{font-size:15px;color:#f3f3f3}
+.project-card p,.workspace-empty{margin:0;color:#b9b9b9;font-size:13px;line-height:1.5}
+.project-card select{min-height:38px;padding:0 10px;border:1px solid #444;border-radius:9px;background:#171717;color:#eee;font-size:12px}
+.project-card-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.workspace-text-button{min-height:34px;padding:0 10px;border:1px solid #414141;border-radius:8px;background:#292929;color:#eee;font-size:12px}
+.workspace-text-button.danger{color:#e5a5a5;border-color:#674444}
