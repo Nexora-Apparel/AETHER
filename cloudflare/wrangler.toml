@@ -27,6 +27,12 @@ database_name = "aether-main"
 database_id = "d99fd094-81f4-4fba-8e06-36c0e6ab35e6"
 migrations_dir = "./migrations"
 
+# Private creator media/object storage. Keep the bucket private; access is
+# mediated by authenticated Worker routes, never public bucket URLs.
+[[r2_buckets]]
+binding = "AETHER_MEDIA"
+bucket_name = "aether-creator-storage"
+
 [triggers]
 crons = ["*/15 * * * *"]
 
