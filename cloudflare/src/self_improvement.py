@@ -132,13 +132,15 @@ def has_regression_test_function(content: str) -> bool:
 
 
 def build_targeted_line_windows(source: str, request: str, *, radius: int = 40,
-                                max_windows: int = 8, max_chars: int = 24000) -> list[dict[str, Any]]:
-    """Find bounded source windows for large-file patching without user-supplied line ranges."""
+                                max_windows: int = 8, max_chars: int = 12000,
+                                max_lines: int = 120) -> list[dict[str, Any]]:
+    """Extract compact, symbol-centred windows; each model input is at most 120 lines."""
     if not isinstance(source, str) or not isinstance(request, str):
         raise ValueError("targeted_window_input_invalid")
-    if (not isinstance(radius, int) or radius < 1 or radius > 80
+    if (not isinstance(radius, int) or radius < 1 or radius > 59
             or not isinstance(max_windows, int) or not 1 <= max_windows <= 12
-            or not isinstance(max_chars, int) or not 1000 <= max_chars <= 40000):
+            or not isinstance(max_chars, int) or not 1000 <= max_chars <= 20000
+            or not isinstance(max_lines, int) or not 20 <= max_lines <= 120):
         raise ValueError("targeted_window_limits_invalid")
     lines = source.splitlines(keepends=True)
     if not lines:
@@ -149,7 +151,7 @@ def build_targeted_line_windows(source: str, request: str, *, radius: int = 40,
         r"^\s*(?:async\s+)?def\s+read_repo_file\b",
         r"^\s*def\s+apply_unified_hunks\b",
     ]
-    if re.search(r"\b(?:error|errors|exception|exceptions|failure|failures|fix|repair|bug|bugs)\b", lowered):
+    if re.search(r"\b(?:error|errors|exception|exceptions|failure|failures|fix|repair|bug|bugs|handling)\b", lowered):
         patterns.extend([r"^\s*except\s+Exception\s*:", r"^\s*except\s*:",
                          r"raise\s+(?:RuntimeError|ValueError)"])
     identifiers = re.findall(r"`([A-Za-z_][A-Za-z0-9_.]*)`", request)
@@ -161,24 +163,36 @@ def build_targeted_line_windows(source: str, request: str, *, radius: int = 40,
         compiled = re.compile(pattern)
         matches.extend(index for index, line in enumerate(lines) if compiled.search(line))
     if not matches:
-        for index, line in enumerate(lines):
-            if re.search(r"propose_self_improvement_pr|apply_unified_hunks|read_repo_file", line):
-                matches.append(index)
+        matches = [index for index, line in enumerate(lines)
+                   if re.search(r"propose_self_improvement_pr|apply_unified_hunks|read_repo_file", line)]
     if not matches:
         raise RuntimeError("targeted_window_symbols_not_found")
     spans: list[list[int]] = []
+    half = min(radius, (max_lines - 1) // 2)
     for index in sorted(set(matches)):
-        start, end = max(0, index - radius), min(len(lines), index + radius + 1)
+        start, end = max(0, index - half), min(len(lines), index + half + 1)
+        if end - start > max_lines:
+            end = start + max_lines
         if spans and start <= spans[-1][1]:
-            spans[-1][1] = max(spans[-1][1], end)
-        else:
-            spans.append([start, end])
+            merged_start, merged_end = spans[-1][0], max(spans[-1][1], end)
+            merged_text = "".join(lines[merged_start:merged_end])
+            if merged_end - merged_start <= max_lines and len(merged_text) <= max_chars:
+                spans[-1][1] = merged_end
+                continue
+        spans.append([start, end])
     windows: list[dict[str, Any]] = []
-    for start, end in spans[:max_windows]:
+    for start, end in spans:
+        while end - start > 1 and len("".join(lines[start:end])) > max_chars:
+            start += 1
+            end -= 1
         chunk = "".join(lines[start:end])
         if len(chunk) > max_chars:
-            raise RuntimeError("targeted_window_exceeds_model_limit")
+            continue
+        if end - start > max_lines:
+            raise RuntimeError("targeted_window_line_limit_exceeded")
         windows.append({"start_line": start + 1, "end_line": end, "content": chunk})
+        if len(windows) >= max_windows:
+            break
     if not windows:
         raise RuntimeError("targeted_window_extraction_failed")
     return windows
@@ -1150,7 +1164,8 @@ class SelfImprovementEngine:
         return {"changed":True,"rationale":rationale[:1000],**pr}
 
     async def propose_self_improvement_pr(self, ai_binding: Any, github_token: str,
-                                  request: str, *, openrouter_key: str | None = None, progress: Any = None) -> dict[str, Any]:
+                                  request: str, *, openrouter_key: str | None = None,
+                                  pollinations_key: str | None = None, progress: Any = None) -> dict[str, Any]:
         """Generate one owner-requested, regression-tested patch and open an isolated PR."""
         if not isinstance(request, str) or not request.strip() or len(request) > 8000:
             raise ValueError("self_improvement_request_invalid")
