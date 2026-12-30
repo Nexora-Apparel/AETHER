@@ -1830,14 +1830,19 @@ async def _chat_response(
                 inspection_context = repository_inspection_failure + " Do not claim that code was inspected."
             context.append({"role": "system", "content": inspection_context})
         research_result = None
-        if payload.research_enabled or should_auto_research(payload.message) or (re.search(r"https?://[^\\s<>]+", payload.message or "") and re.search(r"\\b(?:read|open|summari[sz]e|review|extract)\\b", payload.message or "", re.IGNORECASE)):
-            research_request = parse_research_request(payload.message, force=payload.research_enabled)
+        auto_research_requested = payload.research_enabled and should_auto_research(payload.message)
+        explicit_research_requested = bool(
+            re.search(r"\\b(?:search(?: the web| online)?|web search|research(?: the web)?|look up|find (?:information|sources) online)\\b", payload.message or "", re.IGNORECASE)
+            or (re.search(r"https?://[^\\s<>]+", payload.message or "") and re.search(r"\\b(?:read|open|summari[sz]e|review|extract)\\b", payload.message or "", re.IGNORECASE))
+        )
+        if auto_research_requested or explicit_research_requested:
+            research_request = parse_research_request(payload.message, force=auto_research_requested)
             if progress and research_request:
                 if research_request.get("kind") == "read":
                     await progress("action", "Reading " + research_request.get("url", "the supplied webpage"))
                 else:
                     await progress("action", "Searching the web for " + json.dumps(research_request.get("query", payload.message)))
-            research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
+            research_result = await execute_research(payload.message, force=auto_research_requested, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
             if progress:
                 source_count = len(research_result.get("sources", [])) if isinstance(research_result, dict) else 0
                 await progress("status", "Research completed; " + str(source_count) + " source link(s) collected")
