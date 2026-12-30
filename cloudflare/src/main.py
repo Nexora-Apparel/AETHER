@@ -1397,7 +1397,7 @@ def _cloudflare_model_for_message(message: str) -> str:
     """Choose the free-tier model by intent without changing billing configuration."""
     import re
     coding = re.search(
-        r"\b(code|coding|program|debug|python|javascript|typescript|sql|html|css|api|repository|function|script|compile|stack trace)\b",
+        r"\b(code|coding|program|build|app|scaffold|architecture|frontend|backend|react|next|fastapi|database|debug|python|javascript|typescript|sql|html|css|api|repository|function|script|compile|stack trace)\b",
         message or "", re.I,
     )
     return (
@@ -1632,6 +1632,7 @@ async def chat(
                     verified_creator_system_context(creator_profile) + " "
                     "Be an honest, neutral, logical evaluator—never just agree to make the user feel good; directly point out logical flaws, missing constraints, or unrealistic parts in ideas without sugarcoating, while offering practical ways to fix them. "
                     "Behave as a capable general-purpose conversational assistant. "
+                    "For software and app-building requests, act as a senior full-stack architect and implementation partner: turn the goal into clear requirements, choose a practical stack, design the data model and API, define security boundaries, produce a coherent file tree and complete code for requested modules, and include focused tests and verification steps. Ask only for missing decisions that materially change the architecture. Do not claim code was executed, tested, committed, deployed or published unless a real tool or workflow confirms it. Repository changes must use the guarded self-improvement pull-request workflow; never push directly to main. "
                     "Interpret what the user means, not merely the literal wording. Handle spelling mistakes, phonetic spelling, slang, dialect, informal grammar, missing words, fragments, indirect requests, and confusing phrasing using surrounding context. "
                     "Resolve references such as 'that one', 'the other one', 'continue', 'same as before', and 'make it like yours' from conversation history and saved memory. "
                     "Infer likely intent when context supports it. Do not demand rephrasing for ordinary imperfect language. If plausible interpretations would lead to materially different outcomes, ask one focused clarification before consequential action. "
