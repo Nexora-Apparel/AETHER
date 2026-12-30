@@ -49,7 +49,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
     def test_manual_modes_keep_provider_fallback_and_free_quota_policy(self):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         source = (ROOT / "cloudflare/src/main.py").read_text()
-        self.assertIn('const fallback = await api("/v1/chat"', script)
+        self.assertIn('const fallback = await chatStream(', script)
         self.assertIn("Puter is unavailable or its allowance is exhausted. Switched to Cloudflare Workers AI.", script)
         self.assertIn('activeModelDriver = "cloudflare";', script)
         self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", source)
