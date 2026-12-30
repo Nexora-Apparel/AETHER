@@ -28,3 +28,6 @@ The current PWA manifest already declares standalone display, portrait orientati
 ## Activation blocker
 
 The Cloudflare account currently returns an R2-disabled response. Before deployment, the owner must enable R2 in the Cloudflare Dashboard and create the private veltrix-cloud-files bucket. The Worker binding is prepared in wrangler.toml, but deploying that binding before the bucket exists will fail. Do not enable a paid plan or allow storage beyond the free allocation; verify account-wide R2 usage before uploading personal files.
+
+
+Validation branch note: this copy exists only to exercise the full CI workflow and is not part of the implementation branch.
