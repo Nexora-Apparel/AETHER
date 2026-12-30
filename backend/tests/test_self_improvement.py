@@ -572,7 +572,7 @@ class WishlistDrivenCodingTests(unittest.TestCase):
         for source_path, test_path in IMPROVEMENT_TARGET_TEST_PAIRS.items():
             self.assertTrue(validate_patch_path(source_path))
             self.assertTrue(validate_patch_path(test_path))
-            self.assertTrue(test_path.startswith("tests/"))
+            self.assertTrue(test_path.startswith(("tests/", "backend/tests/")))
 
     def test_scheduled_self_improvement_keeps_one_daily_cycle_budget(self):
         from cloudflare.src.self_improvement import MAX_DAILY_CYCLES
