@@ -2038,7 +2038,7 @@ async def _chat_response(
                                 engine = SelfImprovementEngine(D1ImprovementRepository(D1Database(env.AETHER_DB)))
                                 if not await engine.repository.migration_ready():
                                     raise RuntimeError("self_improvement_schema_unavailable")
-                                proposal = await engine.propose_targeted_pr(
+                                proposal = await engine.propose_self_improvement_pr(
                                     ai_binding, github_token, request_text,
                                     openrouter_key=openrouter_key_for_coding,
                                     progress=progress,
