@@ -1735,7 +1735,7 @@
         tabs.className = "plugin-tabs";
         const panel = document.createElement("div");
         panel.className = "plugin-list";
-        for (const [key, label] of [["connected", "Connected Plugins"], ["available", "Available Plugins"]]) {
+        for (const [key, label] of [["connected", "Connected"], ["available", "Available"]]) {
           const tab = document.createElement("button");
           tab.type = "button";
           tab.className = "plugin-tab" + (activeTab === key ? " active" : "");
@@ -2543,9 +2543,6 @@
       else closeDrawer();
     }
   });
-  document.addEventListener("touchmove", event => {
-    if (!event.target.closest(".chat-messages,.conversation-list,.chat-composer textarea")) event.preventDefault();
-  }, { passive: false });
   resizeComposer();
   start();
 })();
