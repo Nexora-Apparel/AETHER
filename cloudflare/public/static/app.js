@@ -1092,7 +1092,7 @@
     for (let i = 0; i < beats.length; i++) {
       const generated = await api("/v1/media/image", {
         method: "POST",
-        body: JSON.stringify({ prompt: "Storyboard frame " + (i + 1) + " of 4. Maintain consistent characters, environment, lighting and visual style. " + beats[i] + ". Story: " + prompt })
+        body: JSON.stringify({ prompt: "Storyboard frame " + (i + 1) + " of 4. Maintain consistent characters, environment, lighting and visual style. " + beats[i] + ". Story: " + prompt, provider: "pollinations" })
       });
       frames.push(generated);
     }
