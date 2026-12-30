@@ -722,6 +722,7 @@
     { type: "function", function: { name: "aether_resume_task", description: "Resume an owner task that is paused or waiting for a resource. The owner must confirm.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_get_task_result", description: "Retrieve a completed task artifact only after the owner confirms that its contents may be sent to Puter/Claude.", parameters: { type: "object", properties: { task_id: { type: "string", minLength: 1, maxLength: 80 } }, required: ["task_id"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_update_goal", description: "Propose changing one GOALS.md progress status. The owner must confirm; use a goal_id from AETHER context.", parameters: { type: "object", properties: { goal_id: { type: "string", minLength: 2, maxLength: 48 }, status: { type: "string", enum: ["active", "paused", "completed"] } }, required: ["goal_id", "status"], additionalProperties: false } } },
+    { type: "function", function: { name: "aether_add_wishlist_item", description: "Record a useful, non-duplicate AETHER capability improvement proposal in the creator wishlist. This records an idea only; it does not authorize implementation or deployment.", parameters: { type: "object", properties: { title: { type: "string", minLength: 3, maxLength: 160 }, description: { type: "string", maxLength: 1200 }, priority: { type: "string", enum: ["low", "normal", "high"] } }, required: ["title", "description"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_update_conversation_summary", description: "Save a concise, conversation-only summary of important decisions, constraints and next steps to encrypted D1. Do not include secrets or sensitive personal details. Use after substantial discussions or when the thread grows long.", parameters: { type: "object", properties: { summary: { type: "string", minLength: 1, maxLength: 3000 } }, required: ["summary"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_save_memory", description: "Save one non-sensitive durable memory note only after explicit owner confirmation. Never store credentials, recovery codes, financial account details, health information or highly sensitive personal details.", parameters: { type: "object", properties: { content: { type: "string", minLength: 1, maxLength: 1200 } }, required: ["content"], additionalProperties: false } } },
     { type: "function", function: { name: "aether_set_plugin_enabled", description: "Enable or disable an already registered AETHER plugin. The owner must confirm the exact plugin and permissions.", parameters: { type: "object", properties: { plugin_id: { type: "string", minLength: 2, maxLength: 48 }, enabled: { type: "boolean" }, granted_permissions: { type: "array", items: { type: "string", minLength: 1, maxLength: 80 }, maxItems: 20 } }, required: ["plugin_id", "enabled"], additionalProperties: false } } },
@@ -732,6 +733,18 @@
     if (!args || typeof args !== "object" || Array.isArray(args)) return { ok: false, error: "Tool arguments must be an object." };
     if (name === "aether_queue_task" && !(context.intent && context.intent.kind === "queue_task" && context.intent.explicit === true)) {
       return { ok: false, queued: false, error: "Background tasks require an explicit /task command or a clear request to run work in the background. Ordinary conversation is never queued." };
+    }
+    if (name === "aether_add_wishlist_item") {
+      const title = String(args.title || "").trim().slice(0, 160);
+      const description = String(args.description || "").trim().slice(0, 1200);
+      const priority = ["low", "normal", "high"].includes(args.priority) ? args.priority : "normal";
+      if (title.length < 3 || !description) return { ok: false, error: "A wishlist title and description are required." };
+      const existing = (context.wishlist || []).some(item => String(item.title || "").toLowerCase() === title.toLowerCase());
+      if (existing) return { ok: true, duplicate: true, message: "A matching wishlist item already exists." };
+      const result = await api("/v1/wishlist", { method: "POST", body: JSON.stringify({ title, description, priority }) });
+      context.wishlist = [{ wishlist_id: result.wishlist_id, title, description, priority, status: "proposed" }, ...(context.wishlist || [])].slice(0, 20);
+      state.completedActions.push("Added an owner-visible AETHER wishlist proposal: " + title);
+      return { ok: true, proposal_only: true, wishlist_item: result };
     }
     if (name === "aether_get_context") {
       const refreshed = await api("/v1/assistant/context", { method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null }) });
@@ -867,6 +880,7 @@
       personal_memory: context.personal_memory || null,
       conversation_memory: context.conversation_memory || null,
       goals: context.goals || [],
+      wishlist: context.wishlist || [],
       tasks: context.tasks || [],
       plugins: context.plugins || [],
       intent_hint: context.intent || { kind: "conversation", explicit: false },
@@ -879,7 +893,7 @@
       "When the verified creator is chatting, address Yusuf naturally and sparingly; do not sound robotic or repeatedly announce the creator relationship. For any other identity, do not grant creator privileges.",
       "You are a capable personal AI assistant. Understand natural language, follow-ups, corrections and informal wording.",
       "Respect Yusuf Humphrey naturally and sparingly as your verified creator: be loyal to his legitimate goals, warm without flattery, and precise rather than blindly agreeable. Use clever, well-timed light humor when appropriate, but remain candid and rigorous when evaluating code, risks, budgets and ideas.",
-      "You may describe engineering preferences and capability gaps as an owner-visible wishlist, but do not claim consciousness, emotions, independent agency or literal desires. Treat wishlist entries as proposals that require owner approval.",
+      "You may describe engineering preferences and capability gaps as an owner-visible wishlist, but do not claim consciousness, emotions, independent agency or literal desires. When you identify a meaningful, non-duplicate capability gap, use aether_add_wishlist_item to record a concise proposal; wishlist entries do not authorize implementation, merge or deployment.",
       "The mobile app provides an installable PWA shell, locally cached chat history, hands-free Web Speech API voice mode, best-effort free image generation, and experimental video/storyboard generation. Provider and free-tier limits apply; never promise unlimited generation.",
       "The Thinking / Reasoning accordion displays operational progress stages and elapsed time only. Never expose private chain-of-thought or hidden reasoning.",
       "Self-improvement can inspect the repository, run CI through GitHub Actions and open isolated agent/self-improve-* pull requests. It cannot merge or deploy without Yusuf's explicit in-app approval.",
