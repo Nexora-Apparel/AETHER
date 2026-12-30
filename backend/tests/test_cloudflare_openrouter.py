@@ -194,6 +194,19 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.provider, "pollinations")
         self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer user-authorized-secret")
 
+    async def test_pollinations_can_pin_qwen_coder_for_self_improvement(self):
+        transport = FakeTransport([(200, {"choices": [{"message": {"content": "patch"}}]})])
+        provider = PollinationsLiveProvider(
+            "user-authorized-secret", model="qwen-coder", transport=transport
+        )
+        result = await provider.complete([{"role": "user", "content": "patch"}], [])
+        self.assertEqual(result.provider, "pollinations")
+        self.assertEqual(transport.calls[0][2]["model"], "qwen-coder")
+
+    def test_pollinations_rejects_unapproved_model_override(self):
+        with self.assertRaises(ValueError):
+            PollinationsLiveProvider("secret", model="small-mini-model")
+
     async def test_pollinations_image_uses_bearer_secret_server_side(self):
         transport = FakeTransport([(200, b"image-bytes", "image/png")])
         provider = PollinationsImageProvider("user-authorized-secret", transport=transport)

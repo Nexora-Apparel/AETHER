@@ -1,6 +1,9 @@
 import unittest
 
 from cloudflare.src.self_improvement import (
+    SELF_IMPROVEMENT_CLOUDFLARE_MODEL,
+    SELF_IMPROVEMENT_OPENROUTER_MODELS,
+    SELF_IMPROVEMENT_POLLINATIONS_MODEL,
     apply_targeted_window_patches,
     build_targeted_line_windows,
 )
@@ -21,6 +24,17 @@ class AutomaticLargeFileWindowTests(unittest.TestCase):
         self.assertEqual(window["end_line"], 90)
         self.assertIn("except Exception:", window["content"])
         self.assertLessEqual(len(window["content"].splitlines()), 81)
+
+    def test_patch_runtime_uses_only_large_context_coding_models(self):
+        self.assertEqual(
+            SELF_IMPROVEMENT_OPENROUTER_MODELS,
+            ("z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free"),
+        )
+        self.assertEqual(
+            SELF_IMPROVEMENT_CLOUDFLARE_MODEL,
+            "@cf/qwen/qwen2.5-coder-32b-instruct",
+        )
+        self.assertEqual(SELF_IMPROVEMENT_POLLINATIONS_MODEL, "qwen-coder")
 
     def test_discovers_patch_engine_symbols_without_manual_ranges(self):
         source = "\n".join(
@@ -57,12 +71,35 @@ class AutomaticLargeFileWindowTests(unittest.TestCase):
                 source, windows, [{"start_line": 999, "patch": "@@ -1,1 +1,1 @@\n-a\n+b\n"}]
             )
 
-    def test_rejects_windows_that_exceed_the_model_input_cap(self):
+    def test_shrinks_oversized_context_around_the_matched_symbol(self):
         source = "x" * 500 + "\n" + "except Exception:\n" + "y" * 500 + "\n"
+        windows = build_targeted_line_windows(
+            source, "Fix errors", radius=1, max_chars=1000
+        )
+        self.assertEqual(len(windows), 1)
+        self.assertIn("except Exception:", windows[0]["content"])
+        self.assertLessEqual(len(windows[0]["content"]), 1000)
+
+    def test_every_window_is_limited_to_120_lines(self):
+        lines = [f"line_{i} = {i}\n" for i in range(1500)]
+        for i in range(50, len(lines), 100):
+            lines[i] = "except Exception:\n"
+        windows = build_targeted_line_windows(
+            "".join(lines), "Fix broad exception handling", radius=59,
+            max_windows=12, max_lines=120, max_chars=12000
+        )
+        self.assertTrue(windows)
+        for window in windows:
+            self.assertLessEqual(len(window["content"].splitlines()), 120)
+            self.assertLessEqual(len(window["content"]), 12000)
+        ordered = sorted(windows, key=lambda item: item["start_line"])
+        for left, right in zip(ordered, ordered[1:]):
+            self.assertLess(left["end_line"], right["start_line"])
+
+    def test_does_not_emit_an_oversized_single_line(self):
+        source = "except Exception: " + ("x" * 15000) + "\n"
         with self.assertRaises(RuntimeError):
-            build_targeted_line_windows(
-                source, "Fix errors", radius=1, max_chars=1000
-            )
+            build_targeted_line_windows(source, "Fix errors", radius=1, max_chars=12000)
 
 
 if __name__ == "__main__":

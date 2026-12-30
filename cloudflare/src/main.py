@@ -2041,6 +2041,7 @@ async def _chat_response(
                                 proposal = await engine.propose_self_improvement_pr(
                                     ai_binding, github_token, request_text,
                                     openrouter_key=openrouter_key_for_coding,
+                                    pollinations_key=read_runtime_binding(env, "POLLINATIONS_API_KEY"),
                                     progress=progress,
                                 )
                                 chat_action = {
