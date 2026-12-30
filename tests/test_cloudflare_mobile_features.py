@@ -147,5 +147,86 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("AETHER can make mistakes.", self.html)
 
 
+class CreatorPrivateStorageTests(unittest.TestCase):
+    def test_storage_migration_creates_owner_scoped_files_and_usage(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            "CREATE TABLE access_identities (owner_id TEXT PRIMARY KEY, email TEXT NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        connection.execute("INSERT INTO access_identities(owner_id,email) VALUES ('owner-a','a@example.test')")
+        connection.execute("INSERT INTO access_identities(owner_id,email) VALUES ('owner-b','b@example.test')")
+        migration = ROOT / "cloudflare" / "migrations" / "0016_private_creator_storage.sql"
+        connection.executescript(migration.read_text(encoding="utf-8"))
+        tables = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+        self.assertTrue({"creator_storage_files", "creator_storage_usage"}.issubset(tables))
+        connection.execute(
+            """INSERT INTO creator_storage_files
+               (file_id,owner_id,object_key,file_name,content_type,size_bytes,created_at)
+               VALUES ('file-1','owner-a','private/key','photo.jpg','image/jpeg',10,'2026-12-30')"""
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            connection.execute(
+                """INSERT INTO creator_storage_files
+                   (file_id,owner_id,object_key,file_name,content_type,size_bytes,created_at)
+                   VALUES ('file-2','owner-b','private/key','other.jpg','image/jpeg',10,'2026-12-30')"""
+            )
+        connection.close()
+
+    def test_quota_reservation_is_atomic_and_rejects_over_limit(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute(
+            "CREATE TABLE creator_storage_usage (owner_id TEXT PRIMARY KEY, used_bytes INTEGER NOT NULL, updated_at TEXT NOT NULL)"
+        )
+        quota = 100
+        sql = """INSERT INTO creator_storage_usage(owner_id,used_bytes,updated_at)
+                 VALUES (?,?,?)
+                 ON CONFLICT(owner_id) DO UPDATE SET
+                   used_bytes=creator_storage_usage.used_bytes+excluded.used_bytes,
+                   updated_at=excluded.updated_at
+                 WHERE creator_storage_usage.used_bytes+excluded.used_bytes<=?"""
+        connection.execute(sql, ("owner-a", 70, "now", quota))
+        self.assertEqual(connection.execute(
+            "SELECT used_bytes FROM creator_storage_usage WHERE owner_id='owner-a'"
+        ).fetchone()[0], 70)
+        connection.execute(sql, ("owner-a", 40, "now", quota))
+        self.assertEqual(connection.execute(
+            "SELECT used_bytes FROM creator_storage_usage WHERE owner_id='owner-a'"
+        ).fetchone()[0], 70)
+        self.assertEqual(connection.execute(
+            "SELECT changes()"
+        ).fetchone()[0], 0)
+        connection.close()
+
+    def test_storage_routes_require_owner_scope_and_support_private_ranges(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        expected = {
+            "upload_creator_file": "/v1/storage/files",
+            "list_creator_files": "/v1/storage/files",
+            "download_creator_file": "/v1/storage/files/{file_id}",
+            "delete_creator_file": "/v1/storage/files/{file_id}",
+            "creator_storage_usage": "/v1/storage/usage",
+        }
+        for name, route_path in expected.items():
+            node = next(item for item in tree.body
+                        if isinstance(item, ast.AsyncFunctionDef) and item.name == name)
+            decorators = [ast.get_source_segment(source, item) or "" for item in node.decorator_list]
+            self.assertTrue(any(route_path in item for item in decorators))
+            self.assertIn("_verified_owner", ast.get_source_segment(source, node) or "")
+        self.assertIn("file_id = ? AND owner_id = ?", source)
+        self.assertIn('await bucket.put(object_key, raw)', source)
+        self.assertIn('await bucket.get(row["object_key"]', source)
+        self.assertIn('await _creator_storage_bucket().delete(row["object_key"])', source)
+        self.assertIn('request.headers.get("range")', source)
+        self.assertIn('"X-Content-Type-Options": "nosniff"', source)
+        self.assertIn("_CREATOR_STORAGE_QUOTA_BYTES = 8 * 1024 * 1024 * 1024", source)
+        self.assertIn("_CREATOR_STORAGE_FILE_LIMIT_BYTES = 20 * 1024 * 1024", source)
+
+
 if __name__ == "__main__":
     unittest.main()

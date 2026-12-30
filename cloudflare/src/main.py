@@ -340,6 +340,271 @@ class ApproveDeployRequest(BaseModel):
     head_sha: str = Field(min_length=40, max_length=40)
 
 
+# Private creator storage limits deliberately leave headroom below the R2 free allowance.
+_CREATOR_STORAGE_QUOTA_BYTES = 8 * 1024 * 1024 * 1024
+_CREATOR_STORAGE_FILE_LIMIT_BYTES = 20 * 1024 * 1024
+_CREATOR_INLINE_TYPES = {
+    "image/jpeg", "image/png", "image/gif", "image/webp",
+    "video/mp4", "video/webm", "video/quicktime",
+    "audio/mpeg", "audio/mp4", "audio/wav", "audio/ogg",
+    "application/pdf",
+}
+_CREATOR_BLOCKED_TYPES = {
+    "text/html", "application/xhtml+xml", "image/svg+xml",
+    "text/javascript", "application/javascript", "application/x-javascript",
+}
+
+
+def _creator_storage_bucket():
+    bucket = getattr(env, "AETHER_MEDIA", None)
+    if bucket is None:
+        raise HTTPException(status_code=503, detail="Private file storage is not configured")
+    return bucket
+
+
+def _creator_storage_filename(value: str | None) -> str:
+    name = str(value or "file").replace("/", "_").replace("\\", "_")
+    name = re.sub(r"[^A-Za-z0-9._ ()-]", "_", name).strip(" .")[:120]
+    return name or "file"
+
+
+async def _reserve_creator_storage(database: D1Database, owner_id: str, size_bytes: int) -> bool:
+    now = datetime.now(timezone.utc).isoformat()
+    result = await database.execute(
+        """INSERT INTO creator_storage_usage(owner_id, used_bytes, updated_at)
+           VALUES (?, ?, ?)
+           ON CONFLICT(owner_id) DO UPDATE SET
+             used_bytes = creator_storage_usage.used_bytes + excluded.used_bytes,
+             updated_at = excluded.updated_at
+           WHERE creator_storage_usage.used_bytes + excluded.used_bytes <= ?""",
+        (owner_id, size_bytes, now, _CREATOR_STORAGE_QUOTA_BYTES),
+    )
+    meta = result.get("meta", {}) if isinstance(result, dict) else {}
+    return int(meta.get("changes", 0)) == 1
+
+
+@app.post("/v1/storage/files")
+async def upload_creator_file(
+    request: Request,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    bucket = _creator_storage_bucket()
+    declared_length = request.headers.get("content-length")
+    if declared_length:
+        try:
+            if int(declared_length) > _CREATOR_STORAGE_FILE_LIMIT_BYTES:
+                raise HTTPException(status_code=413, detail="Each upload is limited to 20 MiB in this storage release")
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid Content-Length header") from None
+    raw = await request.body()
+    size_bytes = len(raw)
+    if size_bytes < 1:
+        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+    if size_bytes > _CREATOR_STORAGE_FILE_LIMIT_BYTES:
+        raise HTTPException(status_code=413, detail="Each upload is limited to 20 MiB in this storage release")
+
+    content_type = (request.headers.get("content-type") or "application/octet-stream").split(";", 1)[0].strip().lower()
+    if content_type in _CREATOR_BLOCKED_TYPES:
+        raise HTTPException(status_code=415, detail="This active or executable file type is not accepted")
+    if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", content_type):
+        content_type = "application/octet-stream"
+    file_name = _creator_storage_filename(request.headers.get("x-file-name"))
+    file_id = secrets.token_urlsafe(18)
+    owner_prefix = hashlib.sha256(owner.owner_id.encode("utf-8")).hexdigest()
+    object_key = "creator/" + owner_prefix + "/" + file_id
+    now = datetime.now(timezone.utc).isoformat()
+    database = D1Database(env.AETHER_DB)
+    reserved = False
+    object_written = False
+    try:
+        if not await _reserve_creator_storage(database, owner.owner_id, size_bytes):
+            raise HTTPException(status_code=429, detail="The 8 GiB personal storage allowance is full")
+        reserved = True
+        stored = await bucket.put(object_key, raw)
+        if stored is None:
+            raise RuntimeError("R2 did not confirm the object write")
+        object_written = True
+        etag = str(getattr(stored, "etag", "") or "")[:128] or None
+        await database.execute(
+            """INSERT INTO creator_storage_files
+               (file_id, owner_id, object_key, file_name, content_type, size_bytes, etag, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (file_id, owner.owner_id, object_key, file_name, content_type, size_bytes, etag, now),
+        )
+        return {"ok": True, "file": {"file_id": file_id, "file_name": file_name,
+                "content_type": content_type, "size_bytes": size_bytes, "created_at": now}}
+    except HTTPException:
+        raise
+    except Exception:
+        if object_written:
+            try:
+                await bucket.delete(object_key)
+            except Exception:
+                pass
+        if reserved:
+            try:
+                await database.execute(
+                    "UPDATE creator_storage_usage SET used_bytes = MAX(0, used_bytes - ?), updated_at = ? WHERE owner_id = ?",
+                    (size_bytes, datetime.now(timezone.utc).isoformat(), owner.owner_id),
+                )
+            except Exception:
+                pass
+        raise HTTPException(status_code=503, detail="The file could not be saved; retry after checking your connection") from None
+
+
+@app.get("/v1/storage/files")
+async def list_creator_files(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        database = D1Database(env.AETHER_DB)
+        rows = await database.fetch_all(
+            """SELECT file_id,file_name,content_type,size_bytes,created_at
+               FROM creator_storage_files WHERE owner_id = ?
+               ORDER BY created_at DESC LIMIT 100""",
+            (owner.owner_id,),
+        )
+        usage = await database.fetch_one(
+            "SELECT used_bytes FROM creator_storage_usage WHERE owner_id = ?",
+            (owner.owner_id,),
+        )
+        used_bytes = max(0, int(usage.get("used_bytes", 0))) if usage else 0
+        return {"ok": True, "files": rows, "usage": {"used_bytes": used_bytes,
+                "quota_bytes": _CREATOR_STORAGE_QUOTA_BYTES,
+                "remaining_bytes": max(0, _CREATOR_STORAGE_QUOTA_BYTES - used_bytes),
+                "max_file_bytes": _CREATOR_STORAGE_FILE_LIMIT_BYTES}}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Your private file list is temporarily unavailable") from None
+
+
+@app.get("/v1/storage/files/{file_id}")
+async def download_creator_file(
+    file_id: str,
+    request: Request,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", file_id):
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        database = D1Database(env.AETHER_DB)
+        row = await database.fetch_one(
+            """SELECT object_key,file_name,content_type,size_bytes
+               FROM creator_storage_files WHERE file_id = ? AND owner_id = ?""",
+            (file_id, owner.owner_id),
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="File not found")
+        size_bytes = int(row["size_bytes"])
+        range_header = request.headers.get("range")
+        range_start = 0
+        range_length = size_bytes
+        partial = False
+        if range_header:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+            if not match:
+                raise HTTPException(status_code=416, detail="Only one valid byte range is supported")
+            first, last = match.groups()
+            if not first and not last:
+                raise HTTPException(status_code=416, detail="Invalid byte range")
+            if first:
+                range_start = int(first)
+                range_end = int(last) if last else size_bytes - 1
+                if range_start >= size_bytes or range_end < range_start:
+                    raise HTTPException(status_code=416, detail="Requested byte range is not satisfiable")
+                range_end = min(range_end, size_bytes - 1)
+                range_length = range_end - range_start + 1
+            else:
+                suffix = int(last)
+                if suffix <= 0:
+                    raise HTTPException(status_code=416, detail="Invalid suffix byte range")
+                range_length = min(suffix, size_bytes)
+                range_start = size_bytes - range_length
+            partial = True
+        bucket = _creator_storage_bucket()
+        stored = await bucket.get(row["object_key"], {"range": {"offset": range_start, "length": range_length}} if partial else {})
+        if stored is None or getattr(stored, "body", None) is None:
+            raise HTTPException(status_code=404, detail="File content not found")
+        from pyodide.ffi import to_py
+        raw = bytes(to_py(await stored.arrayBuffer()))
+        content_type = str(row["content_type"] or "application/octet-stream")
+        disposition = "inline" if content_type in _CREATOR_INLINE_TYPES else "attachment"
+        file_name = _creator_storage_filename(row["file_name"])
+        headers = {
+            "Content-Disposition": disposition + "; filename*=UTF-8''" + quote(file_name),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(len(raw)),
+        }
+        status_code = 200
+        if partial:
+            status_code = 206
+            headers["Content-Range"] = f"bytes {range_start}-{range_start + len(raw) - 1}/{size_bytes}"
+        return Response(content=raw, status_code=status_code, media_type=content_type, headers=headers)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="The file could not be downloaded") from None
+
+
+@app.delete("/v1/storage/files/{file_id}")
+async def delete_creator_file(
+    file_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", file_id):
+        raise HTTPException(status_code=404, detail="File not found")
+    try:
+        database = D1Database(env.AETHER_DB)
+        row = await database.fetch_one(
+            """SELECT object_key,size_bytes FROM creator_storage_files
+               WHERE file_id = ? AND owner_id = ?""",
+            (file_id, owner.owner_id),
+        )
+        if row is None:
+            raise HTTPException(status_code=404, detail="File not found")
+        await _creator_storage_bucket().delete(row["object_key"])
+        deleted = await database.fetch_all(
+            """DELETE FROM creator_storage_files WHERE file_id = ? AND owner_id = ?
+               RETURNING size_bytes""",
+            (file_id, owner.owner_id),
+        )
+        if deleted:
+            await database.execute(
+                """UPDATE creator_storage_usage
+                   SET used_bytes = MAX(0, used_bytes - ?), updated_at = ?
+                   WHERE owner_id = ?""",
+                (int(deleted[0]["size_bytes"]), datetime.now(timezone.utc).isoformat(), owner.owner_id),
+            )
+        return {"ok": True, "deleted": bool(deleted)}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="The file could not be deleted; retry the operation") from None
+
+
+@app.get("/v1/storage/usage")
+async def creator_storage_usage(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        row = await D1Database(env.AETHER_DB).fetch_one(
+            "SELECT used_bytes FROM creator_storage_usage WHERE owner_id = ?",
+            (owner.owner_id,),
+        )
+        used = max(0, int(row.get("used_bytes", 0))) if row else 0
+        return {"ok": True, "used_bytes": used, "quota_bytes": _CREATOR_STORAGE_QUOTA_BYTES,
+                "remaining_bytes": max(0, _CREATOR_STORAGE_QUOTA_BYTES - used),
+                "max_file_bytes": _CREATOR_STORAGE_FILE_LIMIT_BYTES}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Storage usage is temporarily unavailable") from None
+
+
 async def _reserve_media_budget(database: D1Database, kind: str, cap: int) -> bool:
     if kind not in {"image", "video"}:
         return False
