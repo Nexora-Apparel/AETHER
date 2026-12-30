@@ -9,7 +9,7 @@ import secrets
 import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
-from urllib.parse import quote, unquote
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -32,7 +32,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
-from research_runtime import execute_research
+from research_runtime import execute_research, validate_public_http_url
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
