@@ -178,10 +178,14 @@ class CreatorPrivateStorageTests(unittest.TestCase):
         connection.execute("INSERT INTO access_identities(owner_id,email) VALUES ('owner-b','b@example.test')")
         migration = ROOT / "cloudflare" / "migrations" / "0016_private_creator_storage.sql"
         connection.executescript(migration.read_text(encoding="utf-8"))
+        operation_budget_migration = ROOT / "cloudflare" / "migrations" / "0017_creator_storage_operation_budgets.sql"
+        connection.executescript(operation_budget_migration.read_text(encoding="utf-8"))
         tables = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
         self.assertTrue({"creator_storage_files", "creator_storage_usage"}.issubset(tables))
+        usage_columns = {row[1] for row in connection.execute("PRAGMA table_info(creator_storage_usage)")}
+        self.assertTrue({"budget_month", "class_a_operations", "class_b_operations"}.issubset(usage_columns))
         connection.execute(
             """INSERT INTO creator_storage_files
                (file_id,owner_id,object_key,file_name,content_type,size_bytes,created_at)
@@ -244,6 +248,10 @@ class CreatorPrivateStorageTests(unittest.TestCase):
         self.assertIn('"X-Content-Type-Options": "nosniff"', source)
         self.assertIn("_CREATOR_STORAGE_QUOTA_BYTES = 8 * 1024 * 1024 * 1024", source)
         self.assertIn("_CREATOR_STORAGE_FILE_LIMIT_BYTES = 20 * 1024 * 1024", source)
+        self.assertIn("_CREATOR_CLASS_A_MONTHLY_CAP = 900_000", source)
+        self.assertIn("_CREATOR_CLASS_B_MONTHLY_CAP = 9_000_000", source)
+        self.assertIn("async def _reserve_creator_storage_read", source)
+        self.assertIn("0017_creator_storage_operation_budgets", source)
 
 
 if __name__ == "__main__":
