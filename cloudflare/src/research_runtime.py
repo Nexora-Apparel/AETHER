@@ -11,7 +11,7 @@ import json
 import re
 from urllib.parse import quote, urlsplit
 
-_URL = re.compile(r"https?://[^\s<>\\]\\[(){}]+", re.I)
+_URL = re.compile(r"https?://\S+", re.I)
 _SEARCH = re.compile(r"^\s*(?:please\s+)?(?:search(?:\s+the\s+web|\s+online)?|web\s+search|research(?:\s+the\s+web)?|look\s+up|find\s+(?:information|sources)\s+online)\s+(?:for|about|on)?\s*(.+)$", re.I)
 _READ = re.compile(r"\b(?:read|open|summari[sz]e|review|extract)\b", re.I)
 
