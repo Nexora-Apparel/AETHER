@@ -53,6 +53,7 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
     def test_workspace_path_allowlist_rejects_workflows_and_traversal(self):
         self.assertTrue(validate_patch_path("cloudflare/src/example.py"))
         self.assertTrue(validate_patch_path("docs/IMPROVEMENT.md"))
+        self.assertTrue(validate_patch_path("tests/test_chat_self_improvement_tool.py"))
         self.assertFalse(validate_patch_path(".github/workflows/deploy.yml"))
         self.assertFalse(validate_patch_path("cloudflare/src/../../wrangler.toml"))
         self.assertFalse(validate_patch_path("cloudflare/src/.env.production"))
@@ -61,6 +62,27 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
         self.assertFalse(validate_patch_path(""))
         self.assertFalse(validate_patch_path("wrangler.toml"))
         self.assertFalse(validate_patch_path("secrets.txt"))
+
+
+class RepositoryFileReaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reads_only_validated_utf8_file_from_pinned_ref(self):
+        import base64
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+        async def transport(method, path, body):
+            calls.append((method, path))
+            return {"encoding":"base64","content":base64.b64encode(b"VALUE = 7\\n").decode()}
+        workspace = GitHubWorkspace("read-only-test-token", transport=transport)
+        content = await workspace.read_repo_file("cloudflare/src/example.py", ref="a"*40)
+        self.assertEqual(content, "VALUE = 7\\n")
+        self.assertEqual(calls[0][1], "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py?ref=" + "a"*40)
+
+    async def test_rejects_paths_outside_repository_allowlist(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+        workspace = GitHubWorkspace("read-only-test-token")
+        with self.assertRaises(ValueError):
+            await workspace.read_repo_file("../secrets.txt", ref="a"*40)
 
 
 if __name__ == "__main__":
