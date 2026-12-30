@@ -1121,6 +1121,39 @@
     card.append(button);
   }
 
+  function renderChatAction(article, action) {
+    if (!action || action.type !== "self_improvement_pr" || !Number.isInteger(action.number)
+        || typeof action.url !== "string" || typeof action.head_sha !== "string") return;
+    const card = document.createElement("section");
+    card.className = "section-list-row";
+    const heading = document.createElement("strong");
+    heading.textContent = "Self-improvement PR #" + action.number;
+    const link = document.createElement("a");
+    link.href = action.url; link.target = "_blank"; link.rel = "noopener noreferrer";
+    link.textContent = "Review changes on GitHub";
+    const note = document.createElement("p");
+    note.textContent = "Not merged. Review the diff and passing CI before authorizing release.";
+    const approve = document.createElement("button");
+    approve.className = "section-primary-button";
+    approve.textContent = "Approve & Merge PR";
+    approve.addEventListener("click", async () => {
+      if (!window.confirm("Merge PR #" + action.number + " into main and trigger production deployment? Review the GitHub diff and confirm required CI checks passed first.")) return;
+      approve.disabled = true; approve.textContent = "Verifying CI…";
+      try {
+        const outcome = await api("/v1/self-improvement/pull-requests/" + action.number + "/approve-deploy", {
+          method: "POST", body: JSON.stringify({ head_sha: action.head_sha })
+        });
+        approve.textContent = outcome.merged ? "Merged · deployment triggered" : "Approval accepted";
+        toast(outcome.message || "Owner approval processed.");
+      } catch (error) {
+        approve.disabled = false; approve.textContent = "Approve & Merge PR";
+        toast(error.message || "Approval failed. CI and release checks must pass.");
+      }
+    });
+    card.append(heading, link, note, approve);
+    article.append(card);
+  }
+
   function renderImageCard(article, result, prompt) {
     const card = document.createElement("div");
     card.className = "media-card image-card";
@@ -1220,6 +1253,7 @@
     $("#suggestion-chips").hidden = true;
     try {
       let answer = "";
+      let chatAction = null;
       const mediaRequest = parseMediaRequest(message);
       if (mediaRequest) {
         if (!mediaRequest.prompt) {
@@ -1315,10 +1349,12 @@
         }, pending);
         selectedTaskId = result.conversation_id || selectedTaskId;
         answer = result.answer;
+        chatAction = result.chat_action || null;
         await refreshHistory();
       }
       finishThinking(pending, "complete");
       renderMarkdownInto(pending.body, answer);
+      renderChatAction(pending.article, chatAction);
       pending.article.classList.remove("message-pending");
       if (selectedTaskId) {
         clientHistory.push({ role: "user", content: message }, { role: "assistant", content: answer });

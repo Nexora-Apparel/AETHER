@@ -6,6 +6,7 @@ from cloudflare.src.self_improvement import (
     validate_patch_path,
     evaluate_ci_gate,
     is_repository_inspection_request,
+    is_self_improvement_request,
 )
 
 
@@ -18,6 +19,22 @@ class RepositoryInspectionIntentTests(unittest.TestCase):
     def test_ignores_unrelated_messages(self):
         self.assertFalse(is_repository_inspection_request("Explain how JWT authentication works"))
         self.assertFalse(is_repository_inspection_request("What can you do?"))
+
+
+class SelfImprovementIntentTests(unittest.TestCase):
+    def test_detects_explicit_fix_and_implementation_requests(self):
+        self.assertTrue(is_self_improvement_request("Fix the broad exception handling you mentioned"))
+        self.assertTrue(is_self_improvement_request("Implement those fixes"))
+        self.assertTrue(is_self_improvement_request("Can you perform these fixes?"))
+
+    def test_detects_contextual_follow_up_to_a_prior_code_audit(self):
+        history = [{"role":"assistant","content":"I found a broad exception handling issue in main.py."}]
+        self.assertTrue(is_self_improvement_request("Check if you can properly perform these fixes", history))
+
+    def test_does_not_treat_unrelated_chat_as_a_code_change(self):
+        history = [{"role":"assistant","content":"The weather is clear."}]
+        self.assertFalse(is_self_improvement_request("What is the weather today?", history))
+        self.assertFalse(is_self_improvement_request("How does Python exception handling work?"))
 
 
 class SelfImprovementEvaluatorTests(unittest.TestCase):
@@ -36,6 +53,7 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
     def test_workspace_path_allowlist_rejects_workflows_and_traversal(self):
         self.assertTrue(validate_patch_path("cloudflare/src/example.py"))
         self.assertTrue(validate_patch_path("docs/IMPROVEMENT.md"))
+        self.assertTrue(validate_patch_path("tests/test_chat_self_improvement_tool.py"))
         self.assertFalse(validate_patch_path(".github/workflows/deploy.yml"))
         self.assertFalse(validate_patch_path("cloudflare/src/../../wrangler.toml"))
         self.assertFalse(validate_patch_path("cloudflare/src/.env.production"))
@@ -44,6 +62,53 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
         self.assertFalse(validate_patch_path(""))
         self.assertFalse(validate_patch_path("wrangler.toml"))
         self.assertFalse(validate_patch_path("secrets.txt"))
+
+
+class OpenRouterCodingModelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_task_specific_qwen_model_override_is_used(self):
+        from cloudflare.src.openrouter_runtime import OpenRouterLiveProvider
+
+        class Ledger:
+            async def reserve_request(self):
+                return True
+
+        class Transport:
+            def __init__(self):
+                self.body = None
+            async def post_json(self, endpoint, headers, body):
+                self.body = body
+                return 200, {"choices":[{"message":{"content":"{}"}}]}
+
+        transport = Transport()
+        provider = OpenRouterLiveProvider("test-key-not-a-secret", Ledger(), transport=transport)
+        result = await provider.complete(
+            [{"role":"user","content":"test"}], [],
+            models=("qwen/qwen-2.5-coder-32b-instruct:free",),
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(transport.body["model"], "qwen/qwen-2.5-coder-32b-instruct:free")
+        self.assertEqual(result.provider, "openrouter")
+
+
+class RepositoryFileReaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reads_only_validated_utf8_file_from_pinned_ref(self):
+        import base64
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        calls = []
+        async def transport(method, path, body):
+            calls.append((method, path))
+            return {"encoding":"base64","content":base64.b64encode(b"VALUE = 7\\n").decode()}
+        workspace = GitHubWorkspace("read-only-test-token", transport=transport)
+        content = await workspace.read_repo_file("cloudflare/src/example.py", ref="a"*40)
+        self.assertEqual(content, "VALUE = 7\\n")
+        self.assertEqual(calls[0][1], "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py?ref=" + "a"*40)
+
+    async def test_rejects_paths_outside_repository_allowlist(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+        workspace = GitHubWorkspace("read-only-test-token")
+        with self.assertRaises(ValueError):
+            await workspace.read_repo_file("../secrets.txt", ref="a"*40)
 
 
 if __name__ == "__main__":
