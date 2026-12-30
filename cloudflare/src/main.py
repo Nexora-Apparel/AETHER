@@ -453,7 +453,7 @@ async def upload_creator_file(
     object_written = False
     try:
         if not await _reserve_creator_storage(database, owner.owner_id, size_bytes):
-            raise HTTPException(status_code=429, detail="The 8 GiB personal storage allowance is full")
+            raise HTTPException(status_code=429, detail="The personal storage quota or monthly upload allowance is exhausted")
         reserved = True
         stored = await bucket.put(object_key, raw)
         if stored is None:
