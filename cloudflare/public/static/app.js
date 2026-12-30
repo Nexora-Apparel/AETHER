@@ -20,6 +20,7 @@
   let voiceListening = false;
   let voiceSpeaking = false;
   let voiceRecognition = null;
+  let voiceAudio = null;
   let voiceRestartTimer = 0;
   let voiceSilenceTimer = 0;
   let voiceFinalTranscript = "";
@@ -367,41 +368,56 @@
     return voices.find(voice => voice.voiceURI === selectedVoiceURI && /^en(-|$)/i.test(voice.lang || "")) || chooseNaturalVoice();
   }
 
-  function speakText(source, resumeListening = false) {
-    if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
-      if (resumeListening && voiceActive) startVoiceRecognition();
-      else toast("Speech output is unavailable in this browser.");
-      return;
-    }
+    async function speakText(source, resumeListening = false) {
     const text = stripMarkdownForSpeech(source);
     if (!text) {
       if (resumeListening && voiceActive) startVoiceRecognition();
       return;
     }
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    const voice = selectedSpeechVoice();
-    if (!voice) {
-      toast("No English speech voice is available on this device. Install an English voice in Android text-to-speech settings.");
-      if (resumeListening && voiceActive) startVoiceRecognition();
-      return;
+    if (voiceAudio) {
+      try { voiceAudio.pause(); voiceAudio.src = ""; } catch {}
+      voiceAudio = null;
     }
-    utterance.voice = voice;
-    utterance.lang = /^en-GB/i.test(voice.lang || "") ? "en-GB" : "en-US";
-    utterance.rate = 0.98;
-    utterance.pitch = 1.05;
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     if (resumeListening) voiceSpeaking = true;
-    utterance.onstart = () => {
-      voiceSpeaking = true;
-      if (voiceActive) {
-        $("#voice-overlay").classList.add("speaking");
-      }
-    };
-    utterance.onend = utterance.onerror = () => {
+    const finish = () => {
       voiceSpeaking = false;
       $("#voice-overlay")?.classList.remove("speaking");
       if (resumeListening && voiceActive && !voicePaused) startVoiceRecognition();
     };
+    try {
+      const result = await api("/v1/tts", {
+        method: "POST",
+        body: JSON.stringify({ text: text.slice(0, 3500) }),
+        signal: null
+      });
+      if (!result.audio_base64) throw new Error("Cloud TTS returned no audio.");
+      const audio = new Audio("data:" + (result.content_type || "audio/mpeg") + ";base64," + result.audio_base64);
+      voiceAudio = audio;
+      audio.onplay = () => {
+        voiceSpeaking = true;
+        if (voiceActive) $("#voice-overlay")?.classList.add("speaking");
+      };
+      audio.onended = finish;
+      audio.onerror = finish;
+      await audio.play();
+      return;
+    } catch (cloudError) {
+      if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
+        finish();
+        toast("Cloud voice is unavailable and this browser has no speech fallback.");
+        return;
+      }
+    }
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "en-US";
+    utterance.rate = 0.98;
+    utterance.pitch = 1.05;
+    utterance.onstart = () => {
+      voiceSpeaking = true;
+      if (voiceActive) $("#voice-overlay")?.classList.add("speaking");
+    };
+    utterance.onend = utterance.onerror = finish;
     window.speechSynthesis.speak(utterance);
   }
 
@@ -1490,6 +1506,35 @@
       testVoice.textContent = "Test Voice";
       testVoice.addEventListener("click", () => speakText("Hello. This is AETHER voice testing."));
       content.append(testVoice);
+      const healthButton = document.createElement("button");
+      healthButton.type = "button";
+      healthButton.className = "section-primary-button";
+      healthButton.textContent = "Check Live Model Status";
+      const healthPanel = document.createElement("div");
+      healthPanel.className = "plugin-list";
+      healthButton.addEventListener("click", async () => {
+        healthButton.disabled = true;
+        healthButton.textContent = "Checking…";
+        healthPanel.textContent = "Checking provider configuration…";
+        try {
+          const health = await api("/v1/models/health");
+          healthPanel.replaceChildren();
+          (health.models || []).forEach(model => {
+            const row = document.createElement("article");
+            row.className = "plugin-card";
+            const name = document.createElement("strong"); name.textContent = model.name;
+            const state = document.createElement("small"); state.textContent = model.status;
+            const detail = document.createElement("p"); detail.textContent = model.detail || "";
+            row.append(name, state, detail); healthPanel.append(row);
+          });
+        } catch (error) {
+          healthPanel.textContent = error.message || "Model status could not be checked.";
+        } finally {
+          healthButton.disabled = false;
+          healthButton.textContent = "Check Live Model Status";
+        }
+      });
+      content.append(healthButton, healthPanel);
       return;
     }
     if (section === "goals") {
