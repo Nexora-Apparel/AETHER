@@ -36,6 +36,8 @@ def should_use_openrouter(mode: ProviderMode, message: str) -> bool:
         return False
     if mode == "openrouter":
         return True
+    if mode == "kilo":
+        return False
     text = message or ""
     return bool(
         _ENGINEERING_INTENT.search(text)
