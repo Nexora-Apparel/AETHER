@@ -17,7 +17,7 @@ from typing import Any
 REPOSITORY = "Nexora-Apparel/AETHER"
 BRANCH_PREFIX = "agent/self-improve-"
 MAX_DAILY_CYCLES = 1
-ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "backend/", "tests/", "docs/", "SESSION_REPORT.md", "WISHLIST.md")
+ALLOWED_PATH_PREFIXES = ("cloudflare/src/", "cloudflare/public/", "backend/", "tests/", "docs/", "SESSION_REPORT.md", "WISHLIST.md")
 FORBIDDEN_PATH_PARTS = (".github/workflows/", "wrangler.toml", ".env", "secret", "credential")
 
 
@@ -571,6 +571,7 @@ class GitHubWorkspace:
         inventory = await self.inspect_repository()
         preferred = [
             "cloudflare/src/main.py",
+            "WISHLIST.md",
             "cloudflare/src/self_improvement.py",
             "cloudflare/src/provider_routing.py",
             "cloudflare/src/openrouter_runtime.py",
