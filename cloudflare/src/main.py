@@ -208,9 +208,12 @@ async def _verified_owner(assertion: str | None):
         )
         if identity.email != env.ACCESS_OWNER_EMAIL.strip().casefold():
             raise AccessIdentityError("Identity is not the configured AETHER owner")
-    except AccessIdentityError:
-        raise HTTPException(status_code=401, detail="Cloudflare Access identity rejected") from None
-    except Exception:
+    except (AccessIdentityError, Exception):
+        device_owner = _DEVICE_OWNER.get()
+        if device_owner is not None:
+            return device_owner
+        if isinstance(__import__("sys").exc_info()[1], AccessIdentityError):
+            raise HTTPException(status_code=401, detail="Cloudflare Access identity rejected") from None
         raise HTTPException(status_code=503, detail="AETHER Access verification unavailable") from None
 
     try:
@@ -337,7 +340,7 @@ async def _reserve_media_budget(database: D1Database, kind: str, cap: int) -> bo
     day = datetime.now(timezone.utc).date().isoformat()
     now = datetime.now(timezone.utc).isoformat()
     column = "image_requests" if kind == "image" else "video_requests"
-    await database.execute(
+    result = await database.execute(
         f"""INSERT INTO media_generation_daily_budget
             (budget_day, image_requests, video_requests, updated_at)
             VALUES (?, ?, ?, ?)
@@ -347,11 +350,8 @@ async def _reserve_media_budget(database: D1Database, kind: str, cap: int) -> bo
             WHERE media_generation_daily_budget.{column} < ?""",
         (day, 1 if kind == "image" else 0, 1 if kind == "video" else 0, now, cap),
     )
-    row = await database.fetch_one(
-        f"SELECT {column} AS used FROM media_generation_daily_budget WHERE budget_day = ?",
-        (day,),
-    )
-    return row is not None and int(row.get("used", 0)) > 0
+    meta = result.get("meta", {}) if isinstance(result, dict) else {}
+    return int(meta.get("changes", 0)) == 1
 
 
 @app.post("/v1/creator/device-token")
