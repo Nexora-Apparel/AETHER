@@ -1870,6 +1870,7 @@
       catch (error) { toast(error.message); return; }
       uploadButton.disabled = true;
       for (const file of selected) {
+        let resumeKey = "";
         if (file.size > 1024 * 1024 * 1024) {
           toast(file.name + " exceeds the 1 GiB per-file limit.");
           continue;
@@ -1883,13 +1884,17 @@
               body: file
             });
           } else {
-            const resumeKey = "aether-storage-upload:" + file.name + ":" + file.size + ":" + file.lastModified;
+            resumeKey = "aether-storage-upload:" + file.name + ":" + file.size + ":" + file.lastModified;
             let uploadId = "";
             try { uploadId = localStorage.getItem(resumeKey) || ""; } catch {}
             let session = null;
             if (uploadId) {
               try { session = await api("/v1/storage/uploads/" + encodeURIComponent(uploadId)); }
-              catch { try { localStorage.removeItem(resumeKey); } catch {} uploadId = ""; }
+              catch (error) {
+                if (![404, 410].includes(Number(error.status))) throw error;
+                try { localStorage.removeItem(resumeKey); } catch {}
+                uploadId = "";
+              }
             }
             if (!uploadId || !session) {
               uploadButton.textContent = "Starting " + file.name + "…";
@@ -1921,6 +1926,9 @@
           }
           toast(file.name + " uploaded to private cloud storage.");
         } catch (error) {
+          if (Number(error.status) === 410 && resumeKey) {
+            try { localStorage.removeItem(resumeKey); } catch {}
+          }
           toast(file.name + ": " + (error.message || "upload failed") + " Resume by selecting the same file again.");
         }
       }
