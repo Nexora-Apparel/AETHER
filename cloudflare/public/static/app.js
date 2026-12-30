@@ -1678,7 +1678,7 @@
       list.append(empty);
     }
     if (!offlineOnly) {
-      files.forEach(file => {
+      for (const file of files) {
         const row = document.createElement("div");
         row.className = "storage-file-row";
         const title = document.createElement("strong");
@@ -1748,7 +1748,7 @@
         actions.append(play, offline, remove);
         row.append(title, meta, actions);
         list.append(row);
-      });
+      }
     }
 
     const offlineHeading = document.createElement("strong");
