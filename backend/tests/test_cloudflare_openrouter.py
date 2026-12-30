@@ -200,7 +200,7 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         result = await provider.generate("a blue mountain")
         self.assertEqual(result, (b"image-bytes", "image/png"))
         url, headers, _ = transport.calls[0]
-        self.assertTrue(url.startswith(PollinationsImageProvider.endpoint))
+        self.assertTrue(url.startswith("https://gen.pollinations.ai/image/"))
         self.assertEqual(headers["Authorization"], "Bearer user-authorized-secret")
         self.assertEqual(headers["Accept"], "image/*")
 
