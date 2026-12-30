@@ -1078,6 +1078,12 @@ class SelfImprovementEngine:
                 raise RuntimeError("self_improvement_source_not_found")
             return await workspace.read_repo_file(path, ref=base_sha, max_chars=limit)
         source = await read_pinned(target, 180000)
+        if progress:
+            await progress("action", "📂 Reading cloudflare/src/self_improvement.py")
+        engine_context = await read_pinned("cloudflare/src/self_improvement.py", 60000)
+        if progress:
+            await progress("action", "📂 Reading WISHLIST.md")
+        wishlist_context = await read_pinned("WISHLIST.md", 14000, optional=True)
         test_source = await read_pinned(test_path, 30000, optional=True)
         if progress:
             await progress("action", "🧠 Preparing a bounded code patch with Qwen 2.5 Coder")
@@ -1098,6 +1104,8 @@ class SelfImprovementEngine:
                 {"role":"user","content":json.dumps({
                     "repository":REPOSITORY,"base_commit":base_sha,"request":request,
                     "source_path":target,"source":source,
+                    "self_improvement_engine_context":engine_context,
+                    "owner_wishlist_context":wishlist_context,
                     "regression_test_path":test_path,"existing_test_source":test_source,
                 },ensure_ascii=False)},
             ], [], max_tokens=6000, temperature=0.1,
