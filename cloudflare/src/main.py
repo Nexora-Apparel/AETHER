@@ -348,6 +348,8 @@ class ApproveDeployRequest(BaseModel):
 # Private creator storage limits deliberately leave headroom below the R2 free allowance.
 _CREATOR_STORAGE_QUOTA_BYTES = 8 * 1024 * 1024 * 1024
 _CREATOR_STORAGE_FILE_LIMIT_BYTES = 20 * 1024 * 1024
+_CREATOR_CLASS_A_MONTHLY_CAP = 900_000
+_CREATOR_CLASS_B_MONTHLY_CAP = 9_000_000
 _CREATOR_INLINE_TYPES = {
     "image/jpeg", "image/png", "image/gif", "image/webp",
     "video/mp4", "video/webm", "video/quicktime",
@@ -375,14 +377,41 @@ def _creator_storage_filename(value: str | None) -> str:
 
 async def _reserve_creator_storage(database: D1Database, owner_id: str, size_bytes: int) -> bool:
     now = datetime.now(timezone.utc).isoformat()
+    month = now[:7]
     result = await database.execute(
-        """INSERT INTO creator_storage_usage(owner_id, used_bytes, updated_at)
-           VALUES (?, ?, ?)
+        """INSERT INTO creator_storage_usage
+             (owner_id, used_bytes, updated_at, budget_month, class_a_operations, class_b_operations)
+           VALUES (?, ?, ?, ?, 1, 0)
            ON CONFLICT(owner_id) DO UPDATE SET
              used_bytes = creator_storage_usage.used_bytes + excluded.used_bytes,
+             budget_month = excluded.budget_month,
+             class_a_operations = CASE
+               WHEN creator_storage_usage.budget_month = excluded.budget_month
+               THEN creator_storage_usage.class_a_operations + 1 ELSE 1 END,
+             class_b_operations = CASE
+               WHEN creator_storage_usage.budget_month = excluded.budget_month
+               THEN creator_storage_usage.class_b_operations ELSE 0 END,
              updated_at = excluded.updated_at
-           WHERE creator_storage_usage.used_bytes + excluded.used_bytes <= ?""",
-        (owner_id, size_bytes, now, _CREATOR_STORAGE_QUOTA_BYTES),
+           WHERE creator_storage_usage.used_bytes + excluded.used_bytes <= ?
+             AND (CASE WHEN creator_storage_usage.budget_month = excluded.budget_month
+                       THEN creator_storage_usage.class_a_operations ELSE 0 END) < ?""",
+        (owner_id, size_bytes, now, month, _CREATOR_STORAGE_QUOTA_BYTES, _CREATOR_CLASS_A_MONTHLY_CAP),
+    )
+    meta = result.get("meta", {}) if isinstance(result, dict) else {}
+    return int(meta.get("changes", 0)) == 1
+
+
+async def _reserve_creator_storage_read(database: D1Database, owner_id: str) -> bool:
+    now = datetime.now(timezone.utc).isoformat()
+    month = now[:7]
+    result = await database.execute(
+        """UPDATE creator_storage_usage
+           SET class_a_operations = CASE WHEN budget_month = ? THEN class_a_operations ELSE 0 END,
+               class_b_operations = CASE WHEN budget_month = ? THEN class_b_operations + 1 ELSE 1 END,
+               budget_month = ?, updated_at = ?
+           WHERE owner_id = ?
+             AND (CASE WHEN budget_month = ? THEN class_b_operations ELSE 0 END) < ?""",
+        (month, month, month, now, owner_id, month, _CREATOR_CLASS_B_MONTHLY_CAP),
     )
     meta = result.get("meta", {}) if isinstance(result, dict) else {}
     return int(meta.get("changes", 0)) == 1
@@ -472,14 +501,19 @@ async def list_creator_files(
             (owner.owner_id,),
         )
         usage = await database.fetch_one(
-            "SELECT used_bytes FROM creator_storage_usage WHERE owner_id = ?",
+            "SELECT used_bytes,budget_month,class_a_operations,class_b_operations FROM creator_storage_usage WHERE owner_id = ?",
             (owner.owner_id,),
         )
         used_bytes = max(0, int(usage.get("used_bytes", 0))) if usage else 0
         return {"ok": True, "files": rows, "usage": {"used_bytes": used_bytes,
                 "quota_bytes": _CREATOR_STORAGE_QUOTA_BYTES,
                 "remaining_bytes": max(0, _CREATOR_STORAGE_QUOTA_BYTES - used_bytes),
-                "max_file_bytes": _CREATOR_STORAGE_FILE_LIMIT_BYTES}}
+                "max_file_bytes": _CREATOR_STORAGE_FILE_LIMIT_BYTES,
+                "budget_month": usage.get("budget_month") if usage else None,
+                "class_a_operations": int(usage.get("class_a_operations", 0)) if usage else 0,
+                "class_a_limit": _CREATOR_CLASS_A_MONTHLY_CAP,
+                "class_b_operations": int(usage.get("class_b_operations", 0)) if usage else 0,
+                "class_b_limit": _CREATOR_CLASS_B_MONTHLY_CAP}}
     except Exception:
         raise HTTPException(status_code=503, detail="Your private file list is temporarily unavailable") from None
 
@@ -528,6 +562,8 @@ async def download_creator_file(
                 range_length = min(suffix, size_bytes)
                 range_start = size_bytes - range_length
             partial = True
+        if not await _reserve_creator_storage_read(database, owner.owner_id):
+            raise HTTPException(status_code=429, detail="The monthly private-storage read allowance is used")
         bucket = _creator_storage_bucket()
         stored = await bucket.get(row["object_key"], {"range": {"offset": range_start, "length": range_length}} if partial else {})
         if stored is None or getattr(stored, "body", None) is None:
@@ -599,13 +635,18 @@ async def creator_storage_usage(
     owner = await _verified_owner(cf_access_jwt_assertion)
     try:
         row = await D1Database(env.AETHER_DB).fetch_one(
-            "SELECT used_bytes FROM creator_storage_usage WHERE owner_id = ?",
+            "SELECT used_bytes,budget_month,class_a_operations,class_b_operations FROM creator_storage_usage WHERE owner_id = ?",
             (owner.owner_id,),
         )
         used = max(0, int(row.get("used_bytes", 0))) if row else 0
         return {"ok": True, "used_bytes": used, "quota_bytes": _CREATOR_STORAGE_QUOTA_BYTES,
                 "remaining_bytes": max(0, _CREATOR_STORAGE_QUOTA_BYTES - used),
-                "max_file_bytes": _CREATOR_STORAGE_FILE_LIMIT_BYTES}
+                "max_file_bytes": _CREATOR_STORAGE_FILE_LIMIT_BYTES,
+                "budget_month": row.get("budget_month") if row else None,
+                "class_a_operations": int(row.get("class_a_operations", 0)) if row else 0,
+                "class_a_limit": _CREATOR_CLASS_A_MONTHLY_CAP,
+                "class_b_operations": int(row.get("class_b_operations", 0)) if row else 0,
+                "class_b_limit": _CREATOR_CLASS_B_MONTHLY_CAP}
     except Exception:
         raise HTTPException(status_code=503, detail="Storage usage is temporarily unavailable") from None
 
