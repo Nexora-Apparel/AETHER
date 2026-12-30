@@ -118,6 +118,15 @@ class FetchTransport:
             payload = {}
         return int(response.status), _native(payload)
 
+    async def get_bytes(self, url: str, headers: dict[str, str]) -> tuple[int, bytes, str]:
+        from js import Object, Uint8Array, fetch
+        from pyodide.ffi import to_js
+        options = to_js({"method": "GET", "headers": headers}, dict_converter=Object.fromEntries)
+        response = await fetch(url, options)
+        buffer = await response.arrayBuffer()
+        raw = _native(Uint8Array.new(buffer))
+        return int(response.status), bytes(raw), str(response.headers.get("content-type") or "image/jpeg")
+
 
 class OpenRouterLiveProvider:
     """Try pinned free models in order, then return control for CF fallback."""
@@ -367,3 +376,34 @@ class PollinationsLiveProvider:
         if status < 200 or status >= 300 or not isinstance(choices, list) or not choices:
             return None
         return ProviderResult(payload=payload, model=str(payload.get("model") or "openai"), provider="pollinations")
+
+
+class PollinationsImageProvider:
+    """Server-side authenticated image generation; API credentials never reach the browser."""
+
+    endpoint = "https://image.pollinations.ai/prompt/"
+
+    def __init__(self, api_key: str, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("Pollinations secret key is required")
+        self._key = api_key.strip()
+        self._transport = transport or FetchTransport()
+        self._diagnostic = diagnostic or emit_provider_diagnostic
+
+    async def generate(self, prompt: str, *, width: int = 1024, height: int = 1024) -> tuple[bytes, str] | None:
+        from urllib.parse import quote
+        url = self.endpoint + quote(str(prompt).strip(), safe="") + f"?width={width}&height={height}&model=flux&nologo=true"
+        try:
+            status, content, content_type = await self._transport.get_bytes(
+                url, {"Authorization": f"Bearer {self._key}", "Accept": "image/*"}
+            )
+        except Exception:
+            self._diagnostic("pollinations", "transport", "network_error")
+            return None
+        if status < 200 or status >= 300:
+            self._diagnostic("pollinations", "response", "http_5xx" if status >= 500 else "http_4xx")
+            return None
+        if not content or not content_type.lower().startswith("image/"):
+            self._diagnostic("pollinations", "response", "invalid_response")
+            return None
+        return content, content_type.split(";", 1)[0]
