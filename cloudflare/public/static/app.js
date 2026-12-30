@@ -1492,6 +1492,155 @@
       content.append(testVoice);
       return;
     }
+    if (section === "goals") {
+      async function renderWorkspace(activeTab) {
+        content.replaceChildren();
+        const tabs = document.createElement("div");
+        tabs.className = "plugin-tabs";
+        const panel = document.createElement("div");
+        panel.className = "workspace-list";
+        for (const [key, label] of [["projects", "My Apps & Projects"], ["goals", "Goals"]]) {
+          const tab = document.createElement("button");
+          tab.type = "button";
+          tab.className = "plugin-tab" + (activeTab === key ? " active" : "");
+          tab.textContent = label;
+          tab.addEventListener("click", () => renderWorkspace(key));
+          tabs.append(tab);
+        }
+        content.append(tabs, panel);
+        panel.textContent = "Loading workspace…";
+        try {
+          if (activeTab === "projects") {
+            const data = await api("/v1/projects");
+            const items = Array.isArray(data.items) ? data.items : [];
+            const form = document.createElement("form");
+            form.className = "project-create-form";
+            const titleInput = document.createElement("input");
+            titleInput.required = true;
+            titleInput.maxLength = 120;
+            titleInput.placeholder = "App or project name";
+            titleInput.setAttribute("aria-label", "App or project name");
+            const descriptionInput = document.createElement("textarea");
+            descriptionInput.maxLength = 3000;
+            descriptionInput.rows = 3;
+            descriptionInput.placeholder = "What are you building? Add the purpose, features or next milestone.";
+            descriptionInput.setAttribute("aria-label", "Project description");
+            const create = document.createElement("button");
+            create.type = "submit";
+            create.className = "section-primary-button";
+            create.textContent = "＋ Add project";
+            form.append(titleInput, descriptionInput, create);
+            form.addEventListener("submit", async event => {
+              event.preventDefault();
+              create.disabled = true;
+              try {
+                await api("/v1/projects", { method: "POST", body: JSON.stringify({ title: titleInput.value, description: descriptionInput.value }) });
+                toast("Project saved to your AETHER workspace.");
+                await renderWorkspace("projects");
+              } catch (error) {
+                toast(error.message || "Project could not be saved.");
+                create.disabled = false;
+              }
+            });
+            panel.append(form);
+            if (!items.length) {
+              const empty = document.createElement("p");
+              empty.className = "workspace-empty";
+              empty.textContent = "Your app workspace is empty. Add your first app idea or active project above.";
+              panel.append(empty);
+              return;
+            }
+            items.forEach(item => {
+              const card = document.createElement("article");
+              card.className = "project-card";
+              const title = document.createElement("strong");
+              title.textContent = item.title;
+              const description = document.createElement("p");
+              description.textContent = item.description || "No project description yet.";
+              const controls = document.createElement("div");
+              controls.className = "project-card-controls";
+              const status = document.createElement("select");
+              status.setAttribute("aria-label", "Project status");
+              [["planning","Planning"],["building","Building"],["paused","Paused"],["launched","Launched"],["archived","Archived"]].forEach(([value,label]) => {
+                const option = document.createElement("option");
+                option.value = value; option.textContent = label; status.append(option);
+              });
+              status.value = item.status || "planning";
+              status.addEventListener("change", async () => {
+                status.disabled = true;
+                try {
+                  await api("/v1/projects/" + encodeURIComponent(item.project_id), { method: "PUT", body: JSON.stringify({ title: item.title, description: item.description || "", status: status.value, expected_version: item.version }) });
+                  toast("Project status updated.");
+                  await renderWorkspace("projects");
+                } catch (error) {
+                  toast(error.message || "Project update failed.");
+                  await renderWorkspace("projects");
+                }
+              });
+              const edit = document.createElement("button");
+              edit.type = "button"; edit.className = "workspace-text-button"; edit.textContent = "Edit";
+              edit.addEventListener("click", async () => {
+                const nextTitle = window.prompt("Project name", item.title);
+                if (nextTitle === null) return;
+                const nextDescription = window.prompt("Project description", item.description || "");
+                if (nextDescription === null) return;
+                try {
+                  await api("/v1/projects/" + encodeURIComponent(item.project_id), { method: "PUT", body: JSON.stringify({ title: nextTitle, description: nextDescription, status: status.value, expected_version: item.version }) });
+                  toast("Project updated.");
+                  await renderWorkspace("projects");
+                } catch (error) { toast(error.message || "Project update failed."); }
+              });
+              const remove = document.createElement("button");
+              remove.type = "button"; remove.className = "workspace-text-button danger"; remove.textContent = "Delete";
+              remove.addEventListener("click", async () => {
+                if (!window.confirm("Delete " + item.title + " from your workspace?")) return;
+                try {
+                  await api("/v1/projects/" + encodeURIComponent(item.project_id), { method: "DELETE" });
+                  toast("Project deleted.");
+                  await renderWorkspace("projects");
+                } catch (error) { toast(error.message || "Project could not be deleted."); }
+              });
+              controls.append(status, edit, remove);
+              card.append(title, description, controls);
+              panel.append(card);
+            });
+            return;
+          }
+          const data = await api("/v1/goals");
+          const items = Array.isArray(data.items) ? data.items : [];
+          if (!items.length) { panel.textContent = "No goals are available."; return; }
+          items.forEach(item => {
+            const card = document.createElement("article");
+            card.className = "project-card";
+            const title = document.createElement("strong"); title.textContent = item.title || item.goal_id;
+            const description = document.createElement("p"); description.textContent = item.description || "";
+            const status = document.createElement("select");
+            status.setAttribute("aria-label", "Goal status");
+            [["active","Active"],["paused","Paused"],["completed","Completed"]].forEach(([value,label]) => {
+              const option = document.createElement("option"); option.value = value; option.textContent = label; status.append(option);
+            });
+            status.value = item.status || "active";
+            status.addEventListener("change", async () => {
+              status.disabled = true;
+              try {
+                await api("/v1/goals/" + encodeURIComponent(item.goal_id) + "/status", { method: "POST", body: JSON.stringify({ status: status.value, expected_version: item.version }) });
+                toast("Goal status updated.");
+                await renderWorkspace("goals");
+              } catch (error) {
+                toast(error.message || "Goal update failed.");
+                await renderWorkspace("goals");
+              }
+            });
+            card.append(title, description, status);
+            panel.append(card);
+          });
+        } catch (error) {
+          panel.textContent = error.message || "The workspace could not be loaded.";
+        }
+      }
+      await renderWorkspace("projects");
+      return;
+    }
     if (section === "plugins") {
       async function renderPlugins(activeTab) {
         content.replaceChildren();
