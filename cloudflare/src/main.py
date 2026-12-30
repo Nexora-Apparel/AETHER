@@ -1778,7 +1778,7 @@ async def chat(
             context.append({"role": "system", "content": inspection_context})
         research_result = None
         if payload.research_enabled or re.search(
-            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online)\b",
+            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online|best[- ]selling|trending|current trends|latest|today|this week|recent|live web|market research|current price|price comparison)\b",
             payload.message or "", re.IGNORECASE,
         ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\b", payload.message or "", re.IGNORECASE)):
             research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
