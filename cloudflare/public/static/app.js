@@ -981,11 +981,11 @@
 
   function parseMediaRequest(message) {
     const text = String(message || "").trim();
-    const image = text.match(/^(?:please\\s+)?(?:create|generate|draw|make)(?:\\s+me)?\\s+(?:an?\\s+)?(?:image|picture|illustration|drawing)\\b[\\s:,-]*(.*)$/i);
-    if (image) return { kind: "image", prompt: image[1].replace(/^of\\s+/i, "").trim() };
-    const video = text.match(/^(?:please\\s+)?(?:create|generate|make)(?:\\s+me)?\\s+(?:an?\\s+)?video\\b[\\s:,-]*(.*)$/i);
-    if (video) return { kind: "video", prompt: video[1].replace(/^of\\s+/i, "").trim() };
-    const draw = text.match(/^draw\\s+(.+)$/i);
+    const image = text.match(/^(?:please\s+)?(?:create|generate|draw|make)(?:\s+me)?\s+(?:an?\s+)?(?:image|picture|illustration|drawing)\b[\s:,-]*(.*)$/i);
+    if (image) return { kind: "image", prompt: image[1].replace(/^of\s+/i, "").trim() };
+    const video = text.match(/^(?:please\s+)?(?:create|generate|make)(?:\s+me)?\s+(?:an?\s+)?video\b[\s:,-]*(.*)$/i);
+    if (video) return { kind: "video", prompt: video[1].replace(/^of\s+/i, "").trim() };
+    const draw = text.match(/^draw\s+(.+)$/i);
     if (draw) return { kind: "image", prompt: draw[1].trim() };
     return null;
   }
@@ -1137,8 +1137,12 @@
           } else {
             answer = "The free experimental video endpoint is unavailable right now. I’m preparing a four-frame storyboard instead.";
             updateThinking(pending, 3);
-            const frames = await generateStoryboard(mediaRequest.prompt);
-            renderStoryboardCard(pending.article, frames, mediaRequest.prompt);
+            try {
+              const frames = await generateStoryboard(mediaRequest.prompt);
+              renderStoryboardCard(pending.article, frames, mediaRequest.prompt);
+            } catch {
+              answer = "The free video endpoint is unavailable, and the free image allowance is currently exhausted. No paid service was used. Try again after the free allowance resets.";
+            }
           }
         }
       } else if (activeModelDriver === "puter") {
