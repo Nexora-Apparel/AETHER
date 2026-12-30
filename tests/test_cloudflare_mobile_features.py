@@ -297,3 +297,71 @@ class AndroidScrollingRegressionTests(unittest.TestCase):
         packaged = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
         self.assertIn('const CACHE_NAME = "aether-shell-v9"', cloudflare)
         self.assertEqual(cloudflare, packaged)
+
+
+class CreatorStorageMultipartMigrationTests(unittest.TestCase):
+    def test_migration_creates_owner_scoped_resumable_upload_tables(self):
+        connection = sqlite3.connect(":memory:")
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("CREATE TABLE access_identities (owner_id TEXT PRIMARY KEY, email TEXT NOT NULL)")
+        connection.execute("CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+        migrations = ROOT / "cloudflare" / "migrations"
+        for name in (
+            "0016_private_creator_storage.sql",
+            "0017_creator_storage_operation_budgets.sql",
+            "0018_creator_storage_multipart_uploads.sql",
+        ):
+            connection.executescript((migrations / name).read_text(encoding="utf-8"))
+        tables = {
+            row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        self.assertTrue({
+            "creator_storage_uploads", "creator_storage_upload_parts",
+            "creator_storage_files", "creator_storage_usage",
+        }.issubset(tables))
+        upload_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(creator_storage_uploads)")
+        }
+        self.assertTrue({
+            "owner_id", "file_id", "object_key", "r2_upload_id",
+            "total_size_bytes", "part_size_bytes", "expected_parts",
+            "reserved_class_a", "expires_at",
+        }.issubset(upload_columns))
+        part_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(creator_storage_upload_parts)")
+        }
+        self.assertTrue({"upload_id", "part_number", "etag", "size_bytes"}.issubset(part_columns))
+        versions = {
+            row[0] for row in connection.execute("SELECT version FROM schema_migrations")
+        }
+        self.assertIn("0018_creator_storage_multipart_uploads", versions)
+        connection.close()
+
+
+class CreatorStorageMultipartContractTests(unittest.TestCase):
+    def test_multipart_routes_are_owner_scoped_and_use_r2_native_api(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        for required in (
+            '"/v1/storage/uploads"',
+            '"/v1/storage/uploads/{upload_id}"',
+            '"/v1/storage/uploads/{upload_id}/parts/{part_number}"',
+            '"/v1/storage/uploads/{upload_id}/complete"',
+            '"/v1/storage/uploads/{upload_id}"',
+            "createMultipartUpload",
+            "resumeMultipartUpload",
+            "uploadPart",
+            ".complete(uploaded_parts)",
+            ".abort()",
+            "owner.owner_id",
+            "_CREATOR_STORAGE_MULTIPART_MAX_BYTES = 1024 * 1024 * 1024",
+            "_CREATOR_STORAGE_PART_BYTES = 8 * 1024 * 1024",
+        ):
+            self.assertIn(required, source)
+
+    def test_reservation_supports_multiple_class_a_operations(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        self.assertIn("operation_count: int = 1", source)
+        self.assertIn("class_a_operations + excluded.class_a_operations", source)
+        self.assertIn("<= ?", source)
