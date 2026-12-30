@@ -27,6 +27,7 @@ from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request)
+from improvement_runner import execute_improvement_cycle
 
 app = FastAPI(
     title="AETHER",
@@ -170,6 +171,35 @@ async def current_owner(cf_access_jwt_assertion: str | None = Header(
         "created_at": owner.created_at,
         "last_seen_at": owner.last_seen_at,
     }
+
+
+@app.post("/v1/self-improvement/run")
+async def trigger_self_improvement(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    """Run one owner-authorized improvement cycle immediately, within the daily budget."""
+    await _verified_owner(cf_access_jwt_assertion)
+    database = D1Database(env.AETHER_DB)
+    improvements = D1ImprovementRepository(database)
+    try:
+        if not await improvements.migration_ready():
+            raise HTTPException(status_code=503, detail="Self-improvement storage schema is not ready")
+        github_token = read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
+        ai_binding = getattr(env, "AI", None)
+        if not github_token or ai_binding is None:
+            raise HTTPException(status_code=503, detail="Self-improvement runtime bindings are unavailable")
+        result = await execute_improvement_cycle(
+            improvements, ai_binding, github_token, trigger="manual"
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Self-improvement could not be started") from None
+    if not result.get("started"):
+        raise HTTPException(status_code=409, detail="Daily budget is used or another improvement cycle is running")
+    if result.get("status") == "failed":
+        raise HTTPException(status_code=502, detail="The improvement cycle failed; its safe diagnostic is stored")
+    return result
 
 
 class TaskCreateRequest(BaseModel):
@@ -1519,89 +1549,12 @@ class Default(WorkerEntrypoint):
                 print("AETHER improvement scheduler deferred: AETHER-Cloudflare-GitHub is not bound")
                 return
 
-            stage = "github_credential_verification"
-            workspace = GitHubWorkspace(github_token)
-            try:
-                await workspace.verify_credentials()
-            except Exception as exc:
-                safe_error = str(exc)
-                if isinstance(github_token, str) and github_token:
-                    safe_error = safe_error.replace(github_token, "[redacted-token]")
-                safe_error = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", safe_error)
-                safe_error = re.sub(r"(?i)gh[pousr]_[A-Za-z0-9_]+", "[redacted-token]", safe_error)
-                safe_error = re.sub(r"[\r\n\t]+", " ", safe_error).strip()[:180]
-                await improvements.audit(
-                    None, "github_credential", "failed",
-                    "Dedicated credential verification failed: " + safe_error
-                )
-                print("AETHER GitHub credential verification failed:", safe_error)
-                return
-            await improvements.audit(
-                None, "github_credential", "verified",
-                "Dedicated GitHub credential authenticated with repository push access."
+            stage = "improvement_cycle"
+            ai_binding = getattr(env, "AI", None)
+            outcome = await execute_improvement_cycle(
+                improvements, ai_binding, github_token, trigger="cron"
             )
-            print("AETHER GitHub credential verified: authenticated; repository push access confirmed")
-
-            stage = "cycle_reservation"
-            run_id = await engine.begin_cycle(github_token)
-            if not run_id:
-                print("AETHER improvement scheduler deferred: daily cycle already reserved")
-                return
-
-            cycle_stage = "ai_binding"
-            try:
-                ai_binding = getattr(env, "AI", None)
-                if ai_binding is None:
-                    await improvements.record_run(
-                        run_id, "skipped", "cron", "Workers AI binding unavailable",
-                        error_code="ai_binding_unavailable"
-                    )
-                    return
-                cycle_stage = "github_ci_read"
-                ci_feedback = await workspace.collect_ci_observations(improvements)
-                await improvements.audit(
-                    run_id, "ci_feedback", "completed",
-                    f"Observed {ci_feedback['observed']} completed candidate CI runs; skipped {ci_feedback['skipped']} pending or previously recorded runs."
-                )
-                cycle_stage = "performance_evaluation"
-                evaluation = await engine.evaluate()
-                evaluation["ci_feedback"] = ci_feedback
-                cycle_stage = "research_and_proposal"
-                proposal = await engine.research_and_propose(
-                    ai_binding, github_token, evaluation
-                )
-                summary = (
-                    f"30-day performance score {evaluation['score']:.4f}; "
-                    + ("opened PR #" + str(proposal["number"]) if proposal.get("changed")
-                       else "no safe code change identified")
-                )
-                await improvements.record_run(
-                    run_id, "completed", "cron", summary, evaluation["score"],
-                    branch=proposal.get("branch"), pr_number=proposal.get("number")
-                )
-                await improvements.audit(
-                    run_id, "github_pr" if proposal.get("changed") else "research",
-                    "opened" if proposal.get("changed") else "no_change",
-                    str(proposal.get("rationale", "Research and evaluation completed"))[:500]
-                )
-                print("AETHER improvement cycle completed; release remains owner-controlled")
-            except Exception as exc:
-                # Persist stage-specific, bounded diagnostics without credentials or bodies.
-                error_type = type(exc).__name__.lower()[:32]
-                safe_reason = str(exc or "no exception detail")
-                if github_token:
-                    safe_reason = safe_reason.replace(github_token, "[redacted]")
-                safe_reason = re.sub(r"(?i)bearer\s+\S+", "Bearer [redacted]", safe_reason)
-                safe_reason = re.sub(r"(?i)(?:gh[pousr]_|sk-|or-v1-)[A-Za-z0-9_\-]+", "[redacted]", safe_reason)
-                safe_reason = re.sub(r"[\r\n\t]+", " ", safe_reason).strip()[:360]
-                failure_code = "cycle_" + cycle_stage[:32] + "_" + error_type
-                failure_detail = f"stage={cycle_stage}; type={error_type}; reason={safe_reason or 'unavailable'}"
-                try:
-                    await improvements.audit(run_id, "cycle_failure", "failed", failure_detail)
-                    await improvements.record_run(run_id, "failed", "cron", failure_detail,
-                                                   error_code=failure_code[:96])
-                except Exception as record_exc:
-                    print("AETHER improvement failure record could not be saved:", type(record_exc).__name__)
-                print(f"AETHER improvement cycle failed safely: {failure_detail}")
+            print("AETHER scheduled improvement outcome:", outcome.get("status", "not_started"))
+            return
         except Exception as exc:
             print(f"AETHER scheduled worker failed safely at {stage}: {type(exc).__name__}")
