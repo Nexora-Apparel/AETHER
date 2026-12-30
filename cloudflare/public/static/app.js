@@ -1400,6 +1400,10 @@
     closeDrawer();
   }
 
+  // Android may restore a standalone PWA from BFCache with a section still open.
+  // Always resume at the clean chat composer after a page restoration.
+  window.addEventListener("pageshow", resetInitialView);
+
   async function openMemorySettings() {
     setActiveView("memory");
     const dialog = $("#memory-dialog");

@@ -333,14 +333,14 @@ class NVIDIANIMProvider:
 
 
 class PollinationsLiveProvider:
-    """Optional user-authorized fallback; requires a secret key and provider budget."""
+    """Use the secret-key API when configured; otherwise try the legacy anonymous route."""
 
-    endpoint = "https://gen.pollinations.ai/v1/chat/completions"
+    authenticated_endpoint = "https://gen.pollinations.ai/v1/chat/completions"
+    # Legacy public text route is retained only as a best-effort, keyless fallback.
+    anonymous_endpoint = "https://text.pollinations.ai/openai"
 
-    def __init__(self, api_key: str, *, transport: Any | None = None) -> None:
-        if not isinstance(api_key, str) or not api_key.strip():
-            raise ValueError("Pollinations secret key is required")
-        self._key = api_key.strip()
+    def __init__(self, api_key: str | None = None, *, transport: Any | None = None) -> None:
+        self._key = api_key.strip() if isinstance(api_key, str) else ""
         self._transport = transport or FetchTransport()
 
     async def complete(
@@ -358,24 +358,21 @@ class PollinationsLiveProvider:
             body["tools"] = tools
             body["tool_choice"] = "auto"
             body["parallel_tool_calls"] = False
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self._key:
+            headers["Authorization"] = f"Bearer {self._key}"
+            headers["HTTP-Referer"] = "https://workers.dev"
+            headers["X-Title"] = "AETHER"
+        endpoint = self.authenticated_endpoint if self._key else self.anonymous_endpoint
         try:
-            status, payload = await self._transport.post_json(
-                self.endpoint,
-                {
-                    "Authorization": f"Bearer {self._key}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "HTTP-Referer": "https://workers.dev",
-                    "X-Title": "AETHER",
-                },
-                body,
-            )
+            status, payload = await self._transport.post_json(endpoint, headers, body)
         except Exception:
             return None
         choices = payload.get("choices")
         if status < 200 or status >= 300 or not isinstance(choices, list) or not choices:
             return None
-        return ProviderResult(payload=payload, model=str(payload.get("model") or "openai"), provider="pollinations")
+        provider = "pollinations" if self._key else "pollinations-anonymous"
+        return ProviderResult(payload=payload, model=str(payload.get("model") or "openai"), provider=provider)
 
 
 class PollinationsImageProvider:
