@@ -224,7 +224,7 @@ class KiloAnonymousFreeProviderTests(unittest.IsolatedAsyncioTestCase):
         )
         result = await provider.complete([{"role": "user", "content": "private prompt"}], [])
         self.assertIsNone(result)
-        self.assertEqual(events, [("kilo", "transport", "network_error")])
+        self.assertEqual(events, [\n            ("kilo", "transport", "network_error"),\n            ("kilo", "transport", "network_error"),\n        ])\n        self.assertEqual(len(transport.calls), 2)
         self.assertNotIn("private", repr(events))
 
 
