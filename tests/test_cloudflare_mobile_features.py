@@ -117,6 +117,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('X-File-Name', self.client)
         self.assertIn('aether-storage-wifi-only', self.client)
         self.assertIn('navigator.connection', self.client)
+        self.assertIn('assertCreatorStorageWifi(wifiOnly, confirmWifi, "cloud download")', self.client)
         self.assertIn('Save offline', self.client)
         self.assertIn('Open offline', self.client)
         self.assertIn('offline-media:', self.client)
