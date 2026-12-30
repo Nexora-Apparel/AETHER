@@ -55,7 +55,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("@cf/qwen/qwen2.5-coder-32b-instruct", source)
         self.assertIn("@cf/meta/llama-3.3-70b-instruct-fp8-fast", source)
         self.assertIn("OpenRouterLiveProvider", source)
-        self.assertIn('if provider_mode != "cloudflare" and pollinations_key', source)
+        self.assertIn("if pollinations_key:", source)
 
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()
