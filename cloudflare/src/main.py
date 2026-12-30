@@ -363,7 +363,7 @@ def _creator_storage_bucket():
 
 
 def _creator_storage_filename(value: str | None) -> str:
-    name = str(value or "file").replace("/", "_").replace("\\\\", "_")
+    name = str(value or "file").replace("/", "_").replace("\\", "_")
     name = re.sub(r"[^A-Za-z0-9._ ()-]", "_", name).strip(" .")[:120]
     return name or "file"
 
@@ -503,7 +503,7 @@ async def download_creator_file(
         range_length = size_bytes
         partial = False
         if range_header:
-            match = re.fullmatch(r"bytes=(\\d*)-(\\d*)", range_header.strip())
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
             if not match:
                 raise HTTPException(status_code=416, detail="Only one valid byte range is supported")
             first, last = match.groups()
