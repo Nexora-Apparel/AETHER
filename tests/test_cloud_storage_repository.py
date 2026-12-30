@@ -74,6 +74,7 @@ class CloudStorageRepositoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await self.repo.get_file("f1", "owner1"))
         self.assertIsNone(await self.repo.get_file("f1", "someone-else"))
         self.assertEqual(len(await self.repo.list_files("owner1")), 1)
+        self.assertTrue(await self.repo.delete_file("f1", "owner1"))
         self.assertTrue(await self.repo.create_upload(
             upload_id="u2", file_id="f2", owner_id="owner1", object_key="owners/owner1/f2",
             file_name="other.mp4", content_type="video/mp4", size_bytes=1,
