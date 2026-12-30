@@ -424,10 +424,10 @@ class D1ImprovementRepository:
                     "runs_today": 0, "budget_day": None}
         return {
             "enabled": bool(row.get("enabled")),
-            "next_run_at": str(row.get("next_run_at", ""))[:40] or None,
-            "last_run_at": str(row.get("last_run_at", ""))[:40] or None,
+            "next_run_at": (str(row["next_run_at"])[:40] if row.get("next_run_at") else None),
+            "last_run_at": (str(row["last_run_at"])[:40] if row.get("last_run_at") else None),
             "runs_today": max(0, min(int(row.get("runs_today", 0)), MAX_DAILY_CYCLES)),
-            "budget_day": str(row.get("budget_day", ""))[:10] or None,
+            "budget_day": (str(row["budget_day"])[:10] if row.get("budget_day") else None),
         }
 
     async def recent_lessons(self, limit: int = 12) -> list[dict[str, Any]]:
