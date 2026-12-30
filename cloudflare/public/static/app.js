@@ -95,7 +95,41 @@
     return data;
   }
 
-  function displayName(email) {
+  function appendThinkingEvent(pending, event) {
+    const thinking = pending && pending.thinking;
+    if (!thinking || !event) return;
+    const item = document.createElement("li"); item.className = "thinking-step active";
+    const icon = document.createElement("span"); icon.className = "thinking-step-icon"; icon.setAttribute("aria-hidden", "true"); icon.textContent = event.type === "action" ? "↗" : "•";
+    const label = document.createElement("span"); label.className = "thinking-step-label"; label.textContent = String(event.message || "").slice(0, 600);
+    item.append(icon, label);
+    thinking.list.querySelectorAll(".thinking-step.active").forEach(previous => { previous.classList.remove("active"); previous.classList.add("complete"); previous.removeAttribute("aria-current"); });
+    item.setAttribute("aria-current", "step"); thinking.list.append(item);
+    const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000)); thinking.elapsed.textContent = "Thinking for " + seconds + "s";
+    if (!thinking.timer) thinking.timer = window.setInterval(() => { thinking.elapsed.textContent = "Thinking for " + Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000)) + "s"; }, 1000);
+  }
+
+  async function chatStream(payload, pending) {
+    const headers = new Headers({ "Content-Type": "application/json", "Accept": "text/event-stream" });
+    try { const token = localStorage.getItem(DEVICE_TOKEN_KEY); if (token) headers.set("X-Aether-Device-Token", token); } catch {}
+    const response = await fetch("/v1/chat", { method: "POST", headers, body: JSON.stringify(payload), credentials: "same-origin", cache: "no-store", signal: activeAbortController?.signal });
+    if (!response.ok) { const raw = await response.text(); let detail = ""; try { detail = JSON.parse(raw).detail || ""; } catch {} const error = new Error(detail || "AETHER request failed (HTTP " + response.status + ")."); error.status = response.status; error.failureStage = response.headers.get("x-aether-failure-stage") || ""; throw error; }
+    if (!response.body || !response.headers.get("content-type")?.includes("text/event-stream")) throw new Error("AETHER did not open a live progress stream. Refresh the app and retry.");
+    const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = ""; let result = null;
+    while (true) {
+      const chunk = await reader.read(); if (chunk.done) break; buffer += decoder.decode(chunk.value, { stream: true }); let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2); let name = "message"; let data = "";
+        for (const line of frame.split(/\r?\n/)) { if (line.startsWith("event:")) name = line.slice(6).trim(); else if (line.startsWith("data:")) data += line.slice(5).trim(); }
+        if (!data) continue; const value = JSON.parse(data);
+        if (name === "progress") appendThinkingEvent(pending, value);
+        else if (name === "done") result = value;
+        else if (name === "error") { const error = new Error(value.detail || "AETHER could not complete this request."); error.status = value.status; throw error; }
+      }
+    }
+    if (!result) throw new Error("AETHER closed the progress stream before returning an answer."); return result;
+  }
+
+    function displayName(email) {
     const local = (email || "").split("@")[0] || "Your account";
     const words = local.replace(/[._-]+/g, " ").trim().split(/\s+/).filter(Boolean);
     if (!words.length) return "Your account";
