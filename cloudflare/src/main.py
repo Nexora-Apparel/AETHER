@@ -681,11 +681,19 @@ async def complete_creator_storage_upload(
     uploaded_parts = [{"partNumber": int(part["part_number"]), "etag": str(part["etag"])} for part in parts]
     bucket = _creator_storage_bucket()
     try:
-        multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
-        obj = await multipart.complete(uploaded_parts)
+        if not await _reserve_creator_storage_read(database, owner.owner_id):
+            raise HTTPException(status_code=429, detail="The monthly storage operation allowance is exhausted")
+        # If R2 completed but the D1 metadata write failed, a retry finalizes the same object.
+        obj = await bucket.head(upload["object_key"])
+        if obj is not None:
+            if int(getattr(obj, "size", 0)) != int(upload["total_size_bytes"]):
+                raise HTTPException(status_code=409, detail="Stored object size does not match this upload session")
+        else:
+            multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+            obj = await multipart.complete(uploaded_parts)
         etag = str(getattr(obj, "etag", "") or "")[:128] or None
         await database.execute(
-            """INSERT INTO creator_storage_files
+            """INSERT OR IGNORE INTO creator_storage_files
                (file_id,owner_id,object_key,file_name,content_type,size_bytes,etag,created_at)
                VALUES (?,?,?,?,?,?,?,?)""",
             (upload["file_id"], owner.owner_id, upload["object_key"], upload["file_name"],
@@ -696,6 +704,8 @@ async def complete_creator_storage_upload(
                                (upload_id, owner.owner_id))
         return {"ok": True, "file": {"file_id": upload["file_id"], "file_name": upload["file_name"],
                 "content_type": upload["content_type"], "size_bytes": int(upload["total_size_bytes"])}}
+    except HTTPException:
+        raise
     except Exception:
         raise HTTPException(status_code=503, detail="Upload completion failed; the session is retained for retry") from None
 
