@@ -57,6 +57,32 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("OpenRouterLiveProvider", source)
         self.assertIn("if pollinations_key:", source)
 
+    def test_pollinations_authenticated_and_keyless_text_routes_are_separated(self):
+        provider = (ROOT / "cloudflare/src/openrouter_runtime.py").read_text()
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn('authenticated_endpoint = "https://gen.pollinations.ai/v1/chat/completions"', provider)
+        self.assertIn('anonymous_endpoint = "https://text.pollinations.ai/openai"', provider)
+        self.assertIn('headers["Authorization"] = f"Bearer {self._key}"', provider)
+        self.assertIn('endpoint = self.authenticated_endpoint if self._key else self.anonymous_endpoint', provider)
+        self.assertIn('PollinationsLiveProvider(pollinations_key).complete(', source)
+        self.assertIn('OpenRouter unavailable; trying Pollinations keyless text fallback', source)
+
+    def test_pollinations_image_secret_stays_server_side(self):
+        provider = (ROOT / "cloudflare/src/openrouter_runtime.py").read_text()
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn('class PollinationsImageProvider:', provider)
+        self.assertIn('{"Authorization": f"Bearer {self._key}", "Accept": "image/*"}', provider)
+        self.assertIn('PollinationsImageProvider(pollinations_key).generate(prompt)', source)
+        self.assertIn('getattr(env, "POLLINATIONS_API_KEY", None)', source)
+
+    def test_pwa_restores_to_chat_and_refreshes_cached_shell(self):
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        worker = (ROOT / "cloudflare/public/sw.js").read_text()
+        self.assertIn('let activeView = "chat";', script)
+        self.assertIn('setActiveView("chat");', script)
+        self.assertIn('window.addEventListener("pageshow", resetInitialView);', script)
+        self.assertIn('const CACHE_NAME = "aether-shell-v18";', worker)
+
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()
         self.assertIn("requires a secret key for generation", docs)
