@@ -476,6 +476,34 @@ class DiagnosticEvidenceLedgerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("unverified", database.calls[0][1])
 
 
+
+class WishlistDrivenCodingTests(unittest.TestCase):
+    def test_scheduled_engine_reads_both_owner_priority_files(self):
+        import inspect
+        from cloudflare.src.self_improvement import SelfImprovementEngine
+        source = inspect.getsource(SelfImprovementEngine.research_and_propose)
+        self.assertIn('read_text("WISHLIST.md"', source)
+        self.assertIn('read_text("GOALS.md"', source)
+        self.assertIn("available_source_test_pairs", source)
+        self.assertIn("create_improvement_pr", source)
+
+    def test_only_curated_source_and_test_pairs_are_eligible(self):
+        from cloudflare.src.self_improvement import (
+            IMPROVEMENT_TARGET_TEST_PAIRS,
+            validate_patch_path,
+        )
+        self.assertGreaterEqual(len(IMPROVEMENT_TARGET_TEST_PAIRS), 6)
+        for source_path, test_path in IMPROVEMENT_TARGET_TEST_PAIRS.items():
+            self.assertTrue(validate_patch_path(source_path))
+            self.assertTrue(validate_patch_path(test_path))
+            self.assertTrue(test_path.startswith("tests/"))
+
+    def test_scheduled_self_improvement_keeps_one_daily_cycle_budget(self):
+        from cloudflare.src.self_improvement import MAX_DAILY_CYCLES
+        self.assertEqual(MAX_DAILY_CYCLES, 1)
+
+
+
 class UnifiedPatchApplicationTests(unittest.TestCase):
     def test_applies_context_checked_unified_hunks(self):
         from cloudflare.src.self_improvement import apply_unified_hunks

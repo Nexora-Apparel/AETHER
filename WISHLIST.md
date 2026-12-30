@@ -18,3 +18,7 @@ This is AETHER's owner-visible engineering wishlist, not a claim of sentience or
 - No secret, token or owner credential may be stored in browser-readable source or committed files.
 - No code may merge or deploy without an explicit owner action.
 - A generated proposal is untrusted until independent tests and owner review pass.
+
+ 
+## Scheduled owner-priority coding
+The self-improvement cycle reads this file and GOALS.md at a pinned Git commit, chooses one eligible source/test pair from a strict allowlist, generates at most one small patch, validates existing tests and a new regression test, and opens a separate pull request. It checks every 15 minutes but the zero-cost D1 budget currently limits it to one cycle per UTC day. All merges and production deployments remain owner-approved.
