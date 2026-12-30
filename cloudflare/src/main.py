@@ -32,7 +32,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from intent_parser import parse_user_intent
 from context_window import build_bounded_context
-from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
+from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request)
 from improvement_runner import execute_improvement_cycle
@@ -798,7 +798,7 @@ async def get_task_result(
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
-    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo"] = "auto"
+    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"] = "auto"
 
 
 def _cloudflare_model_for_message(message: str) -> str:
@@ -855,7 +855,8 @@ async def _complete_live_chat(
     ai_binding,
     openrouter_key: str | None,
     pollinations_key: str | None,
-    provider_mode: Literal["auto", "cloudflare", "openrouter"] = "auto",
+    nvidia_key: str | None = None,
+    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"] = "auto",
     max_tokens: int = 1024,
     temperature: float = 0.6,
 ):
@@ -866,13 +867,21 @@ async def _complete_live_chat(
     ))
     if provider_mode == "kilo":
         try:
-            result = await KiloAnonymousFreeProvider(
-                diagnostic=emit_provider_diagnostic
-            ).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
+            result = await KiloAnonymousFreeProvider(diagnostic=emit_provider_diagnostic).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
             if result is not None:
                 return result.payload, result.model, result.provider
         except Exception:
             emit_provider_diagnostic("kilo", "inference", "runtime_error")
+
+    if provider_mode == "nvidia" and nvidia_key:
+        try:
+            result = await NVIDIANIMProvider(nvidia_key, diagnostic=emit_provider_diagnostic).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result is not None:
+                return result.payload, result.model, result.provider
+        except Exception:
+            emit_provider_diagnostic("nvidia", "inference", "runtime_error")
+    elif provider_mode == "nvidia":
+        emit_provider_diagnostic("nvidia", "configuration", "not_configured")
 
     use_openrouter = should_use_openrouter(provider_mode, last_user_message)
     if use_openrouter and openrouter_key:
@@ -929,7 +938,7 @@ async def _complete_live_chat(
 
     # Pollinations requires a user-created secret key and a positive eligible
     # account/key budget. It is never called unless that secret is configured.
-    if provider_mode != "cloudflare" and pollinations_key:
+    if provider_mode != "cloudflare" and pollinations_key and provider_mode != "nvidia":
         try:
             result = await PollinationsLiveProvider(pollinations_key).complete(
                 messages, tools, max_tokens=max_tokens, temperature=temperature
@@ -996,6 +1005,7 @@ async def chat(
     ai_binding = getattr(env, "AI", None)
     openrouter_key = getattr(env, "OPENROUTER_API_KEY", None)
     pollinations_key = getattr(env, "POLLINATIONS_API_KEY", None)
+    nvidia_key = getattr(env, "NVIDIA_API_KEY", None)
     if not encryption_key:
         raise HTTPException(status_code=503, detail="AETHER encrypted chat storage is not ready")
 
@@ -1175,6 +1185,7 @@ async def chat(
             ai_binding=ai_binding,
             openrouter_key=openrouter_key,
             pollinations_key=pollinations_key,
+            nvidia_key=nvidia_key,
             provider_mode=payload.provider_mode,
             max_tokens=1024,
             temperature=0.6,
@@ -1221,6 +1232,7 @@ async def chat(
                     ai_binding=ai_binding,
                     openrouter_key=openrouter_key,
                     pollinations_key=pollinations_key,
+                    nvidia_key=nvidia_key,
                     provider_mode=payload.provider_mode,
                     max_tokens=1024,
                     temperature=0.6,

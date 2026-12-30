@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-ProviderMode = Literal["auto", "cloudflare", "openrouter", "kilo"]
+ProviderMode = Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"]
 CLOUDFLARE_CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 _ENGINEERING_INTENT = re.compile(
@@ -26,7 +26,7 @@ _ENGINEERING_ACTION = re.compile(
 
 
 def normalize_provider_mode(value: str | None) -> ProviderMode:
-    if value in {"auto", "cloudflare", "openrouter", "kilo"}:
+    if value in {"auto", "cloudflare", "openrouter", "kilo", "nvidia"}:
         return value
     return "auto"
 
@@ -36,7 +36,7 @@ def should_use_openrouter(mode: ProviderMode, message: str) -> bool:
         return False
     if mode == "openrouter":
         return True
-    if mode == "kilo":
+    if mode in {"kilo", "nvidia"}:
         return False
     text = message or ""
     return bool(

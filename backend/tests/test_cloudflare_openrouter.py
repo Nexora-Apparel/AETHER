@@ -8,6 +8,7 @@ from cloudflare.src.openrouter_runtime import (
     OPENROUTER_ENDPOINT,
     OpenRouterLiveProvider,
     KiloAnonymousFreeProvider,
+    NVIDIANIMProvider,
     PollinationsLiveProvider,
 )
 
@@ -225,6 +226,39 @@ class KiloAnonymousFreeProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(result)
         self.assertEqual(events, [("kilo", "transport", "network_error")])
         self.assertNotIn("private", repr(events))
+
+
+class NVIDIANIMProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_uses_bearer_key_and_allowed_models(self):
+        transport = FakeTransport([
+            (503, {"error": "temporarily unavailable"}),
+            (200, {"model": "moonshotai/kimi-k3.1-pro", "choices": [{"message": {"content": "answer"}}]}),
+        ])
+        provider = NVIDIANIMProvider("trial-secret", transport=transport, diagnostic=lambda *event: None)
+        result = await provider.complete([{"role": "user", "content": "hello"}], [])
+        self.assertEqual(result.provider, "nvidia")
+        self.assertEqual(result.model, "moonshotai/kimi-k3.1-pro")
+        self.assertEqual(transport.calls[0][0], NVIDIANIMProvider.endpoint)
+        self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer trial-secret")
+        self.assertEqual([call[2]["model"] for call in transport.calls], list(NVIDIANIMProvider.models))
+
+    async def test_429_stops_retries_for_cloudflare_failover(self):
+        events = []
+        transport = FakeTransport([(429, {"error": "rate limited"})])
+        provider = NVIDIANIMProvider("trial-secret", transport=transport, diagnostic=lambda *event: events.append(event))
+        result = await provider.complete([{"role": "user", "content": "private prompt"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(events, [("nvidia", "response", "http_429")])
+        self.assertEqual(len(transport.calls), 1)
+        self.assertNotIn("private prompt", repr(events))
+
+    async def test_auth_and_credit_errors_do_not_retry(self):
+        for status in (401, 402, 403):
+            with self.subTest(status=status):
+                transport = FakeTransport([(status, {"error": "private response"})])
+                provider = NVIDIANIMProvider("trial-secret", transport=transport, diagnostic=lambda *event: None)
+                self.assertIsNone(await provider.complete([{"role": "user", "content": "hi"}], []))
+                self.assertEqual(len(transport.calls), 1)
 
 
 if __name__ == "__main__":
