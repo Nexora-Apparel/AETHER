@@ -11,9 +11,9 @@ import json
 import re
 from urllib.parse import quote, urlsplit
 
-_URL = re.compile(r"https?://[^\\s<>\\]\\[(){}]+", re.I)
-_SEARCH = re.compile(r"^\\s*(?:please\\s+)?(?:search(?:\\s+the\\s+web|\\s+online)?|web\\s+search|research(?:\\s+the\\s+web)?|look\\s+up|find\\s+(?:information|sources)\\s+online)\\s+(?:for|about|on)?\\s*(.+)$", re.I)
-_READ = re.compile(r"\\b(?:read|open|summari[sz]e|review|extract)\\b", re.I)
+_URL = re.compile(r"https?://[^\s<>\\]\\[(){}]+", re.I)
+_SEARCH = re.compile(r"^\s*(?:please\s+)?(?:search(?:\s+the\s+web|\s+online)?|web\s+search|research(?:\s+the\s+web)?|look\s+up|find\s+(?:information|sources)\s+online)\s+(?:for|about|on)?\s*(.+)$", re.I)
+_READ = re.compile(r"\b(?:read|open|summari[sz]e|review|extract)\b", re.I)
 
 
 def validate_public_http_url(value: str) -> str:
@@ -47,7 +47,7 @@ def parse_research_request(message: str, force: bool = False) -> dict | None:
             return {"kind": "invalid_url"}
     match = _SEARCH.search(text)
     if match:
-        return {"kind": "search", "query": match.group(1).strip(" \\t:—-")[:400] or text[:400]}
+        return {"kind": "search", "query": match.group(1).strip(" \t:—-")[:400] or text[:400]}
     return {"kind": "search", "query": text[:400]} if force else None
 
 
@@ -215,12 +215,12 @@ async def execute_research(message: str, force: bool = False, fetcher=None, *, b
             if url.startswith("https://") and url not in seen:
                 seen.add(url)
                 unique.append(item)
-        content = "\\n\\n".join(notes)
+        content = "\n\n".join(notes)
         if unique:
-            content += "\\n\\nSources:\\n" + "\\n".join(f"- {item['title']} — {item['url']}" for item in unique[:16])
+            content += "\n\nSources:\n" + "\n".join(f"- {item['title']} — {item['url']}" for item in unique[:16])
         if not content.strip():
             content = "The keyless research providers returned no usable results. No live facts have been verified."
-        content += "\\n\\nCoverage: multiple public sources were queried; search coverage varies by provider and is not a complete commercial web index."
+        content += "\n\nCoverage: multiple public sources were queried; search coverage varies by provider and is not a complete commercial web index."
         has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:", "Jina live search results")) for note in notes))
         return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16]}
     except Exception:
