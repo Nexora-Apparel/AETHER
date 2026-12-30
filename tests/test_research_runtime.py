@@ -11,10 +11,19 @@ from research_runtime import (
     parse_instant_answer,
     parse_research_request,
     validate_public_http_url,
+    should_auto_research,
 )
 
 
 class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
+
+    def test_live_research_auto_enables_for_external_fact_questions(self):
+        self.assertTrue(should_auto_research("What are the latest Cloudflare D1 limits?"))
+        self.assertTrue(should_auto_research("PostgreSQL vs SQLite differences"))
+        self.assertTrue(should_auto_research("Compare current Vercel pricing"))
+        self.assertFalse(should_auto_research("You good?"))
+        self.assertFalse(should_auto_research("Tell me a short bedtime story"))
+
     def test_explicit_search_request_extracts_query(self):
         request = parse_research_request("Research the web for Cloudflare D1 free limits")
         self.assertEqual(request, {"kind": "search", "query": "Cloudflare D1 free limits"})

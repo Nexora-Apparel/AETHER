@@ -16,6 +16,23 @@ _SEARCH = re.compile(r"^\s*(?:please\s+)?(?:search(?:\s+the\s+web|\s+online)?|we
 _READ = re.compile(r"\b(?:read|open|summari[sz]e|review|extract)\b", re.I)
 
 
+_AUTO_RESEARCH = re.compile(
+    r"\b(?:latest|current|today|tonight|this week|recent|newest|release|released|"
+    r"news|trending|trend|best[- ]selling|market research|price|pricing|cost|"
+    r"documentation|docs|version|availability|status|live|forecast|score|"
+    r"compare|comparison|versus|vs|which is better|best|top|alternatives)\b",
+    re.I,
+)
+
+
+def should_auto_research(message: str) -> bool:
+    """Detect questions whose answers depend on external or current facts."""
+    text = str(message or "").strip()
+    return bool(text and _AUTO_RESEARCH.search(text))
+
+
+
+
 def validate_public_http_url(value: str) -> str:
     if not isinstance(value, str) or len(value) > 2048:
         raise ValueError("research_url_invalid")

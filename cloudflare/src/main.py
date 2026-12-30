@@ -1,5 +1,6 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
 from typing import Literal
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -13,7 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from workers import WorkerEntrypoint, asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
@@ -32,7 +33,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
-from research_runtime import execute_research, validate_public_http_url
+from research_runtime import execute_research, validate_public_http_url, should_auto_research, parse_research_request
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
@@ -1513,6 +1514,7 @@ async def _complete_live_chat(
     provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"] = "auto",
     max_tokens: int = 1024,
     temperature: float = 0.6,
+    progress=None,
 ):
     """Route by explicit mode; Auto uses OpenRouter only for engineering-heavy prompts."""
     last_user_message = str(next(
@@ -1520,6 +1522,8 @@ async def _complete_live_chat(
          if item.get("role") == "user"), ""
     ))
     if provider_mode == "kilo":
+        if progress:
+            await progress("action", "Routing to Kilo Auto Free")
         try:
             result = await KiloAnonymousFreeProvider(diagnostic=emit_provider_diagnostic).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
             if result is not None:
@@ -1566,6 +1570,8 @@ async def _complete_live_chat(
             "",
         )
         for model in cloudflare_models_for_mode(provider_mode, str(last_user)):
+            if progress:
+                await progress("action", "Trying Cloudflare Workers AI: " + model)
             params = {
                 "messages": messages,
                 "max_tokens": max_tokens,
@@ -1589,6 +1595,22 @@ async def _complete_live_chat(
                 )
     else:
         emit_provider_diagnostic("cloudflare", "configuration", "not_configured")
+
+    # Auto mode must not become unavailable merely because the daily
+    # Cloudflare Workers AI Neuron allocation is exhausted. Kilo's anonymous
+    # free route is the first keyless fallback; no credential is sent.
+    if provider_mode == "auto":
+        if progress:
+            await progress("action", "Cloudflare inference unavailable; falling back to Kilo Auto Free")
+        try:
+            result = await KiloAnonymousFreeProvider(
+                diagnostic=emit_provider_diagnostic
+            ).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result is not None:
+                return result.payload, result.model, result.provider
+            emit_provider_diagnostic("kilo", "response", "invalid_response")
+        except Exception:
+            emit_provider_diagnostic("kilo", "inference", "runtime_error")
 
     # Pollinations requires a user-created secret key and a positive eligible
     # account/key budget. It is never called unless that secret is configured.
@@ -1649,9 +1671,38 @@ def _build_repository_inspection_fallback(source_files: list[dict]) -> str:
 
 
 @app.post("/v1/chat")
-async def chat(
+async def chat(payload: ChatRequest, cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion")):
+    """Stream operational progress and the final chat response using SSE."""
+    async def stream():
+        queue = asyncio.Queue()
+        async def progress(kind, message):
+            await queue.put(("progress", {"type": kind, "message": str(message)[:600]}))
+        async def produce():
+            try:
+                result = await _chat_response(payload, cf_access_jwt_assertion, progress)
+                await queue.put(("done", result))
+            except HTTPException as exc:
+                await queue.put(("error", {"detail": exc.detail, "status": exc.status_code}))
+            except Exception:
+                await queue.put(("error", {"detail": "AETHER could not complete this request.", "status": 503}))
+            finally:
+                await queue.put((None, None))
+        task = asyncio.create_task(produce())
+        try:
+            while True:
+                event, data = await queue.get()
+                if event is None:
+                    break
+                yield "event: " + event + chr(10) + "data: " + json.dumps(data, ensure_ascii=False) + chr(10) + chr(10)
+        finally:
+            if not task.done():
+                task.cancel()
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+
+async def _chat_response(
     payload: ChatRequest,
     cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+    progress=None,
 ):
     """Generate a real assistant response and persist both sides encrypted."""
     owner = await _verified_owner(cf_access_jwt_assertion)
@@ -1667,6 +1718,8 @@ async def chat(
     conversation_id = payload.conversation_id
     failure_stage = "context"
     try:
+        if progress:
+            await progress("status", "Session verified; loading conversation context")
         # This chat route is reachable only after a valid Cloudflare Access JWT,
         # exact configured-owner email match, and D1 identity-registry match.
         # Bind the canonical creator profile to that same verified identity so
@@ -1718,6 +1771,8 @@ async def chat(
         repository_inspection_files: list[dict] = []
         repository_inspection_failure = "GitHub did not return readable source excerpts."
         if repository_inspection_requested:
+            if progress:
+                await progress("action", "📂 Inspecting the AETHER GitHub repository")
             inspection_context = "Repository inspection was requested, but no source was inspected."
             github_token = (read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
                                  or read_runtime_binding(env, "GITHUB_TOKEN"))
@@ -1731,6 +1786,9 @@ async def chat(
                         and isinstance(item.get("content"), str)
                     ]
                     if repository_inspection_files:
+                        if progress:
+                            for item in repository_inspection_files[:8]:
+                                await progress("action", "📂 Read " + str(item.get("path", "repository source")))
                         inspection_context = (
                             "TRUSTED SERVER-RETRIEVED REPOSITORY SOURCE: these bounded excerpts "
                             "were fetched read-only from the AETHER GitHub repository during this "
@@ -1777,11 +1835,22 @@ async def chat(
                 inspection_context = repository_inspection_failure + " Do not claim that code was inspected."
             context.append({"role": "system", "content": inspection_context})
         research_result = None
-        if payload.research_enabled or re.search(
-            r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online|best[- ]selling|trending|current trends|latest|today|this week|recent|live web|market research|current price|price comparison)\b",
-            payload.message or "", re.IGNORECASE,
-        ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\b", payload.message or "", re.IGNORECASE)):
-            research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
+        auto_research_requested = payload.research_enabled and should_auto_research(payload.message)
+        explicit_research_requested = bool(
+            re.search(r"\\b(?:search(?: the web| online)?|web search|research(?: the web)?|look up|find (?:information|sources) online)\\b", payload.message or "", re.IGNORECASE)
+            or (re.search(r"https?://[^\\s<>]+", payload.message or "") and re.search(r"\\b(?:read|open|summari[sz]e|review|extract)\\b", payload.message or "", re.IGNORECASE))
+        )
+        if auto_research_requested or explicit_research_requested:
+            research_request = parse_research_request(payload.message, force=auto_research_requested)
+            if progress and research_request:
+                if research_request.get("kind") == "read":
+                    await progress("action", "Reading " + research_request.get("url", "the supplied webpage"))
+                else:
+                    await progress("action", "Searching the web for " + json.dumps(research_request.get("query", payload.message)))
+            research_result = await execute_research(payload.message, force=auto_research_requested, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
+            if progress:
+                source_count = len(research_result.get("sources", [])) if isinstance(research_result, dict) else 0
+                await progress("status", "Research completed; " + str(source_count) + " source link(s) collected")
             context.append({
                 "role": "system",
                 "content": (
@@ -1848,6 +1917,8 @@ async def chat(
         }]
         selected_model = _cloudflare_model_for_message(payload.message)
         failure_stage = "inference"
+        if progress:
+            await progress("status", "Context prepared; starting model inference")
         result, selected_model, selected_provider = await _complete_live_chat(
             bounded,
             model_tools,
@@ -1859,7 +1930,10 @@ async def chat(
             provider_mode=payload.provider_mode,
             max_tokens=1024,
             temperature=0.6,
+            progress=progress,
         )
+        if progress:
+            await progress("status", "Response received from " + selected_provider + " (" + selected_model + ")")
         initial_choices = result.get("choices") if isinstance(result, dict) else None
         if initial_choices:
             initial_choice = _plain_ai_value(initial_choices[0])
@@ -1879,6 +1953,8 @@ async def chat(
                     tool_id = call.get("id") if isinstance(call, dict) else None
                     tool_result = {"error": "That tool is not available."}
                     if tool_name == "calculator_calculate" and isinstance(tool_id, str):
+                        if progress:
+                            await progress("action", "🧮 Executing the calculator tool")
                         try:
                             arguments = json.loads(function.get("arguments") or "{}")
                             tool_result = await registry.execute(
@@ -1927,6 +2003,8 @@ async def chat(
             else:
                 answer = "GitHub inspection unavailable: " + repository_inspection_failure
         failure_stage = "persistence"
+        if progress:
+            await progress("status", "Saving the conversation")
         conversation_id, title = await repository.save_turn(
             owner_id=owner.owner_id,
             conversation_id=conversation_id,
@@ -2000,6 +2078,7 @@ async def chat(
             "answer": answer.strip(),
             "model": selected_model,
             "provider": selected_provider,
+            "research": research_result,
         }
     except HTTPException:
         raise
