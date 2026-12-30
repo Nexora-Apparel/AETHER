@@ -1033,7 +1033,7 @@ class SelfImprovementEngine:
         return {"changed":True,"rationale":rationale[:1000],**pr}
 
     async def propose_targeted_pr(self, ai_binding: Any, github_token: str,
-                                  request: str, *, progress: Any = None) -> dict[str, Any]:
+                                  request: str, *, openrouter_key: str | None = None, progress: Any = None) -> dict[str, Any]:
         """Generate one owner-requested, regression-tested patch and open an isolated PR."""
         if not isinstance(request, str) or not request.strip() or len(request) > 8000:
             raise ValueError("self_improvement_request_invalid")
@@ -1067,10 +1067,9 @@ class SelfImprovementEngine:
         if progress:
             await progress("action", "🧠 Preparing a bounded code patch with Qwen 2.5 Coder")
         from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider
-        provider_key = read_runtime_binding(env, "OPENROUTER_API_KEY") if "read_runtime_binding" in globals() else None
-        if not provider_key:
+        if not openrouter_key:
             raise RuntimeError("self_improvement_coder_provider_unavailable")
-        provider = OpenRouterLiveProvider(provider_key, D1OpenRouterQuotaLedger(self.repository.db))
+        provider = OpenRouterLiveProvider(openrouter_key, D1OpenRouterQuotaLedger(self.repository.db))
         result = await provider.complete(
             [
                 {"role":"system","content":(
