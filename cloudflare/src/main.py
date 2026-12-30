@@ -375,27 +375,33 @@ def _creator_storage_filename(value: str | None) -> str:
     return name or "file"
 
 
-async def _reserve_creator_storage(database: D1Database, owner_id: str, size_bytes: int) -> bool:
+async def _reserve_creator_storage(
+    database: D1Database, owner_id: str, size_bytes: int, operation_count: int = 1
+) -> bool:
+    if size_bytes < 0 or operation_count < 1:
+        return False
     now = datetime.now(timezone.utc).isoformat()
     month = now[:7]
     result = await database.execute(
         """INSERT INTO creator_storage_usage
              (owner_id, used_bytes, updated_at, budget_month, class_a_operations, class_b_operations)
-           VALUES (?, ?, ?, ?, 1, 0)
+           VALUES (?, ?, ?, ?, ?, 0)
            ON CONFLICT(owner_id) DO UPDATE SET
              used_bytes = creator_storage_usage.used_bytes + excluded.used_bytes,
              budget_month = excluded.budget_month,
              class_a_operations = CASE
                WHEN creator_storage_usage.budget_month = excluded.budget_month
-               THEN creator_storage_usage.class_a_operations + 1 ELSE 1 END,
+               THEN creator_storage_usage.class_a_operations + excluded.class_a_operations
+               ELSE excluded.class_a_operations END,
              class_b_operations = CASE
                WHEN creator_storage_usage.budget_month = excluded.budget_month
                THEN creator_storage_usage.class_b_operations ELSE 0 END,
              updated_at = excluded.updated_at
            WHERE creator_storage_usage.used_bytes + excluded.used_bytes <= ?
              AND (CASE WHEN creator_storage_usage.budget_month = excluded.budget_month
-                       THEN creator_storage_usage.class_a_operations ELSE 0 END) < ?""",
-        (owner_id, size_bytes, now, month, _CREATOR_STORAGE_QUOTA_BYTES, _CREATOR_CLASS_A_MONTHLY_CAP),
+                       THEN creator_storage_usage.class_a_operations ELSE 0 END) + excluded.class_a_operations <= ?""",
+        (owner_id, size_bytes, now, month, operation_count,
+         _CREATOR_STORAGE_QUOTA_BYTES, _CREATOR_CLASS_A_MONTHLY_CAP),
     )
     meta = result.get("meta", {}) if isinstance(result, dict) else {}
     return int(meta.get("changes", 0)) == 1
@@ -485,6 +491,247 @@ async def upload_creator_file(
             except Exception:
                 pass
         raise HTTPException(status_code=503, detail="The file could not be saved; retry after checking your connection") from None
+
+
+
+# Multipart uploads keep each request small and resumable on unreliable mobile links.
+_CREATOR_STORAGE_MULTIPART_MAX_BYTES = 1024 * 1024 * 1024
+_CREATOR_STORAGE_PART_BYTES = 8 * 1024 * 1024
+_CREATOR_STORAGE_PART_MIN_BYTES = 5 * 1024 * 1024
+
+
+def _creator_upload_expected_part_size(total_bytes: int, part_size: int, part_number: int) -> int:
+    offset = (part_number - 1) * part_size
+    return min(part_size, total_bytes - offset)
+
+
+async def _release_creator_storage_reservation(database: D1Database, owner_id: str, size_bytes: int):
+    await database.execute(
+        "UPDATE creator_storage_usage SET used_bytes = MAX(0, used_bytes - ?), updated_at = ? WHERE owner_id = ?",
+        (size_bytes, datetime.now(timezone.utc).isoformat(), owner_id),
+    )
+
+
+@app.post("/v1/storage/uploads")
+async def create_creator_storage_upload(
+    request: Request,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        payload = await request.json()
+        file_name = _creator_storage_filename(str(payload.get("file_name") or ""))
+        content_type = str(payload.get("content_type") or "application/octet-stream").split(";", 1)[0].strip().lower()
+        total_bytes = int(payload.get("size_bytes") or 0)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid multipart upload metadata") from None
+    if total_bytes < 1 or total_bytes > _CREATOR_STORAGE_MULTIPART_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Resumable uploads support files up to 1 GiB")
+    if content_type in _CREATOR_BLOCKED_TYPES:
+        raise HTTPException(status_code=415, detail="This active or executable file type is not accepted")
+    if not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", content_type):
+        content_type = "application/octet-stream"
+
+    part_size = _CREATOR_STORAGE_PART_BYTES
+    expected_parts = (total_bytes + part_size - 1) // part_size
+    # Reserve create + one terminal operation; each actual part attempt is reserved separately.
+    reserved_operations = 2
+    upload_id = secrets.token_urlsafe(24)
+    file_id = secrets.token_urlsafe(18)
+    owner_prefix = hashlib.sha256(owner.owner_id.encode("utf-8")).hexdigest()
+    object_key = "creator/" + owner_prefix + "/" + file_id
+    now = datetime.now(timezone.utc)
+    created_at = now.isoformat()
+    expires_at = (now + __import__("datetime").timedelta(days=6)).isoformat()
+    database = D1Database(env.AETHER_DB)
+    bucket = _creator_storage_bucket()
+    if not await _reserve_creator_storage(database, owner.owner_id, total_bytes, reserved_operations):
+        raise HTTPException(status_code=429, detail="The personal storage quota or monthly upload allowance is exhausted")
+    multipart = None
+    try:
+        multipart = await bucket.createMultipartUpload(object_key, {"httpMetadata": {"contentType": content_type}})
+        r2_upload_id = str(getattr(multipart, "uploadId", "") or "")
+        if not r2_upload_id:
+            raise RuntimeError("R2 did not return a multipart upload ID")
+        await database.execute(
+            """INSERT INTO creator_storage_uploads
+               (upload_id, owner_id, file_id, object_key, r2_upload_id, file_name, content_type,
+                total_size_bytes, part_size_bytes, expected_parts, reserved_class_a, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (upload_id, owner.owner_id, file_id, object_key, r2_upload_id, file_name, content_type,
+             total_bytes, part_size, expected_parts, reserved_operations, created_at, expires_at),
+        )
+        return {"ok": True, "upload": {"upload_id": upload_id, "part_size_bytes": part_size,
+                "expected_parts": expected_parts, "size_bytes": total_bytes, "expires_at": expires_at}}
+    except Exception:
+        if multipart is not None:
+            try:
+                await multipart.abort()
+            except Exception:
+                pass
+        try:
+            await _release_creator_storage_reservation(database, owner.owner_id, total_bytes)
+        except Exception:
+            pass
+        raise HTTPException(status_code=503, detail="Could not start the resumable upload") from None
+
+
+@app.get("/v1/storage/uploads/{upload_id}")
+async def get_creator_storage_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    database = D1Database(env.AETHER_DB)
+    upload = await database.fetch_one(
+        """SELECT upload_id,file_name,content_type,total_size_bytes,part_size_bytes,
+                  expected_parts,expires_at
+           FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?""",
+        (upload_id, owner.owner_id),
+    )
+    if not upload:
+        raise HTTPException(status_code=404, detail="Upload session not found")
+    parts = await database.fetch_all(
+        "SELECT part_number,etag,size_bytes FROM creator_storage_upload_parts WHERE upload_id = ? ORDER BY part_number",
+        (upload_id,),
+    )
+    return {"ok": True, "upload": upload, "parts": parts}
+
+
+@app.put("/v1/storage/uploads/{upload_id}/parts/{part_number}")
+async def upload_creator_storage_part(
+    upload_id: str,
+    part_number: int,
+    request: Request,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    if part_number < 1 or part_number > 10000:
+        raise HTTPException(status_code=400, detail="Invalid part number")
+    database = D1Database(env.AETHER_DB)
+    upload = await database.fetch_one(
+        """SELECT object_key,r2_upload_id,total_size_bytes,part_size_bytes,expected_parts,expires_at
+           FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?""",
+        (upload_id, owner.owner_id),
+    )
+    if not upload:
+        raise HTTPException(status_code=404, detail="Upload session not found")
+    if str(upload.get("expires_at") or "") <= datetime.now(timezone.utc).isoformat():
+        raise HTTPException(status_code=410, detail="Upload session expired; start a new upload")
+    expected_parts = int(upload["expected_parts"])
+    if part_number > expected_parts:
+        raise HTTPException(status_code=400, detail="Part number exceeds this upload's expected part count")
+    raw = await request.body()
+    expected_size = _creator_upload_expected_part_size(
+        int(upload["total_size_bytes"]), int(upload["part_size_bytes"]), part_number
+    )
+    if len(raw) != expected_size:
+        raise HTTPException(status_code=400, detail="Part size does not match the upload plan")
+    # Count retries as additional Class A operations; the initial reservation covers one attempt per part.
+    if not await _reserve_creator_storage(database, owner.owner_id, 0, 1):
+        raise HTTPException(status_code=429, detail="The monthly upload operation allowance is exhausted")
+    multipart = _creator_storage_bucket().resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+    try:
+        uploaded = await multipart.uploadPart(part_number, raw)
+        etag = str(getattr(uploaded, "etag", "") or "")
+        returned_number = int(getattr(uploaded, "partNumber", part_number))
+        if not etag or returned_number != part_number:
+            raise RuntimeError("R2 returned invalid multipart part metadata")
+        await database.execute(
+            """INSERT INTO creator_storage_upload_parts (upload_id,part_number,etag,size_bytes,created_at)
+               VALUES (?,?,?,?,?)
+               ON CONFLICT(upload_id,part_number) DO UPDATE SET
+                 etag=excluded.etag,size_bytes=excluded.size_bytes,created_at=excluded.created_at""",
+            (upload_id, part_number, etag[:256], len(raw), datetime.now(timezone.utc).isoformat()),
+        )
+        return {"ok": True, "part": {"part_number": part_number, "etag": etag, "size_bytes": len(raw)}}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="This part could not be saved; retry the same part") from None
+
+
+@app.post("/v1/storage/uploads/{upload_id}/complete")
+async def complete_creator_storage_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    database = D1Database(env.AETHER_DB)
+    upload = await database.fetch_one(
+        """SELECT file_id,object_key,r2_upload_id,file_name,content_type,total_size_bytes,
+                  expected_parts,expires_at
+           FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?""",
+        (upload_id, owner.owner_id),
+    )
+    if not upload:
+        raise HTTPException(status_code=404, detail="Upload session not found")
+    parts = await database.fetch_all(
+        "SELECT part_number,etag,size_bytes FROM creator_storage_upload_parts WHERE upload_id = ? ORDER BY part_number",
+        (upload_id,),
+    )
+    if len(parts) != int(upload["expected_parts"]):
+        raise HTTPException(status_code=409, detail="Upload is incomplete; resume missing parts first")
+    total_received = sum(int(part["size_bytes"]) for part in parts)
+    if total_received != int(upload["total_size_bytes"]):
+        raise HTTPException(status_code=409, detail="Uploaded parts do not match the declared file size")
+    expected_numbers = list(range(1, int(upload["expected_parts"]) + 1))
+    if [int(part["part_number"]) for part in parts] != expected_numbers:
+        raise HTTPException(status_code=409, detail="Uploaded part sequence is incomplete")
+    uploaded_parts = [{"partNumber": int(part["part_number"]), "etag": str(part["etag"])} for part in parts]
+    bucket = _creator_storage_bucket()
+    try:
+        if not await _reserve_creator_storage_read(database, owner.owner_id):
+            raise HTTPException(status_code=429, detail="The monthly storage operation allowance is exhausted")
+        # If R2 completed but the D1 metadata write failed, a retry finalizes the same object.
+        obj = await bucket.head(upload["object_key"])
+        if obj is not None:
+            if int(getattr(obj, "size", 0)) != int(upload["total_size_bytes"]):
+                raise HTTPException(status_code=409, detail="Stored object size does not match this upload session")
+        else:
+            multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+            obj = await multipart.complete(uploaded_parts)
+        etag = str(getattr(obj, "etag", "") or "")[:128] or None
+        await database.execute(
+            """INSERT OR IGNORE INTO creator_storage_files
+               (file_id,owner_id,object_key,file_name,content_type,size_bytes,etag,created_at)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (upload["file_id"], owner.owner_id, upload["object_key"], upload["file_name"],
+             upload["content_type"], int(upload["total_size_bytes"]), etag,
+             datetime.now(timezone.utc).isoformat()),
+        )
+        await database.execute("DELETE FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?",
+                               (upload_id, owner.owner_id))
+        return {"ok": True, "file": {"file_id": upload["file_id"], "file_name": upload["file_name"],
+                "content_type": upload["content_type"], "size_bytes": int(upload["total_size_bytes"])}}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Upload completion failed; the session is retained for retry") from None
+
+
+@app.delete("/v1/storage/uploads/{upload_id}")
+async def abort_creator_storage_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    database = D1Database(env.AETHER_DB)
+    upload = await database.fetch_one(
+        "SELECT object_key,r2_upload_id,total_size_bytes FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?",
+        (upload_id, owner.owner_id),
+    )
+    if not upload:
+        raise HTTPException(status_code=404, detail="Upload session not found")
+    try:
+        multipart = _creator_storage_bucket().resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+        await multipart.abort()
+        await _release_creator_storage_reservation(database, owner.owner_id, int(upload["total_size_bytes"]))
+        await database.execute("DELETE FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?",
+                               (upload_id, owner.owner_id))
+        return {"ok": True, "aborted": True}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Upload could not be aborted; retry later") from None
 
 
 @app.get("/v1/storage/files")
@@ -2292,6 +2539,45 @@ async def serve_frontend(asset_path: str, request: Request):
     return Response(content=body, status_code=asset_response.status, headers=headers)
 
 
+async def _cleanup_expired_creator_storage_uploads(database: D1Database):
+    """Abort stale multipart sessions and release their reserved bytes."""
+    try:
+        rows = await database.fetch_all(
+            """SELECT upload_id,owner_id,object_key,r2_upload_id,total_size_bytes,created_at
+               FROM creator_storage_uploads WHERE expires_at <= ?
+               ORDER BY expires_at ASC LIMIT 20""",
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+    except Exception:
+        return
+    if not rows:
+        return
+    try:
+        bucket = _creator_storage_bucket()
+    except HTTPException:
+        return
+    for upload in rows:
+        try:
+            try:
+                multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+                await multipart.abort()
+            except Exception:
+                # R2 automatically aborts incomplete multipart uploads after seven days.
+                created = datetime.fromisoformat(str(upload["created_at"]).replace("Z", "+00:00"))
+                if datetime.now(timezone.utc) < created + __import__("datetime").timedelta(days=7):
+                    raise
+            await _release_creator_storage_reservation(
+                database, upload["owner_id"], int(upload["total_size_bytes"])
+            )
+            await database.execute(
+                "DELETE FROM creator_storage_uploads WHERE upload_id = ?",
+                (upload["upload_id"],),
+            )
+        except Exception:
+            # Keep the reservation and row for the next scheduled cleanup attempt.
+            continue
+
+
 class Default(WorkerEntrypoint):
     """Preserve FastAPI fetch handling and add the scheduled D1 consumer."""
 
@@ -2311,6 +2597,15 @@ class Default(WorkerEntrypoint):
             if migration is None:
                 print("AETHER scheduled worker deferred: task result migration is not applied")
                 return
+            try:
+                storage_migration = await database.fetch_one(
+                    "SELECT version FROM schema_migrations WHERE version = ?",
+                    ("0018_creator_storage_multipart_uploads",),
+                )
+                if storage_migration is not None:
+                    await _cleanup_expired_creator_storage_uploads(database)
+            except Exception as exc:
+                print("AETHER storage cleanup deferred:", type(exc).__name__)
             repository = D1TaskRepository(database)
             stage = "task_queue_preflight"
             if await repository.has_runnable_task():
