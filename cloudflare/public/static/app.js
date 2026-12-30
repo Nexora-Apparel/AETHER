@@ -207,6 +207,7 @@
 
   const THINKING_STAGES = [
     { icon: "🔍", label: "Loading conversation context" },
+    { icon: "🔐", label: "Preparing secure provider context" },
     { icon: "⚡", label: "Generating media" },
     { icon: "⌛", label: "Waiting for provider response" },
     { icon: "💾", label: "Saving conversation" }
