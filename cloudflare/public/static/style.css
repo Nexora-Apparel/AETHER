@@ -84,3 +84,5 @@
 /* Visible install affordance for Android browsers; prompt is used when supported. */
 .install-app-button{flex:none;min-height:34px;padding:0 10px;border:1px solid #505050;border-radius:9px;background:#292929;color:#e5e5e5;font-size:11px;font-weight:650;white-space:nowrap}.install-app-button:active{background:#383838}
 @media(max-width:380px){.install-app-button{padding:0 7px;font-size:10px}.model-selector{max-width:42vw}}
+
+.improvement-status{display:flex;flex-direction:column;gap:8px;margin:10px 0;padding:13px;border:1px solid #3d3d3d;border-radius:11px;background:#1d1d1d;color:#ddd;font-size:12px}.improvement-status p{margin:0;color:#bbb;line-height:1.45}.improvement-status small{display:block;color:#999;line-height:1.5;overflow-wrap:anywhere}.improvement-status strong:not(:first-child){margin-top:8px}.improvement-history-row{padding:8px 0;border-top:1px solid #343434;font-size:11px;overflow-wrap:anywhere}
