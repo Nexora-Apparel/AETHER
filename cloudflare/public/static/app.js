@@ -1675,7 +1675,12 @@
       const progress = document.createElement("progress");
       progress.max = Math.max(1, quota);
       progress.value = Math.min(used, quota);
-      usagePanel.append(label, progress);
+      const operations = document.createElement("small");
+      operations.textContent = "Monthly R2 operations · " + Number(data.usage.class_a_operations || 0).toLocaleString()
+        + "/" + Number(data.usage.class_a_limit || 0).toLocaleString() + " writes · "
+        + Number(data.usage.class_b_operations || 0).toLocaleString()
+        + "/" + Number(data.usage.class_b_limit || 0).toLocaleString() + " reads";
+      usagePanel.append(label, progress, operations);
     } else {
       usagePanel.textContent = "Cloud usage will appear when you reconnect.";
     }
