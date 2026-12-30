@@ -992,8 +992,8 @@ class SelfImprovementEngine:
             raise RuntimeError("model_patch_context_or_hunk_validation_failed") from None
         if len(candidate) > 60000 or len(test_content) > 40000:
             raise RuntimeError("model_patch_content_rejected")
-        existing_tests = set(re.findall(r"^\s*def (test_[A-Za-z0-9_]+)\(", existing_test_source, re.MULTILINE))
-        proposed_tests = set(re.findall(r"^\s*def (test_[A-Za-z0-9_]+)\(", test_content, re.MULTILINE))
+        existing_tests = set(re.findall(r"^\s*(?:async\s+)?def (test_[A-Za-z0-9_]+)\(", existing_test_source, re.MULTILINE))
+        proposed_tests = set(re.findall(r"^\s*(?:async\s+)?def (test_[A-Za-z0-9_]+)\(", test_content, re.MULTILINE))
         if not existing_tests.issubset(proposed_tests):
             raise RuntimeError("model_patch_existing_tests_removed")
         if not proposed_tests.difference(existing_tests):
