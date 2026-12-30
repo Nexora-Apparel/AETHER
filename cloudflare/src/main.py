@@ -82,10 +82,15 @@ app.add_middleware(CreatorDeviceAuthMiddleware)
 
 
 def _creator_signing_secret() -> bytes:
+    # Prefer a dedicated secret. A domain-separated derivation from the
+    # existing Worker encryption secret keeps bootstrap functional until one
+    # is provisioned; no secret is ever sent to the client.
     secret = getattr(env, "CREATOR_SECRET", None)
     if not isinstance(secret, str) or len(secret) < 32:
-        raise RuntimeError("CREATOR_SECRET is not configured")
-    return secret.encode("utf-8")
+        secret = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+    if not isinstance(secret, str) or len(secret) < 32:
+        raise RuntimeError("creator signing secret is not configured")
+    return hashlib.sha256(b"AETHER creator device token v1\\x00" + secret.encode("utf-8")).digest()
 
 
 def _b64url_encode(value: bytes) -> str:
@@ -208,11 +213,11 @@ async def _verified_owner(assertion: str | None):
         )
         if identity.email != env.ACCESS_OWNER_EMAIL.strip().casefold():
             raise AccessIdentityError("Identity is not the configured AETHER owner")
-    except (AccessIdentityError, Exception):
+    except Exception as exc:
         device_owner = _DEVICE_OWNER.get()
         if device_owner is not None:
             return device_owner
-        if isinstance(__import__("sys").exc_info()[1], AccessIdentityError):
+        if isinstance(exc, AccessIdentityError):
             raise HTTPException(status_code=401, detail="Cloudflare Access identity rejected") from None
         raise HTTPException(status_code=503, detail="AETHER Access verification unavailable") from None
 
@@ -479,7 +484,7 @@ async def generate_video(
             buffer = await response.arrayBuffer()
             raw = bytes(to_py(buffer))
             if raw:
-                return Response(content=raw, media_type=content_type or "video/mp4",
+                return Response(content=raw, media_type=content_type if content_type.startswith("video/") else "video/mp4",
                                 headers={"Content-Disposition": 'inline; filename="aether-video.mp4"',
                                          "Cache-Control": "no-store"})
         return {"ok": False, "storyboard_available": True,
