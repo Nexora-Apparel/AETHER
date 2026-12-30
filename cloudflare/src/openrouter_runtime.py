@@ -381,7 +381,7 @@ class PollinationsLiveProvider:
 class PollinationsImageProvider:
     """Server-side authenticated image generation; API credentials never reach the browser."""
 
-    endpoint = "https://image.pollinations.ai/prompt/"
+    endpoint = "https://gen.pollinations.ai/image/"
 
     def __init__(self, api_key: str, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
         if not isinstance(api_key, str) or not api_key.strip():
