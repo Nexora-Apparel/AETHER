@@ -14,7 +14,7 @@ from urllib.parse import quote, urlsplit
 
 _URL = re.compile(r"https?://[^\s<>\]\[(){}]+", re.IGNORECASE)
 _SEARCH = re.compile(
-    r"^\s*(?:please\s+)?(?:search\s+the\s+web|search\s+online|web\s+search|search|research|look\s+up|find\s+(?:information|sources)\s+online)\s+(?:for|about|on)?\s*(.+)$",
+    r"^\s*(?:please\s+)?(?:search\s+the\s+web|search\s+online|web\s+search|search|research\s+the\s+web|research|look\s+up|find\s+(?:information|sources)\s+online)\s+(?:for|about|on)?\s*(.+)$",
     re.IGNORECASE,
 )
 _READ = re.compile(r"\b(?:read|open|summari[sz]e|review|extract)\b", re.IGNORECASE)
