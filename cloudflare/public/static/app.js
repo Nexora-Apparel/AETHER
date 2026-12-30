@@ -19,6 +19,10 @@
   let voiceSpeaking = false;
   let voiceRecognition = null;
   let voiceRestartTimer = 0;
+  let selectedVoiceURI = localStorage.getItem("aether-voice-uri") || "";
+  let voiceChoices = [];
+  const DEVICE_TOKEN_KEY = "aether.creator-device-token.v1";
+  const CACHE_DB_NAME = "aether-mobile-cache-v1";
   const escapeText = (value) => String(value == null ? "" : value);
 
   function toast(message) {
@@ -32,6 +36,7 @@
   async function api(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (options.body) headers.set("Content-Type", "application/json");
+    try { const deviceToken = localStorage.getItem(DEVICE_TOKEN_KEY); if (deviceToken) headers.set("X-Aether-Device-Token", deviceToken); } catch {}
     let response;
     try {
       response = await fetch(path, {
@@ -139,14 +144,98 @@
     label.textContent = "";
     const body = document.createElement("div");
     body.className = "message-body";
-    if (role === "assistant" && !pending && content !== "Thinking…") renderMarkdownInto(body, content);
+    if (role === "assistant" && pending) {
+      const thinking = createThinkingAccordion();
+      article.append(label, thinking.root, body);
+      body.hidden = true;
+      list.append(article);
+      list.scrollTop = list.scrollHeight;
+      return { article, body, thinking };
+    }
+    if (role === "assistant") renderMarkdownInto(body, content);
     else body.textContent = escapeText(content);
     if (role !== "user") article.append(label);
     article.append(body);
-    if (role === "assistant" && !pending && content !== "Thinking…") addResponseActions(article, content);
+    if (role === "assistant") addResponseActions(article, content);
     list.append(article);
     list.scrollTop = list.scrollHeight;
     return { article, body };
+  }
+
+  const THINKING_STAGES = ["Recalling context", "Checking tools", "Planning solution", "Generating response", "Saving conversation"];
+  function createThinkingAccordion() {
+    const root = document.createElement("section");
+    root.className = "thinking-accordion";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "thinking-toggle";
+    toggle.setAttribute("aria-expanded", "false");
+    const title = document.createElement("span");
+    title.className = "thinking-title";
+    title.textContent = "Thinking / Reasoning";
+    const elapsed = document.createElement("span");
+    elapsed.className = "thinking-elapsed";
+    elapsed.textContent = "Working…";
+    const chevron = document.createElement("span");
+    chevron.className = "thinking-chevron";
+    chevron.textContent = "▾";
+    toggle.append(title, elapsed, chevron);
+    const panel = document.createElement("div");
+    panel.className = "thinking-panel";
+    panel.hidden = true;
+    const list = document.createElement("ol");
+    list.className = "thinking-steps";
+    THINKING_STAGES.forEach(stage => {
+      const item = document.createElement("li");
+      item.textContent = stage;
+      list.append(item);
+    });
+    panel.append(list);
+    toggle.addEventListener("click", () => {
+      const expanded = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!expanded));
+      panel.hidden = expanded;
+      root.classList.toggle("expanded", !expanded);
+    });
+    root.append(toggle, panel);
+    return { root, toggle, elapsed, list, startedAt: Date.now(), current: 0, timer: 0 };
+  }
+
+  function updateThinking(pending, stageIndex) {
+    const thinking = pending && pending.thinking;
+    if (!thinking) return;
+    thinking.current = Math.max(thinking.current, Math.min(stageIndex, THINKING_STAGES.length - 1));
+    Array.from(thinking.list.children).forEach((item, index) => {
+      item.classList.toggle("complete", index < thinking.current);
+      item.classList.toggle("active", index === thinking.current);
+      if (index === thinking.current) item.setAttribute("aria-current", "step");
+      else item.removeAttribute("aria-current");
+    });
+    const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
+    thinking.elapsed.textContent = "Thinking · " + seconds + "s";
+    if (!thinking.timer) {
+      thinking.timer = window.setInterval(() => {
+        const elapsedSeconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
+        thinking.elapsed.textContent = "Thinking · " + elapsedSeconds + "s";
+      }, 1000);
+    }
+  }
+
+  function finishThinking(pending, outcome = "complete") {
+    const thinking = pending && pending.thinking;
+    if (!thinking) return;
+    if (thinking.timer) window.clearInterval(thinking.timer);
+    const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
+    thinking.elapsed.textContent = "Thought for " + seconds + "s";
+    if (outcome === "complete") {
+      Array.from(thinking.list.children).forEach(item => {
+        item.classList.add("complete");
+        item.classList.remove("active");
+      });
+    } else {
+      thinking.elapsed.textContent = "Stopped after " + seconds + "s";
+    }
+    pending.body.hidden = false;
   }
 
   function renderMarkdownInto(container, source) {
@@ -763,6 +852,131 @@
     return answer;
   }
 
+
+  function parseMediaRequest(message) {
+    const text = String(message || "").trim();
+    const image = text.match(/^(?:please\\s+)?(?:create|generate|draw|make)(?:\\s+me)?\\s+(?:an?\\s+)?(?:image|picture|illustration|drawing)\\b[\\s:,-]*(.*)$/i);
+    if (image) return { kind: "image", prompt: image[1].replace(/^of\\s+/i, "").trim() };
+    const video = text.match(/^(?:please\\s+)?(?:create|generate|make)(?:\\s+me)?\\s+(?:an?\\s+)?video\\b[\\s:,-]*(.*)$/i);
+    if (video) return { kind: "video", prompt: video[1].replace(/^of\\s+/i, "").trim() };
+    const draw = text.match(/^draw\\s+(.+)$/i);
+    if (draw) return { kind: "image", prompt: draw[1].trim() };
+    return null;
+  }
+
+  function addMediaDownload(card, source, filename) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "media-download";
+    button.textContent = "↓ Download";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        const response = await fetch(source);
+        if (!response.ok) throw new Error("download failed");
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = filename;
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } catch {
+        window.open(source, "_blank", "noopener");
+        toast("Opened the media source. Use the device download control if needed.");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    card.append(button);
+  }
+
+  function renderImageCard(article, result, prompt) {
+    const card = document.createElement("div");
+    card.className = "media-card image-card";
+    const image = document.createElement("img");
+    image.alt = prompt || "AETHER generated image";
+    image.loading = "lazy";
+    image.src = result.image_data_url || result.image_url || "";
+    card.append(image);
+    const caption = document.createElement("p");
+    caption.className = "media-caption";
+    caption.textContent = prompt;
+    card.append(caption);
+    addMediaDownload(card, image.src, result.download_name || "aether-image.png");
+    article.insertBefore(card, article.querySelector(".message-body").nextSibling);
+  }
+
+  function renderVideoCard(article, blob, prompt) {
+    const card = document.createElement("div");
+    card.className = "media-card video-card";
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement("video");
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = "metadata";
+    video.src = url;
+    card.append(video);
+    const caption = document.createElement("p");
+    caption.className = "media-caption";
+    caption.textContent = prompt;
+    card.append(caption);
+    addMediaDownload(card, url, "aether-video.mp4");
+    article.insertBefore(card, article.querySelector(".message-body").nextSibling);
+  }
+
+  async function requestVideo(prompt) {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    try { const token = localStorage.getItem(DEVICE_TOKEN_KEY); if (token) headers.set("X-Aether-Device-Token", token); } catch {}
+    const response = await fetch("/v1/media/video", {
+      method: "POST", headers, credentials: "same-origin",
+      body: JSON.stringify({ prompt })
+    });
+    const contentType = response.headers.get("content-type") || "";
+    if (response.ok && contentType.startsWith("video/")) return { videoBlob: await response.blob() };
+    let data = {};
+    try { data = await response.json(); } catch {}
+    return { storyboardAvailable: data.storyboard_available === true, reason: data.reason || "Video generation is unavailable." };
+  }
+
+  async function generateStoryboard(prompt) {
+    const beats = [
+      "establishing shot, show the setting and main subject",
+      "closer action shot, show the subject beginning the main action",
+      "dynamic middle shot, show the action progressing",
+      "final resolution shot, show the outcome and a visually satisfying composition"
+    ];
+    const frames = [];
+    for (let i = 0; i < beats.length; i++) {
+      const generated = await api("/v1/media/image", {
+        method: "POST",
+        body: JSON.stringify({ prompt: "Storyboard frame " + (i + 1) + " of 4. Maintain consistent characters, environment, lighting and visual style. " + beats[i] + ". Story: " + prompt })
+      });
+      frames.push(generated);
+    }
+    return frames;
+  }
+
+  function renderStoryboardCard(article, frames, prompt) {
+    const card = document.createElement("div");
+    card.className = "media-card storyboard-card";
+    frames.forEach((frame, index) => {
+      const image = document.createElement("img");
+      image.alt = "Storyboard frame " + (index + 1);
+      image.src = frame.image_data_url || frame.image_url || "";
+      image.loading = "lazy";
+      card.append(image);
+      if (frame.image_data_url || frame.image_url) addMediaDownload(card, image.src, "aether-storyboard-frame-" + (index + 1) + ".png");
+    });
+    const caption = document.createElement("p");
+    caption.className = "media-caption";
+    caption.textContent = "Four-frame storyboard · " + prompt;
+    card.append(caption);
+    article.insertBefore(card, article.querySelector(".message-body").nextSibling);
+  }
+
   async function sendMessage(message) {
     if (isGenerating) return;
     lastPrompt = message;
@@ -774,11 +988,34 @@
     send.setAttribute("aria-label", "Stop generating");
     resizeComposer();
     addMessage("user", message);
-    const pending = addMessage("assistant", "Thinking…", true);
+    const pending = addMessage("assistant", "", true);
+    updateThinking(pending, 0);
     $("#suggestion-chips").hidden = true;
     try {
       let answer = "";
-      if (activeModelDriver === "puter") {
+      const mediaRequest = parseMediaRequest(message);
+      if (mediaRequest) {
+        if (!mediaRequest.prompt) {
+          answer = "Describe what you want me to create. For example: “Create an image of a tiny glass greenhouse on a rainy forest floor.”";
+        } else if (mediaRequest.kind === "image") {
+          updateThinking(pending, 2);
+          const generated = await api("/v1/media/image", { method: "POST", body: JSON.stringify({ prompt: mediaRequest.prompt }) });
+          answer = "Image created with " + generated.provider + ".";
+          renderImageCard(pending.article, generated, mediaRequest.prompt);
+        } else {
+          updateThinking(pending, 2);
+          const generated = await requestVideo(mediaRequest.prompt);
+          if (generated.videoBlob) {
+            answer = "Your video is ready.";
+            renderVideoCard(pending.article, generated.videoBlob, mediaRequest.prompt);
+          } else {
+            answer = "The free experimental video endpoint is unavailable right now. I’m preparing a four-frame storyboard instead.";
+            updateThinking(pending, 3);
+            const frames = await generateStoryboard(mediaRequest.prompt);
+            renderStoryboardCard(pending.article, frames, mediaRequest.prompt);
+          }
+        }
+      } else if (activeModelDriver === "puter") {
         if (!puterConsentGranted) {
           const accepted = window.confirm("You selected Claude Opus 5.5 through Puter. Before sending, AETHER loads your recent chat history, saved memory, goal progress, task summaries and registered plugin metadata from encrypted D1 and includes relevant context with your message. This information is sent to Puter/Claude for the response. Puter uses your account allowance and may offer paid overage. Claude turns are also saved in AETHER's encrypted D1 chat history. Continue?");
           if (!accepted) {
@@ -788,21 +1025,25 @@
           }
           puterConsentGranted = true;
         }
+        updateThinking(pending, 0);
         let context = await api("/v1/assistant/context", {
           method: "POST", body: JSON.stringify({ conversation_id: selectedTaskId || null, message })
         });
         const state = { changed: false, completedActions: [], signal: activeAbortController.signal };
         try {
           if (!window.puter || !window.puter.ai || typeof window.puter.ai.chat !== "function") throw new Error("Puter.js did not load");
+          updateThinking(pending, 1);
           const messages = buildClaudeMessages(context, message);
           const signal = activeAbortController.signal;
           const stopped = new Promise((_, reject) => {
             if (signal.aborted) reject(new DOMException("Stopped", "AbortError"));
             else signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")), { once: true });
           });
+          updateThinking(pending, 3);
           answer = await Promise.race([requestClaude(messages, context, state), stopped]);
           if (signal.aborted) throw new DOMException("Stopped", "AbortError");
           if (!answer) throw new Error("Claude returned an empty response");
+          updateThinking(pending, 4);
           try {
             const saved = await api("/v1/assistant/turn", {
               method: "POST", body: JSON.stringify({
@@ -838,6 +1079,7 @@
           }
         }
       } else {
+        updateThinking(pending, 3);
         const result = await api("/v1/chat", { method: "POST", body: JSON.stringify({
           message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver
         }) });
@@ -845,16 +1087,19 @@
         answer = result.answer;
         await refreshHistory();
       }
+      finishThinking(pending, "complete");
       renderMarkdownInto(pending.body, answer);
       pending.article.classList.remove("message-pending");
       if (voiceActive) speakVoiceReply(answer);
       addResponseActions(pending.article, answer);
     } catch (error) {
       if (error.name === "AbortError") {
+        finishThinking(pending, "stopped");
         pending.body.textContent = "Generation stopped.";
         pending.article.classList.remove("message-pending");
         return;
       }
+      finishThinking(pending, "failed");
       if (error.consentDenied) {
         activeModelDriver = "cloudflare";
         $("#model-selector").value = "cloudflare";
