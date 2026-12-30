@@ -290,6 +290,27 @@ async def create_cloud_file_upload(
     }
 
 
+@app.get("/v1/files/uploads/{upload_id}")
+async def get_cloud_file_upload(
+    upload_id: str,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    repository = D1CloudFileRepository(D1Database(env.AETHER_DB))
+    upload = await repository.get_upload(upload_id, owner.owner_id)
+    if upload is None:
+        raise HTTPException(status_code=404, detail="Upload not found")
+    parts = await repository.list_parts(upload_id, owner.owner_id)
+    return {
+        "upload_id": upload_id, "file_id": upload["file_id"],
+        "file_name": upload["file_name"], "content_type": upload["content_type"],
+        "size_bytes": int(upload["expected_size"]), "status": upload["status"],
+        "expires_at": upload["expires_at"],
+        "part_size_bytes": R2_PART_SIZE_BYTES,
+        "uploaded_parts": parts,
+    }
+
+
 @app.put("/v1/files/uploads/{upload_id}/parts/{part_number}")
 async def upload_cloud_file_part(
     upload_id: str,
@@ -1803,6 +1824,8 @@ class Default(WorkerEntrypoint):
             except Exception as error:
                 if str(error).endswith("(10039)"):
                     head = await bucket.head(file["object_key"])
+                    if head is None:
+                        return WorkerResponse("File content not found", status=404)
                     size = int(_r2_field(head, "size") or 0)
                     return WorkerResponse("Range not satisfiable", status=416,
                                           headers={"Content-Range": f"bytes */{size}"})
