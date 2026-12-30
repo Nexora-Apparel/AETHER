@@ -5,6 +5,7 @@
   let conversations = [];
   let selectedTaskId = "";
   let activeModelDriver = "auto";
+  let deferredInstallPrompt = null;
   let puterModel = "claude-opus-5-5";
   let puterConsentGranted = false;
   let clientHistory = [];
@@ -1544,6 +1545,29 @@
       resizeComposer();
       $("#chat-message").focus();
     });
+  });
+  window.addEventListener("beforeinstallprompt", event => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+    const installButton = $("#install-app-button");
+    if (installButton) installButton.textContent = "↓ Install";
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    const installButton = $("#install-app-button");
+    if (installButton) installButton.hidden = true;
+    toast("AETHER installed on this device.");
+  });
+  $("#install-app-button").addEventListener("click", async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      if (choice && choice.outcome === "accepted") toast("AETHER installation started.");
+      else toast("Installation was dismissed. You can install later from Chrome's menu.");
+      return;
+    }
+    toast("In Chrome, open ⋮ and choose Install app or Add to Home screen. If absent, reload AETHER in Chrome and check again.");
   });
   $("#model-selector").addEventListener("change", event => {
     const choice = event.target.value;
