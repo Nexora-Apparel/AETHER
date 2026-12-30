@@ -13,7 +13,7 @@ class VeltrixCloudStorageRouteTests(unittest.TestCase):
 
     def test_all_mutating_storage_routes_require_verified_owner(self):
         names = {
-            "create_cloud_file_upload", "upload_cloud_file_part",
+            "create_cloud_file_upload", "get_cloud_file_upload", "upload_cloud_file_part",
             "complete_cloud_file_upload", "abort_cloud_file_upload",
             "delete_cloud_file",
         }
