@@ -289,7 +289,7 @@ class AndroidScrollingRegressionTests(unittest.TestCase):
 
     def test_modal_uses_one_touch_scroll_container_without_nested_scroll_trap(self):
         css = (ROOT / "cloudflare" / "public" / "static" / "style.css").read_text(encoding="utf-8")
-        self.assertIn(".memory-dialog-content{padding:20px;max-height:75vh;max-height:75dvh;overflow-x:hidden;overflow-y:auto", css)
+        self.assertIn(".memory-dialog-content{padding:20px;max-height:75dvh;max-height:75vh;overflow-x:hidden;overflow-y:auto", css)
         self.assertIn(".memory-content{max-height:none;overflow:visible;touch-action:auto", css)
 
     def test_service_worker_cache_version_is_synchronized(self):
