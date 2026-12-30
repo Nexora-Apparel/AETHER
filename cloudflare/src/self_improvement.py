@@ -124,6 +124,13 @@ def is_self_improvement_request(message: str, history: list[dict[str, Any]] | No
     )
 
 
+def has_regression_test_function(content: str) -> bool:
+    """Require at least one real Python test function in generated regression source."""
+    return isinstance(content, str) and bool(
+        re.search(r"^\s*(?:async\s+)?def test_[A-Za-z0-9_]+\(", content, re.MULTILINE)
+    )
+
+
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1131,7 +1138,7 @@ class SelfImprovementEngine:
             raise RuntimeError("self_improvement_patch_invalid")
         if not isinstance(test_content,str) or not test_content.strip() or len(test_content)>24000:
             raise RuntimeError("self_improvement_regression_test_invalid")
-        if not re.search(r"^\\s*(?:async\\s+)?def test_[A-Za-z0-9_]+\\(",test_content,re.MULTILINE):
+        if not has_regression_test_function(test_content):
             raise RuntimeError("self_improvement_regression_test_missing")
         candidate = apply_unified_hunks(source, patch)
         if candidate == source:
