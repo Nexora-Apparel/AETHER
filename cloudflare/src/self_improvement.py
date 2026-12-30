@@ -285,8 +285,12 @@ class D1ImprovementRepository:
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0014_diagnostic_evidence",),
         )
+        storage_migration = await self.db.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0015_veltrix_cloud_storage",),
+        )
         return (engine_migration is not None and ci_feedback_migration is not None
-                and diagnostic_migration is not None)
+                and diagnostic_migration is not None and storage_migration is not None)
 
     async def scheduler_due(self, now: datetime | None = None) -> bool:
         current = (now or utc_now()).astimezone(timezone.utc)
