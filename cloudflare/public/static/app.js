@@ -1591,7 +1591,7 @@
       event.target.value = "auto";
       return;
     }
-    if (choice === "kilo" && !window.confirm("Kilo Free is an anonymous external AI service. Your current message and relevant conversation context will be sent to Kilo; its free-model policy warns that upstream providers may log prompts and use them to improve services. No API key or payment is used. Continue?")) {
+    if (choice === "kilo" && !window.confirm("Kilo Free is an anonymous external AI service. Your current message and relevant conversation context will be sent to Kilo; some free models may require data collection and are processed under upstream providers' data policies. No API key or payment is used. Continue?")) {
       event.target.value = activeModelDriver;
       return;
     }
