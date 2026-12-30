@@ -205,11 +205,13 @@ class KiloAnonymousFreeProvider:
     def __init__(self, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
         self._transport = transport or FetchTransport()
         self._diagnostic = diagnostic or emit_provider_diagnostic
+        self.last_failure_reason = "not_attempted"
 
     async def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
         *, max_tokens: int = 1024, temperature: float = 0.6,
     ) -> ProviderResult | None:
+        self.last_failure_reason = "unavailable"
         body: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -229,21 +231,27 @@ class KiloAnonymousFreeProvider:
                 body,
             )
         except Exception:
-            self._diagnostic("kilo", "transport", "network_error")
+            self.last_failure_reason = "network_error"
+            self._diagnostic("kilo", "transport", self.last_failure_reason)
             return None
         if status == 429:
+            self.last_failure_reason = "rate_limited"
             self._diagnostic("kilo", "response", "http_429")
             return None
         if status >= 500:
+            self.last_failure_reason = "temporarily_unavailable"
             self._diagnostic("kilo", "response", "http_5xx")
             return None
         if status < 200 or status >= 300:
+            self.last_failure_reason = "request_rejected"
             self._diagnostic("kilo", "response", "http_4xx")
             return None
         choices = payload.get("choices") if isinstance(payload, dict) else None
         if not isinstance(choices, list) or not choices:
+            self.last_failure_reason = "empty_response"
             self._diagnostic("kilo", "response", "empty_choices")
             return None
+        self.last_failure_reason = ""
         return ProviderResult(
             payload=payload,
             model=str(payload.get("model") or self.model),
