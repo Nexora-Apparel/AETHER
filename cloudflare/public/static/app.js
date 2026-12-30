@@ -41,7 +41,7 @@
     let response;
     try {
       response = await fetch(path, {
-        ...options, signal: options.signal || activeAbortController?.signal, headers,
+        ...options, signal: options.signal === null ? undefined : (options.signal || activeAbortController?.signal), headers,
         credentials: "same-origin", cache: "no-store"
       });
     } catch (cause) {
@@ -545,42 +545,14 @@
         button.type = "button";
         button.className = "conversation-entry" + (task.conversation_id === selectedTaskId ? " selected" : "");
         button.textContent = task.title || "New chat";
-        button.title = "Hold for 5 seconds to reveal delete";
-        let holdTimer = 0;
-        let longPressTriggered = false;
-        const cancelHold = () => {
-          if (holdTimer) window.clearTimeout(holdTimer);
-          holdTimer = 0;
-        };
-        button.addEventListener("pointerdown", event => {
-          if (event.pointerType === "mouse" && event.button !== 0) return;
-          longPressTriggered = false;
-          cancelHold();
-          holdTimer = window.setTimeout(() => {
-            holdTimer = 0;
-            longPressTriggered = true;
-            remove.hidden = false;
-            row.classList.add("delete-revealed");
-            remove.focus({ preventScroll: true });
-          }, 5000);
-        });
-        button.addEventListener("pointerup", cancelHold);
-        button.addEventListener("pointercancel", cancelHold);
-        button.addEventListener("pointerleave", cancelHold);
-        button.addEventListener("contextmenu", event => event.preventDefault());
-        button.addEventListener("click", () => {
-          if (longPressTriggered) {
-            longPressTriggered = false;
-            return;
-          }
-          openConversation(task.conversation_id);
-        });
+        button.title = "Open chat";
+        button.addEventListener("click", () => openConversation(task.conversation_id));
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "conversation-delete";
         remove.textContent = "×";
         remove.title = "Delete chat";
-        remove.hidden = true;
+        remove.hidden = false;
         remove.setAttribute("aria-label", "Delete chat: " + (task.title || "New chat"));
         remove.addEventListener("click", event => {
           event.preventDefault();
@@ -635,6 +607,20 @@
     } catch { return null; }
   }
 
+  async function cacheDelete(key) {
+    try {
+      const db = await openDeviceCache();
+      if (!db) return;
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("records", "readwrite");
+        transaction.objectStore("records").delete(key);
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+      });
+      db.close();
+    } catch {}
+  }
+
   async function hydrateDeviceToken() {
     let token = "";
     try { token = localStorage.getItem(DEVICE_TOKEN_KEY) || ""; } catch {}
@@ -679,16 +665,28 @@
     );
     if (!confirmed) return;
     try {
-      await api("/v1/conversations/" + encodeURIComponent(conversationId), { method: "DELETE" });
+      const result = await api("/v1/conversations/" + encodeURIComponent(conversationId), {
+        method: "DELETE",
+        signal: null
+      });
+      if (!result || result.ok !== true || result.deleted !== true) {
+        throw new Error("The server did not confirm deletion.");
+      }
+      conversations = conversations.filter(item => item.conversation_id !== conversationId);
+      await cacheDelete("conversation:" + conversationId);
+      await cacheWrite("conversation-list", conversations);
       if (selectedTaskId === conversationId) {
         selectedTaskId = "";
+        clientHistory = [];
+        lastPrompt = "";
         $("#chat-messages").replaceChildren(emptyState());
         $("#suggestion-chips").hidden = false;
       }
+      renderHistory(conversations);
       await refreshHistory();
-      toast("Chat deleted.");
-    } catch {
-      toast("This chat couldn’t be deleted. Please try again.");
+      toast("Chat and its saved messages deleted.");
+    } catch (error) {
+      toast(error?.message || "This chat couldn’t be deleted. Please reconnect and try again.");
     }
   }
 
