@@ -327,6 +327,7 @@ async def trigger_self_improvement(
 class MediaGenerationRequest(BaseModel):
     prompt: str = Field(min_length=4, max_length=1200)
     style: str | None = Field(default=None, max_length=80)
+    provider: Literal["auto", "pollinations"] = "auto"
 
 
 class WishlistCreateRequest(BaseModel):
@@ -424,7 +425,7 @@ async def generate_image(
         if not await _reserve_media_budget(database, "image", 5):
             raise HTTPException(status_code=429, detail="The free image allowance for today is used. Try again tomorrow.")
         ai_binding = getattr(env, "AI", None)
-        if ai_binding is not None:
+        if ai_binding is not None and payload.provider != "pollinations":
             try:
                 generated = _plain_ai_value(await ai_binding.run(
                     "@cf/black-forest-labs/flux-1-schnell",
@@ -437,7 +438,7 @@ async def generate_image(
                     else:
                         image_data_url = "data:image/jpeg;charset=utf-8;base64," + image_value
                     return {"ok": True, "provider": "cloudflare-workers-ai",
-                            "image_data_url": image_data_url, "download_name": "aether-image.png"}
+                            "image_data_url": image_data_url, "download_name": "aether-image.jpg"}
                 if isinstance(image_value, (bytes, bytearray, memoryview)):
                     encoded = base64.b64encode(bytes(image_value)).decode("ascii")
                     return {"ok": True, "provider": "cloudflare-workers-ai",
