@@ -53,3 +53,5 @@ Repository CI validates the generated PR using the existing unit-test workflow. 
 ## Immediate owner-triggered execution
 
 The owner may start a self-improvement cycle through the authenticated POST /v1/self-improvement/run endpoint. It invokes the same credential verification, CI feedback, evaluation, evidence-backed research, and isolated proposal workflow used by cron. The manual trigger bypasses only the scheduled next_run_at timestamp; it does not bypass the existing one-cycle-per-UTC-day budget or the active-cycle guard. A run can therefore start immediately only when the daily slot is still available. The endpoint executes the bounded cycle in the request and returns its final result; it does not create an unbounded background queue. All generated changes remain isolated pull requests and require owner review and a separate release action.
+
+The immediate endpoint is intentionally synchronous so the caller receives a completed or failed outcome rather than a misleading queued acknowledgement.
