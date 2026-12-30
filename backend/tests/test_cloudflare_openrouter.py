@@ -7,6 +7,7 @@ from cloudflare.src.openrouter_runtime import (
     OPENROUTER_MODELS,
     OPENROUTER_ENDPOINT,
     OpenRouterLiveProvider,
+    KiloAnonymousFreeProvider,
     PollinationsLiveProvider,
 )
 
@@ -183,6 +184,47 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         result = await provider.complete([{"role": "user", "content": "hi"}], [])
         self.assertEqual(result.provider, "pollinations")
         self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer user-authorized-secret")
+
+
+
+class KiloAnonymousFreeProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_uses_anonymous_free_router_without_authorization_header(self):
+        transport = FakeTransport([
+            (200, {"model": "nvidia/nemotron-3.5-super-vl:free",
+                   "choices": [{"message": {"content": "free answer"}}]})
+        ])
+        events = []
+        provider = KiloAnonymousFreeProvider(
+            transport=transport, diagnostic=lambda *event: events.append(event)
+        )
+        result = await provider.complete([{"role": "user", "content": "hello"}], [])
+        self.assertEqual(result.provider, "kilo")
+        self.assertEqual(result.model, "nvidia/nemotron-3.5-super-vl:free")
+        self.assertEqual(transport.calls[0][0], KiloAnonymousFreeProvider.endpoint)
+        self.assertEqual(transport.calls[0][2]["model"], "kilo-auto/free")
+        self.assertNotIn("Authorization", transport.calls[0][1])
+        self.assertEqual(events, [])
+
+    async def test_kilo_429_returns_none_for_cloudflare_failover(self):
+        transport = FakeTransport([(429, {"error": "rate limited"})])
+        events = []
+        provider = KiloAnonymousFreeProvider(
+            transport=transport, diagnostic=lambda *event: events.append(event)
+        )
+        result = await provider.complete([{"role": "user", "content": "hello"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(events, [("kilo", "response", "http_429")])
+
+    async def test_kilo_network_failure_is_safely_reported(self):
+        transport = FakeTransport([RuntimeError("private transport detail")])
+        events = []
+        provider = KiloAnonymousFreeProvider(
+            transport=transport, diagnostic=lambda *event: events.append(event)
+        )
+        result = await provider.complete([{"role": "user", "content": "private prompt"}], [])
+        self.assertIsNone(result)
+        self.assertEqual(events, [("kilo", "transport", "network_error")])
+        self.assertNotIn("private", repr(events))
 
 
 if __name__ == "__main__":
