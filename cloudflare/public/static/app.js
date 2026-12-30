@@ -1529,7 +1529,7 @@
         const descriptionText = cleanDisplayText(item.description || item.summary || "");
         const status = document.createElement("small");
         status.className = section === "goals" ? "goal-status" : "";
-        status.textContent = cleanDisplayText(item.status || (item.enabled ? "Enabled" : "Disabled") || "Not started");
+        status.textContent = cleanDisplayText(item.status || (section === "goals" ? "Not started" : (item.enabled ? "Enabled" : "Disabled")));
         row.append(title);
         if (section === "goals" && descriptionText) {
           const description = document.createElement("p");
