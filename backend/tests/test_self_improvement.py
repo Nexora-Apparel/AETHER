@@ -64,6 +64,32 @@ class SelfImprovementEvaluatorTests(unittest.TestCase):
         self.assertFalse(validate_patch_path("secrets.txt"))
 
 
+class OpenRouterCodingModelTests(unittest.IsolatedAsyncioTestCase):
+    async def test_task_specific_qwen_model_override_is_used(self):
+        from cloudflare.src.openrouter_runtime import OpenRouterLiveProvider
+
+        class Ledger:
+            async def reserve_request(self):
+                return True
+
+        class Transport:
+            def __init__(self):
+                self.body = None
+            async def post_json(self, endpoint, headers, body):
+                self.body = body
+                return 200, {"choices":[{"message":{"content":"{}"}}]}
+
+        transport = Transport()
+        provider = OpenRouterLiveProvider("test-key-not-a-secret", Ledger(), transport=transport)
+        result = await provider.complete(
+            [{"role":"user","content":"test"}], [],
+            models=("qwen/qwen-2.5-coder-32b-instruct:free",),
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(transport.body["model"], "qwen/qwen-2.5-coder-32b-instruct:free")
+        self.assertEqual(result.provider, "openrouter")
+
+
 class RepositoryFileReaderTests(unittest.IsolatedAsyncioTestCase):
     async def test_reads_only_validated_utf8_file_from_pinned_ref(self):
         import base64
