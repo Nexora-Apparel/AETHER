@@ -170,16 +170,18 @@ def build_targeted_line_windows(source: str, request: str, *, radius: int = 40,
     spans: list[list[int]] = []
     half = min(radius, (max_lines - 1) // 2)
     for index in sorted(set(matches)):
-        start, end = max(0, index - half), min(len(lines), index + half + 1)
+        if spans and index < spans[-1][1]:
+            # The existing window already contains this match. Keep patch windows
+            # disjoint so applying two hunks can never overwrite the same lines.
+            continue
+        start = max(0, index - half)
+        if spans:
+            start = max(start, spans[-1][1])
+        end = min(len(lines), index + half + 1)
         if end - start > max_lines:
             end = start + max_lines
-        if spans and start <= spans[-1][1]:
-            merged_start, merged_end = spans[-1][0], max(spans[-1][1], end)
-            merged_text = "".join(lines[merged_start:merged_end])
-            if merged_end - merged_start <= max_lines and len(merged_text) <= max_chars:
-                spans[-1][1] = merged_end
-                continue
-        spans.append([start, end])
+        if end > start:
+            spans.append([start, end])
     windows: list[dict[str, Any]] = []
     for start, end in spans:
         while end - start > 1 and len("".join(lines[start:end])) > max_chars:
