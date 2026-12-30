@@ -47,18 +47,22 @@
 .voice-controls{width:100%;display:flex;gap:10px}.voice-controls button{flex:1;min-height:44px;padding:0 12px;border-radius:12px;font-size:13px;font-weight:600}.voice-primary{border:1px solid #d5e5d9;background:#dce9df;color:#17241b}.voice-secondary{border:1px solid #4b4b4b;background:#303030;color:#eee}
 .voice-note{max-width:310px;margin:18px 0 0;color:#888;font-size:11px;line-height:1.5}
 
-/* Expandable progress summary: status only, never private model reasoning. */
-.thinking-accordion{width:fit-content;max-width:100%;margin:0 0 4px;border:1px solid #3c3c3c;border-radius:999px;background:#292929;overflow:hidden}
-.thinking-toggle{min-height:34px;display:flex;align-items:center;gap:10px;padding:0 12px;border:0;background:transparent;color:#ddd;font-size:12px}
-.thinking-title{font-weight:650;letter-spacing:.01em}
-.thinking-elapsed{color:#999;font-size:11px;font-variant-numeric:tabular-nums}
-.thinking-chevron{color:#999;transition:transform .18s ease}
-.thinking-toggle[aria-expanded="true"] .thinking-chevron{transform:rotate(180deg)}
-.thinking-panel{padding:0 15px 12px;border-top:1px solid #3b3b3b}
-.thinking-steps{display:grid;gap:7px;margin:10px 0 0;padding:0 0 0 17px;color:#929292;font-size:11px;line-height:1.45}
-.thinking-steps li.complete{color:#9dc5a8}
-.thinking-steps li.active{color:#eee}
-.thinking-steps li.active::marker{color:#9dc5a8}
+/* Borderless live execution timeline. Only reached application stages are rendered. */
+.thinking-accordion{width:100%;max-width:100%;margin:0 0 5px;background:transparent;color:#d7d7d7}
+.thinking-toggle{min-height:34px;max-width:100%;display:inline-flex;align-items:center;gap:8px;padding:2px 0;border:0;background:transparent;color:#d7d7d7;font-size:12px;line-height:1.4;text-align:left;white-space:normal}
+.thinking-grid-icon{display:inline-grid;place-items:center;width:17px;height:17px;flex:none;color:#a8c6b0;font-size:17px;animation:thinking-grid-pulse 1.8s ease-in-out infinite}
+@keyframes thinking-grid-pulse{0%,100%{opacity:.58;transform:rotate(0)}50%{opacity:1;transform:rotate(45deg)}}
+.thinking-elapsed{font-size:12px;font-weight:550;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.thinking-chevron{display:inline-block;flex:none;color:#999;font-size:19px;line-height:1;transition:transform .18s ease}
+.thinking-toggle[aria-expanded="true"] .thinking-chevron{transform:rotate(90deg)}
+.thinking-panel{max-width:100%;padding:5px 0 8px 7px;border:0}
+.thinking-steps{display:grid;gap:9px;margin:3px 0 0;padding:0;list-style:none;color:#858585;font-size:12px;line-height:1.45}
+.thinking-step{display:flex;align-items:flex-start;gap:9px;min-width:0}
+.thinking-step-icon{width:16px;flex:none;text-align:center;opacity:.8}
+.thinking-step-label{min-width:0;overflow-wrap:anywhere}
+.thinking-step.complete{color:#9bb6a1}
+.thinking-step.active{color:#ededed}
+.thinking-step.active .thinking-step-icon{opacity:1}
 .media-card{width:min(100%,620px);margin:10px 0 12px;padding:9px;border:1px solid #414141;border-radius:16px;background:#1a1a1a;overflow:hidden}
 .media-card img,.media-card video{display:block;width:100%;max-height:520px;object-fit:contain;border-radius:10px;background:#111}
 .media-caption{margin:9px 2px;color:#aaa;font-size:11px;line-height:1.45;white-space:normal}
@@ -76,3 +80,7 @@
 .section-primary-button{min-height:38px;align-self:flex-start;margin-top:8px;padding:0 13px;border:1px solid #5d7965;border-radius:9px;background:#31483a;color:#e4f0e7;font-size:12px;font-weight:650}
 .section-primary-button:disabled{opacity:.55;cursor:wait}
 @media(max-width:600px){.thinking-toggle{min-height:32px}.media-card{max-width:100%}.media-card img,.media-card video{max-height:58vh}}
+
+/* Visible install affordance for Android browsers; prompt is used when supported. */
+.install-app-button{flex:none;min-height:34px;padding:0 10px;border:1px solid #505050;border-radius:9px;background:#292929;color:#e5e5e5;font-size:11px;font-weight:650;white-space:nowrap}.install-app-button:active{background:#383838}
+@media(max-width:380px){.install-app-button{padding:0 7px;font-size:10px}.model-selector{max-width:42vw}}

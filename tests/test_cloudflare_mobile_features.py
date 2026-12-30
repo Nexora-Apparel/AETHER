@@ -66,7 +66,9 @@ class MobileExperienceContractTests(unittest.TestCase):
 
     def test_live_progress_is_collapsible_and_does_not_render_plain_thinking_text(self):
         self.assertIn("createThinkingAccordion", self.client)
-        self.assertIn("Thinking / Reasoning", self.client)
+        self.assertIn("Thinking for ", self.client)
+        self.assertIn("thinking-steps", self.client)
+        self.assertIn("aria-expanded", self.client)
         self.assertIn("Thought for ", self.client)
         self.assertNotIn('addMessage("assistant", "Thinking…"', self.client)
         self.assertIn(".thinking-toggle", self.css)
@@ -79,7 +81,15 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v3", self.sw)
+        self.assertIn("aether-shell-v4", self.sw)
+        self.assertIn("/static/icon-192.png", self.sw)
+        self.assertIn("/static/icon-512.png", self.sw)
+        icon_sources = [item["src"] for item in manifest["icons"]]
+        self.assertIn("/static/icon-192.png", icon_sources)
+        self.assertIn("/static/icon-512.png", icon_sources)
+        self.assertIn('id="install-app-button"', self.html)
+        self.assertIn("beforeinstallprompt", self.client)
+        self.assertIn("appinstalled", self.client)
         self.assertIn("data-section=\"self-improvement\"", self.html)
         self.assertIn('data-prompt="Create a video of "', self.html)
 
