@@ -1073,7 +1073,7 @@ class SelfImprovementEngine:
         if target not in set(inventory.get("paths", [])):
             raise RuntimeError("target_source_not_found")
         if progress:
-            await progress("action", "📂 Reading " + target)
+            await progress("action", "📂 Reading " + target + "…")
             await progress("action", "📂 Reading " + test_path)
         ref = await workspace.request("GET", f"/repos/{REPOSITORY}/git/ref/heads/{inventory['default_branch']}")
         base_sha = str((ref.get("object") or {}).get("sha") or "")
@@ -1087,10 +1087,10 @@ class SelfImprovementEngine:
             return await workspace.read_repo_file(path, ref=base_sha, max_chars=limit)
         source = await read_pinned(target, 180000)
         if progress:
-            await progress("action", "📂 Reading cloudflare/src/self_improvement.py")
+            await progress("action", "📂 Reading cloudflare/src/self_improvement.py…")
         engine_context = await read_pinned("cloudflare/src/self_improvement.py", 60000)
         if progress:
-            await progress("action", "📂 Reading WISHLIST.md")
+            await progress("action", "📂 Reading WISHLIST.md…")
         wishlist_context = await read_pinned("WISHLIST.md", 14000, optional=True)
         test_source = await read_pinned(test_path, 30000, optional=True)
         if progress:
@@ -1145,6 +1145,8 @@ class SelfImprovementEngine:
             regression_test={"path":test_path,"content":test_content},
             expected_base_sha=base_sha,
         )
+        if progress:
+            await progress("action", f"🛠️ Opened self-improvement PR #{pr['number']}")
         return {"changed":True,"rationale":rationale[:1000],"target_path":target,
                 "test_path":test_path,"model":result.model,"provider":result.provider,**pr}
 
