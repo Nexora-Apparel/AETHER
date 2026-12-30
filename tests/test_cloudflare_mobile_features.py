@@ -81,7 +81,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v5", self.sw)
+        self.assertIn("aether-shell-v6", self.sw)
         self.assertIn("/static/icon-192.png", self.sw)
         self.assertIn("/static/icon-512.png", self.sw)
         icon_sources = [item["src"] for item in manifest["icons"]]
