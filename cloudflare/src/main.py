@@ -1045,10 +1045,9 @@ async def generate_image(
         raise HTTPException(status_code=422, detail="Describe the image you want to create")
     database = D1Database(env.AETHER_DB)
     try:
-        if not await _reserve_media_budget(database, "image", 15):
-            raise HTTPException(status_code=429, detail="The free image allowance for today is used. Try again tomorrow.")
+        cloudflare_image_budget = await _reserve_media_budget(database, "image", 15)
         ai_binding = getattr(env, "AI", None)
-        if ai_binding is not None and payload.provider != "pollinations":
+        if cloudflare_image_budget and ai_binding is not None and payload.provider != "pollinations":
             try:
                 generated = _plain_ai_value(await ai_binding.run(
                     "@cf/black-forest-labs/flux-1-schnell",
@@ -1073,7 +1072,7 @@ async def generate_image(
         image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=1024&height=1024&model=flux&nologo=true"
         return {"ok": True, "provider": "pollinations-keyless-fallback",
                 "image_url": image_url, "download_name": "aether-image.png",
-                "notice": "Free community fallback; availability and rate limits are not guaranteed."}
+                "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Free community fallback; availability and rate limits are not guaranteed."}
     except HTTPException:
         raise
     except Exception:
@@ -1782,7 +1781,7 @@ async def chat(
             r"\b(?:search(?: the web| online)?|web search|research|look up|find (?:information|sources) online)\b",
             payload.message or "", re.IGNORECASE,
         ) or (re.search(r"https?://[^\s<>]+", payload.message or "") and re.search(r"\b(?:read|open|summari[sz]e|review|extract)\b", payload.message or "", re.IGNORECASE)):
-            research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None))
+            research_result = await execute_research(payload.message, force=payload.research_enabled, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
             context.append({
                 "role": "system",
                 "content": (
