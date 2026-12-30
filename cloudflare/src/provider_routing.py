@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-ProviderMode = Literal["auto", "cloudflare", "openrouter"]
+ProviderMode = Literal["auto", "cloudflare", "openrouter", "kilo"]
 CLOUDFLARE_CHAT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 
 _ENGINEERING_INTENT = re.compile(
@@ -26,7 +26,7 @@ _ENGINEERING_ACTION = re.compile(
 
 
 def normalize_provider_mode(value: str | None) -> ProviderMode:
-    if value in {"auto", "cloudflare", "openrouter"}:
+    if value in {"auto", "cloudflare", "openrouter", "kilo"}:
         return value
     return "auto"
 
