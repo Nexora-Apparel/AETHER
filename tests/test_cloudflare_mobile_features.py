@@ -56,7 +56,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         route = source[source.index("async def _complete_live_chat("):source.index("def _is_source_inspection_refusal")]
         self.assertIn('provider_mode in {"auto", "kilo"}', route)
         self.assertIn("KiloAnonymousFreeProvider(", route)
-        self.assertIn("falling back to Kilo Auto Free", route)
+        self.assertIn("Cloudflare unavailable; trying Kilo Auto Free", route)
         # A casual prompt such as "You good?" must not require a search API or
         # an explicit search toggle before provider fallback can answer it.
         self.assertIn('provider_mode: Literal["auto"', source)
