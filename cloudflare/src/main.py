@@ -534,8 +534,8 @@ async def create_creator_storage_upload(
 
     part_size = _CREATOR_STORAGE_PART_BYTES
     expected_parts = (total_bytes + part_size - 1) // part_size
-    # Reserve create + every part + one terminal operation (complete or abort).
-    reserved_operations = expected_parts + 2
+    # Reserve create + one terminal operation; each actual part attempt is reserved separately.
+    reserved_operations = 2
     upload_id = secrets.token_urlsafe(24)
     file_id = secrets.token_urlsafe(18)
     owner_prefix = hashlib.sha256(owner.owner_id.encode("utf-8")).hexdigest()
