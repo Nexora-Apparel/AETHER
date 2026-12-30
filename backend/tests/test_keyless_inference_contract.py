@@ -63,5 +63,39 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("not a keyless or guaranteed-free service", docs)
 
 
+    def test_auto_failover_chains_kilo_openrouter_and_pollinations(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        provider = (ROOT / "cloudflare/src/openrouter_runtime.py").read_text()
+        self.assertIn("Kilo Auto Free ", source)
+        self.assertIn("falling back to OpenRouter :free", source)
+        self.assertIn("OpenRouter unavailable; trying Pollinations.ai", source)
+        self.assertIn("last_failure_reason = \"rate_limited\"", provider)
+        self.assertIn("PollinationsLiveProvider(pollinations_key)", source)
+
+    def test_cloudflare_daily_quota_is_persisted_and_skips_second_model(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        migration = (ROOT / "cloudflare/migrations/0020_workers_ai_quota_state.sql").read_text()
+        self.assertIn("workers_ai_quota_state", source)
+        self.assertIn("daily quota already exhausted; skipping both model retries", source)
+        self.assertIn("daily quota exhausted; skipping its second model", source)
+        self.assertIn("workers_ai_quota_state", migration)
+        self.assertIn("0020_workers_ai_quota_state", migration)
+
+    def test_repository_inspection_does_not_launch_redundant_research(self):
+        source = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn("not repository_inspection_requested", source)
+        self.assertIn('str(item.get("content", ""))[:5000]', source)
+        self.assertIn('}, ensure_ascii=False)[:24000]', source)
+
+    def test_android_scroll_is_not_globally_cancelled(self):
+        script = (ROOT / "cloudflare/public/static/app.js").read_text()
+        css = (ROOT / "cloudflare/public/static/style.css").read_text()
+        self.assertNotIn('document.addEventListener("touchmove"', script)
+        self.assertIn("height:100dvh", css)
+        self.assertIn("overscroll-behavior-y:contain", css)
+        self.assertIn("padding-bottom:96px", css)
+        self.assertIn("min-width:0;white-space:nowrap", css)
+
+
 if __name__ == "__main__":
     unittest.main()
