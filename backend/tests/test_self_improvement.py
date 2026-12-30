@@ -63,11 +63,13 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 return {"default_branch": "main"}
             if method == "GET" and path == "/repos/Nexora-Apparel/AETHER/git/ref/heads/main":
                 return {"object": {"sha": "base-sha"}}
+            if method == "GET" and path == "/repos/Nexora-Apparel/AETHER/pulls?state=open&per_page=100":
+                return []
             if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/git/refs":
                 return {"ref": body["ref"]}
             if method == "GET" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
                 return {"sha": "existing-file-sha"}
-            if method == "PUT" and path == "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py":
+            if method == "PUT" and path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
                 return {"commit": {"sha": "commit-sha"}}
             if method == "POST" and path == "/repos/Nexora-Apparel/AETHER/pulls":
                 return {"number": 123, "html_url": "https://github.com/Nexora-Apparel/AETHER/pull/123"}
@@ -75,7 +77,8 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
         workspace = GitHubWorkspace("test-token-never-logged", transport=transport)
         result = await workspace.create_improvement_pr(
-            "cloudflare/src/example.py", "VALUE = 2\n", "Correct a measured edge case."
+            "cloudflare/src/example.py", "VALUE = 2\n", "Correct a measured edge case.",
+            regression_test={"path":"backend/tests/test_self_improvement.py","content":"def test_value():\n    assert VALUE == 2\n"},
         )
 
         self.assertEqual(result["number"], 123)
@@ -83,9 +86,12 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["url"], "https://github.com/Nexora-Apparel/AETHER/pull/123")
         ref_call = next(call for call in calls if call[1].endswith("/git/refs"))
         self.assertEqual(ref_call[2]["ref"], "refs/heads/" + result["branch"])
-        put_call = next(call for call in calls if call[0] == "PUT")
-        self.assertEqual(put_call[2]["branch"], result["branch"])
-        self.assertEqual(put_call[2]["sha"], "existing-file-sha")
+        put_calls = [call for call in calls if call[0] == "PUT"]
+        self.assertEqual(len(put_calls), 2)
+        self.assertEqual({call[1].rsplit("/", 1)[-1] for call in put_calls},
+                         {"example.py", "test_self_improvement.py"})
+        self.assertTrue(all(call[2]["branch"] == result["branch"] for call in put_calls))
+        self.assertTrue(all(call[2]["sha"] == "existing-file-sha" for call in put_calls))
         pr_call = next(call for call in calls if call[1].endswith("/pulls"))
         self.assertEqual(pr_call[2]["head"], result["branch"])
         self.assertEqual(pr_call[2]["base"], "main")
@@ -180,14 +186,23 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
         async def transport(method, path, body):
             calls.append(path)
             if path.endswith("/pulls?state=open&per_page=20"):
-                return [{"number": 41, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"}}]
+                return [{"number": 41, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"},
+                     "base": {"sha": "main-base-sha"}}]
             if "?branch=main" in path:
                 return {"workflow_runs": [
-                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_sha": "main-base-sha"}
+                ]}
+            if "?head_sha=main-base-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "workflow_id": 7, "status": "completed",
+                     "conclusion": "success", "head_sha": "main-base-sha", "head_branch": "main",
+                     "event": "push"}
                 ]}
             if "?head_sha=candidate-sha" in path:
                 return {"workflow_runs": [
-                    {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+                    {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_branch": "agent/self-improve-test", "event": "pull_request"}
                 ]}
             raise AssertionError(f"Unexpected GitHub path: {path}")
 
@@ -212,3 +227,309 @@ class CIObservationIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(repository.observations), 1)
         self.assertEqual(repository.observations[0]["outcome"], "success")
         self.assertEqual(repository.observations[0]["baseline_run_id"], 10)
+
+    async def test_push_run_on_candidate_sha_is_not_accepted_as_pr_ci(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        async def transport(method, path, body):
+            if path.endswith("/pulls?state=open&per_page=20"):
+                return [{"number": 42, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"},
+                         "base": {"sha": "main-base-sha"}}]
+            if "?branch=main" in path:
+                return {"workflow_runs": []}
+            if "?head_sha=main-base-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 10, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_sha": "main-base-sha", "head_branch": "main", "event": "push"}
+                ]}
+            if "?head_sha=candidate-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 23, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_branch": "agent/self-improve-test", "event": "push"}
+                ]}
+            raise AssertionError(f"Unexpected GitHub path: {path}")
+
+        class FakeRepository:
+            async def has_ci_observation(self, run_id):
+                return False
+            async def record_ci_observation(self, **kwargs):
+                raise AssertionError("non-PR CI must not be persisted")
+
+        result = await GitHubWorkspace("test-token", transport=transport).collect_ci_observations(
+            FakeRepository()
+        )
+        self.assertEqual(result["observed"], 0)
+        self.assertEqual(result["skipped"], 1)
+
+    async def test_dispatch_run_on_base_sha_is_not_accepted_as_main_baseline(self):
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        async def transport(method, path, body):
+            if path.endswith("/pulls?state=open&per_page=20"):
+                return [{"number": 43, "head": {"ref": "agent/self-improve-test", "sha": "candidate-sha"},
+                         "base": {"sha": "main-base-sha"}}]
+            if "?branch=main" in path:
+                return {"workflow_runs": []}
+            if "?head_sha=main-base-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 11, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_sha": "main-base-sha", "head_branch": "main", "event": "workflow_dispatch"}
+                ]}
+            if "?head_sha=candidate-sha" in path:
+                return {"workflow_runs": [
+                    {"id": 24, "workflow_id": 7, "status": "completed", "conclusion": "success",
+                     "head_branch": "agent/self-improve-test", "event": "pull_request"}
+                ]}
+            raise AssertionError(f"Unexpected GitHub path: {path}")
+
+        class FakeRepository:
+            async def has_ci_observation(self, run_id):
+                return False
+            async def record_ci_observation(self, **kwargs):
+                raise AssertionError("inconclusive CI must not be persisted")
+
+        result = await GitHubWorkspace("test-token", transport=transport).collect_ci_observations(
+            FakeRepository()
+        )
+        self.assertEqual(result["observed"], 0)
+        self.assertEqual(result["skipped"], 1)
+
+
+class DiagnosticGuardrailRegressionTests(unittest.TestCase):
+    def test_test_write_allowlist_is_narrow(self):
+        self.assertTrue(validate_patch_path("tests/test_diagnostic_evidence.py"))
+        self.assertFalse(validate_patch_path("tests/diagnostic_evidence.py"))
+        self.assertFalse(validate_patch_path("tests/fixtures/payload.json"))
+        self.assertFalse(validate_patch_path("tests/test_secrets.py"))
+
+    def test_ci_baseline_must_match_exact_pr_base_sha(self):
+        candidate = {"id": 22, "workflow_id": 7, "status": "completed", "conclusion": "success"}
+        unrelated_baseline = {
+            "id": 11, "workflow_id": 7, "status": "completed",
+            "conclusion": "success", "head_sha": "different-commit",
+        }
+        result = evaluate_ci_gate(candidate, unrelated_baseline, "expected-base-commit")
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertFalse(result["accepted"])
+
+        exact_baseline = {
+            "id": 12, "workflow_id": 7, "status": "completed",
+            "conclusion": "success", "head_sha": "expected-base-commit",
+        }
+        result = evaluate_ci_gate(candidate, exact_baseline, "expected-base-commit")
+        self.assertEqual(result["status"], "eligible_for_human_review")
+        self.assertTrue(result["accepted"])
+
+
+class ExperienceLessonRetrievalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recent_lessons_returns_bounded_sanitized_context(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            def __init__(self):
+                self.limit = None
+            async def fetch_all(self, sql, params):
+                self.limit = params[0]
+                return [{
+                    "category": "reliability",
+                    "lesson": "Verify current source before proposing a correction.",
+                    "evidence_count": 3,
+                    "confidence": 1.4,
+                    "updated_at": "2026-12-30T00:00:00Z",
+                }]
+
+        database = FakeDatabase()
+        lessons = await D1ImprovementRepository(database).recent_lessons(100)
+        self.assertEqual(database.limit, 20)
+        self.assertEqual(len(lessons), 1)
+        self.assertEqual(lessons[0]["evidence_count"], 3)
+        self.assertEqual(lessons[0]["confidence"], 0.99)
+
+
+class DiagnosticEvidenceLedgerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_model_findings_are_unverified_and_bound_to_source_commit(self):
+        from cloudflare.src.self_improvement import normalize_diagnostic_finding
+
+        commit = "a" * 40
+        payload = {
+            "source_commit": commit,
+            "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 100,
+            "line_end": 108,
+            "finding_type": "suspected_defect",
+            "observed_behavior": "The research cycle omits persisted lessons from its model context.",
+            "expected_behavior": "The evaluator should receive and verify stored lessons.",
+            "evidence": ["The prompt payload contains performance and source_file but no lesson records."],
+            "confidence": 0.8,
+            "status": "verified",
+        }
+        result = normalize_diagnostic_finding(
+            payload, commit, "cloudflare/src/self_improvement.py"
+        )
+        self.assertEqual(result["status"], "unverified")
+        self.assertEqual(len(result["fingerprint"]), 64)
+        self.assertEqual(result["fingerprint"], normalize_diagnostic_finding(
+            payload, commit, "cloudflare/src/self_improvement.py"
+        )["fingerprint"])
+        with self.assertRaises(ValueError):
+            normalize_diagnostic_finding(
+                payload, "b" * 40, "cloudflare/src/self_improvement.py"
+            )
+
+    async def test_diagnostic_finding_rejects_credential_like_evidence(self):
+        from cloudflare.src.self_improvement import normalize_diagnostic_finding
+
+        payload = {
+            "source_commit": "a" * 40,
+            "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 1,
+            "line_end": 1,
+            "finding_type": "suspected_defect",
+            "observed_behavior": "Observed behavior",
+            "expected_behavior": "Expected behavior",
+            "evidence": ["Authorization header contained Bearer abcdefghijklmnop"],
+            "confidence": 0.5,
+        }
+        with self.assertRaises(ValueError):
+            normalize_diagnostic_finding(
+                payload, "a" * 40, "cloudflare/src/self_improvement.py"
+            )
+
+    async def test_diagnostic_finding_requires_concrete_evidence(self):
+        from cloudflare.src.self_improvement import normalize_diagnostic_finding
+
+        payload = {
+            "source_commit": "a" * 40,
+            "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 1,
+            "line_end": 1,
+            "finding_type": "test_gap",
+            "observed_behavior": "Observed behavior",
+            "expected_behavior": "Expected behavior",
+            "evidence": [],
+            "confidence": 0.5,
+        }
+        with self.assertRaises(ValueError):
+            normalize_diagnostic_finding(
+                payload, "a" * 40, "cloudflare/src/self_improvement.py"
+            )
+
+    async def test_diagnostic_finding_is_persisted_as_unverified(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            def __init__(self):
+                self.calls = []
+            async def execute(self, sql, params):
+                self.calls.append((sql, params))
+                return {"meta": {"changes": 1}}
+
+        database = FakeDatabase()
+        repository = D1ImprovementRepository(database)
+        finding = {
+            "finding_id": "f" * 32, "fingerprint": "f" * 64,
+            "source_commit": "a" * 40, "file_path": "cloudflare/src/self_improvement.py",
+            "line_start": 1, "line_end": 2, "finding_type": "test_gap",
+            "observed_behavior": "Observed", "expected_behavior": "Expected",
+            "evidence": ["Concrete source evidence"], "confidence": 0.7,
+        }
+        inserted = await repository.record_diagnostic_finding(finding)
+        self.assertTrue(inserted)
+        self.assertIn("diagnostic_findings", database.calls[0][0])
+        self.assertIn("unverified", database.calls[0][1])
+
+
+class UnifiedPatchApplicationTests(unittest.TestCase):
+    def test_applies_context_checked_unified_hunks(self):
+        from cloudflare.src.self_improvement import apply_unified_hunks
+
+        source = "alpha = 1\nbeta = 2\n"
+        patch = (
+            "@@ -1,2 +1,2 @@\n"
+            " alpha = 1\n"
+            "-beta = 2\n"
+            "+beta = 3\n"
+        )
+        self.assertEqual(
+            apply_unified_hunks(source, patch),
+            "alpha = 1\nbeta = 3\n",
+        )
+
+    def test_rejects_patch_when_context_does_not_match_pinned_source(self):
+        from cloudflare.src.self_improvement import apply_unified_hunks
+
+        with self.assertRaises(ValueError):
+            apply_unified_hunks(
+                "actual = 1\n",
+                "@@ -1,1 +1,1 @@\n-wrong = 1\n+actual = 2\n",
+            )
+
+    def test_applies_zero_context_insertion_after_existing_line(self):
+        from cloudflare.src.self_improvement import apply_unified_hunks
+
+        self.assertEqual(
+            apply_unified_hunks(
+                "first\nthird\n",
+                "@@ -1,0 +2,1 @@\n+second\n",
+            ),
+            "first\nsecond\nthird\n",
+        )
+
+
+class ImmediateSelfImprovementReservationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_manual_cycle_bypasses_schedule_but_keeps_daily_reservation(self):
+        from cloudflare.src.self_improvement import SelfImprovementEngine
+
+        class FakeRepository:
+            def __init__(self):
+                self.force = None
+                self.recorded = None
+            async def reserve_cycle(self, *, force=False):
+                self.force = force
+                return True
+            async def record_run(self, *args, **kwargs):
+                self.recorded = (args, kwargs)
+
+        repository = FakeRepository()
+        run_id = await SelfImprovementEngine(repository).begin_cycle(
+            "test-token", trigger="manual", force_due=True
+        )
+        self.assertTrue(run_id)
+        self.assertTrue(repository.force)
+        self.assertEqual(repository.recorded[0][2], "manual")
+        self.assertIn("Owner-triggered", repository.recorded[0][3])
+
+    async def test_manual_cycle_does_not_start_when_daily_slot_is_taken(self):
+        from cloudflare.src.self_improvement import SelfImprovementEngine
+
+        class FakeRepository:
+            async def reserve_cycle(self, *, force=False):
+                self.force = force
+                return False
+
+        repository = FakeRepository()
+        run_id = await SelfImprovementEngine(repository).begin_cycle(
+            "test-token", trigger="manual", force_due=True
+        )
+        self.assertIsNone(run_id)
+        self.assertTrue(repository.force)
+
+    async def test_scheduler_reservation_is_atomic_and_blocks_active_cycles(self):
+        from cloudflare.src.self_improvement import D1ImprovementRepository
+
+        class FakeDatabase:
+            def __init__(self):
+                self.statement = None
+                self.params = None
+            async def execute(self, statement, params):
+                self.statement, self.params = statement, params
+                return {"meta": {"changes": 1}}
+
+        database = FakeDatabase()
+        result = await D1ImprovementRepository(database).reserve_cycle(force=True)
+        self.assertTrue(result)
+        self.assertIn("? = 1 OR julianday(next_run_at)", database.statement)
+        self.assertIn("NOT EXISTS", database.statement)
+        self.assertIn("status = 'running'", database.statement)
+        self.assertEqual(database.params[5], 1)
+        self.assertEqual(database.params[8], 1)

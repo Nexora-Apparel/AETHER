@@ -179,10 +179,10 @@ if (!result.includes("cloudflare/src/main.py") || !result.includes("assistant_co
         self.assertIn("Access signing key was not found after JWKS refresh", source)
 
     def test_self_improvement_failure_records_stage_and_safe_reason(self):
-        source = (ROOT / "cloudflare/src/main.py").read_text()
-        self.assertIn('failure_code = "cycle_" + cycle_stage[:32] + "_" + error_type', source)
-        self.assertIn('improvements.audit(run_id, "cycle_failure", "failed", failure_detail)', source)
-        self.assertIn('safe_reason = safe_reason.replace(github_token, "[redacted]")', source)
+        source = (ROOT / "cloudflare/src/improvement_runner.py").read_text()
+        self.assertIn('error_code = "cycle_" + stage[:32] + "_" + error_type', source)
+        self.assertIn('repository.audit(run_id, "cycle_failure", "failed", detail)', source)
+        self.assertIn('reason = reason.replace(token, "[redacted]")', source)
 
     def test_workers_ai_proposal_parser_accepts_native_and_compatible_envelopes(self):
         import ast
