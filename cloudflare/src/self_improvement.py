@@ -28,7 +28,7 @@ IMPROVEMENT_TARGET_TEST_PAIRS = {
     "cloudflare/src/research_runtime.py": "tests/test_research_runtime.py",
     "cloudflare/src/chat_repository.py": "tests/test_chat_memory_repository.py",
     "cloudflare/src/main.py": "tests/test_chat_self_improvement_tool.py",
-    "cloudflare/src/self_improvement.py": "backend/tests/test_self_improvement_engine_targeted.py",
+    "cloudflare/src/self_improvement.py": "tests/test_self_improvement_engine_targeted.py",
 }
 
 
