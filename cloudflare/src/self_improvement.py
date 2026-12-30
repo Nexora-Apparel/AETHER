@@ -639,6 +639,25 @@ class GitHubWorkspace:
                  if item.get("type") == "blob" and item.get("path","").endswith((".py",".md",".sql"))]
         return {"default_branch": metadata["default_branch"], "paths": paths[:300]}
 
+    async def read_repo_file(self, path: str, *, ref: str | None = None,
+                             max_chars: int = 60000) -> str:
+        """Read one validated UTF-8 repository file from a pinned Git ref."""
+        if not validate_patch_path(path) or not isinstance(max_chars, int) or not 1 <= max_chars <= 60000:
+            raise ValueError("repository_file_read_rejected")
+        metadata = await self.request("GET", f"/repos/{self.repository}")
+        selected_ref = ref or metadata.get("default_branch")
+        if not isinstance(selected_ref, str) or not selected_ref:
+            raise RuntimeError("repository_default_branch_unavailable")
+        record = await self.request(
+            "GET", f"/repos/{self.repository}/contents/{path}?ref={selected_ref}"
+        )
+        if not isinstance(record, dict) or record.get("encoding") != "base64":
+            raise RuntimeError("repository_file_unreadable")
+        content = base64.b64decode(record.get("content", "")).decode("utf-8")
+        if len(content) > max_chars:
+            raise RuntimeError("repository_file_exceeds_limit")
+        return content
+
     async def inspect_repository_sources(self, max_files: int = 4) -> dict[str, Any]:
         """Read a bounded set of first-party source files for an authenticated chat inspection."""
         inventory = await self.inspect_repository()
@@ -1034,7 +1053,7 @@ class SelfImprovementEngine:
         )
         return {"changed":True,"rationale":rationale[:1000],**pr}
 
-    async def propose_targeted_pr(self, ai_binding: Any, github_token: str,
+    async def propose_self_improvement_pr(self, ai_binding: Any, github_token: str,
                                   request: str, *, openrouter_key: str | None = None, progress: Any = None) -> dict[str, Any]:
         """Generate one owner-requested, regression-tested patch and open an isolated PR."""
         if not isinstance(request, str) or not request.strip() or len(request) > 8000:
