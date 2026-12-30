@@ -6,14 +6,18 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class VoiceAndMobileNavigationContractTests(unittest.TestCase):
-    def test_voice_output_is_english_only_and_uses_natural_defaults(self):
+    def test_voice_uses_cloud_neural_audio_without_local_tts_voices(self):
         app = (ROOT / "cloudflare/public/static/app.js").read_text()
-        self.assertIn("function englishSpeechVoices()", app)
-        self.assertIn(".filter(voice => /^en(-|$)/i.test(String(voice.lang || \"\")))", app)
-        self.assertIn('utterance.lang = /^en-GB/i.test(voice.lang || "") ? "en-GB" : "en-US";', app)
+        main = (ROOT / "cloudflare/src/main.py").read_text()
+        self.assertIn('api("/v1/tts"', app)
+        self.assertIn('new Audio("data:"', app)
+        self.assertIn('utterance.lang = "en-US";', app)
         self.assertIn("utterance.rate = 0.98;", app)
         self.assertIn("utterance.pitch = 1.05;", app)
-        self.assertIn("No English speech voice is available", app)
+        self.assertIn('@app.post("/v1/tts")', main)
+        self.assertIn('"@cf/deepgram/aura-1"', main)
+        self.assertIn('"speaker": "asteria"', main)
+
 
     def test_voice_waits_five_seconds_after_latest_speech_result(self):
         app = (ROOT / "cloudflare/public/static/app.js").read_text()
@@ -44,11 +48,13 @@ class VoiceAndMobileNavigationContractTests(unittest.TestCase):
         css = (ROOT / "cloudflare/public/static/style.css").read_text()
         self.assertIn(".section-page,.memory-page", css)
         self.assertIn("width:100vw", css)
+        self.assertIn("touch-action:pan-y", css)
+        self.assertIn("-webkit-overflow-scrolling:touch", css)
 
     def test_service_worker_cache_is_bumped_and_mirrored(self):
         cloudflare = (ROOT / "cloudflare/public/sw.js").read_text()
         backend = (ROOT / "backend/app/api/static/sw.js").read_text()
-        self.assertIn('const CACHE_NAME = "aether-shell-v13"', cloudflare)
+        self.assertIn('const CACHE_NAME = "aether-shell-v14"', cloudflare)
         self.assertEqual(cloudflare, backend)
 
 
