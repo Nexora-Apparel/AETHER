@@ -17,10 +17,10 @@ _READ = re.compile(r"\b(?:read|open|summari[sz]e|review|extract)\b", re.I)
 
 
 _AUTO_RESEARCH = re.compile(
-    r"\\b(?:latest|current|today|tonight|this week|recent|newest|release|released|"
+    r"\b(?:latest|current|today|tonight|this week|recent|newest|release|released|"
     r"news|trending|trend|best[- ]selling|market research|price|pricing|cost|"
     r"documentation|docs|version|availability|status|live|forecast|score|"
-    r"compare|comparison|versus|vs|which is better|best|top|alternatives)\\b",
+    r"compare|comparison|versus|vs|which is better|best|top|alternatives)\b",
     re.I,
 )
 
