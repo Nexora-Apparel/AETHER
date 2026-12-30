@@ -180,13 +180,18 @@ async def health():
         mobile_migration = await database.fetch_one(
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0015_mobile_app_creator_media",),
+        );
+        storage_quota_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0017_creator_storage_operation_budgets",),
         )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
     if (workflow_migration is None or creator_migration is None
             or openrouter_migration is None or improvement_migration is None
-            or ci_feedback_migration is None or diagnostic_migration is None or mobile_migration is None):
+            or ci_feedback_migration is None or diagnostic_migration is None or mobile_migration is None
+            or storage_quota_migration is None):
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
