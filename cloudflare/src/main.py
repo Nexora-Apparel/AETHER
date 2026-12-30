@@ -1771,6 +1771,8 @@ async def _chat_response(
         repository_inspection_files: list[dict] = []
         repository_inspection_failure = "GitHub did not return readable source excerpts."
         if repository_inspection_requested:
+            if progress:
+                await progress("action", "📂 Inspecting the AETHER GitHub repository")
             inspection_context = "Repository inspection was requested, but no source was inspected."
             github_token = (read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
                                  or read_runtime_binding(env, "GITHUB_TOKEN"))
@@ -1784,6 +1786,9 @@ async def _chat_response(
                         and isinstance(item.get("content"), str)
                     ]
                     if repository_inspection_files:
+                        if progress:
+                            for item in repository_inspection_files[:8]:
+                                await progress("action", "📂 Read " + str(item.get("path", "repository source")))
                         inspection_context = (
                             "TRUSTED SERVER-RETRIEVED REPOSITORY SOURCE: these bounded excerpts "
                             "were fetched read-only from the AETHER GitHub repository during this "
@@ -1948,6 +1953,8 @@ async def _chat_response(
                     tool_id = call.get("id") if isinstance(call, dict) else None
                     tool_result = {"error": "That tool is not available."}
                     if tool_name == "calculator_calculate" and isinstance(tool_id, str):
+                        if progress:
+                            await progress("action", "🧮 Executing the calculator tool")
                         try:
                             arguments = json.loads(function.get("arguments") or "{}")
                             tool_result = await registry.execute(
