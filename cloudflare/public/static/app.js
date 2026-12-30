@@ -1491,6 +1491,73 @@
       content.append(testVoice);
       return;
     }
+    if (section === "plugins") {
+      async function renderPlugins(activeTab) {
+        content.replaceChildren();
+        const tabs = document.createElement("div");
+        tabs.className = "plugin-tabs";
+        const panel = document.createElement("div");
+        panel.className = "plugin-list";
+        for (const [key, label] of [["connected", "Connected Plugins"], ["available", "Available Plugins"]]) {
+          const tab = document.createElement("button");
+          tab.type = "button";
+          tab.className = "plugin-tab" + (activeTab === key ? " active" : "");
+          tab.textContent = label;
+          tab.addEventListener("click", () => renderPlugins(key));
+          tabs.append(tab);
+        }
+        content.append(tabs, panel);
+        panel.textContent = "Loading plugins…";
+        try {
+          const data = await api("/v1/plugins");
+          const items = Array.isArray(data.items) ? data.items : [];
+          const selected = items.filter(item => activeTab === "connected" ? item.installed : !item.installed);
+          panel.replaceChildren();
+          if (!selected.length) {
+            panel.textContent = activeTab === "connected" ? "No plugins are connected yet." : "No additional registered plugins are available.";
+            return;
+          }
+          selected.forEach(item => {
+            const card = document.createElement("article");
+            card.className = "plugin-card";
+            const title = document.createElement("strong");
+            title.textContent = item.name || item.plugin_id;
+            const description = document.createElement("p");
+            description.textContent = item.description || "Registered AETHER capability.";
+            const status = document.createElement("small");
+            status.textContent = item.enabled ? "Connected · Active" : item.installed ? "Connected · Disabled" : "Available to connect";
+            const permissions = [...new Set((item.actions || []).flatMap(action => action.permissions || []))];
+            const scope = document.createElement("small");
+            scope.className = "plugin-permissions";
+            scope.textContent = "Permissions: " + (permissions.join(", ") || "None required");
+            const action = document.createElement("button");
+            action.type = "button";
+            action.className = "section-primary-button";
+            action.textContent = activeTab === "connected" ? (item.enabled ? "Disable" : "Enable") : "Connect";
+            action.addEventListener("click", async () => {
+              action.disabled = true;
+              try {
+                await api("/v1/plugins/" + encodeURIComponent(item.plugin_id), {
+                  method: "PUT",
+                  body: JSON.stringify({ enabled: activeTab === "available" ? true : !item.enabled, granted_permissions: activeTab === "available" ? permissions : (item.granted_permissions || []) })
+                });
+                toast(activeTab === "available" ? item.name + " connected." : (item.enabled ? item.name + " disabled." : item.name + " enabled."));
+                await renderPlugins(activeTab === "available" ? "connected" : "connected");
+              } catch (error) {
+                toast(error.message || "Plugin settings could not be saved.");
+                action.disabled = false;
+              }
+            });
+            card.append(title, description, status, scope, action);
+            panel.append(card);
+          });
+        } catch {
+          panel.textContent = "Connected plugins could not be loaded. Check your connection and try again.";
+        }
+      }
+      await renderPlugins("connected");
+      return;
+    }
     if (section === "storage") {
       await loadCreatorStorageSection(content);
       return;
