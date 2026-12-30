@@ -9,5 +9,9 @@ UPDATE creator_storage_usage
 SET budget_month = strftime('%Y-%m','now')
 WHERE budget_month IS NULL;
 
+-- Migration 0015 created its tables but omitted the application's health-check marker.
+INSERT OR IGNORE INTO schema_migrations (version, applied_at)
+VALUES ('0015_mobile_app_creator_media', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+
 INSERT OR IGNORE INTO schema_migrations (version, applied_at)
 VALUES ('0017_creator_storage_operation_budgets', strftime('%Y-%m-%dT%H:%M:%fZ','now'));
