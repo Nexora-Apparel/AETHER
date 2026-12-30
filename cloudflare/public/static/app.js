@@ -380,8 +380,13 @@
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     const voice = selectedSpeechVoice();
-    if (voice) utterance.voice = voice;
-    utterance.lang = voice && /^en-GB/i.test(voice.lang || "") ? "en-GB" : "en-US";
+    if (!voice) {
+      toast("No English speech voice is available on this device. Install an English voice in Android text-to-speech settings.");
+      if (resumeListening && voiceActive) startVoiceRecognition();
+      return;
+    }
+    utterance.voice = voice;
+    utterance.lang = /^en-GB/i.test(voice.lang || "") ? "en-GB" : "en-US";
     utterance.rate = 0.98;
     utterance.pitch = 1.05;
     if (resumeListening) voiceSpeaking = true;
@@ -1477,7 +1482,7 @@
         toast("Voice preference saved on this device.");
       });
       const note = document.createElement("p");
-      note.textContent = "Voice speed 1.02 · pitch 1.08. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
+      note.textContent = "Voice speed 0.98 · pitch 1.05. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
       content.append(note);
       const testVoice = document.createElement("button");
       testVoice.type = "button";
