@@ -251,6 +251,51 @@ class KiloAnonymousFreeProvider:
         )
 
 
+class NVIDIANIMProvider:
+    """NVIDIA NIM trial provider; uses only explicitly approved model IDs."""
+    endpoint = "https://integrate.api.nvidia.com/v1/chat/completions"
+    models = ("nvidia/nemotron-3.5-super-vl-120b-a12b", "moonshotai/kimi-k3.1-pro")
+
+    def __init__(self, api_key: str, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("NVIDIA API key is required")
+        self._key = api_key.strip()
+        self._transport = transport or FetchTransport()
+        self._diagnostic = diagnostic or emit_provider_diagnostic
+
+    async def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, max_tokens: int = 1024, temperature: float = 0.6) -> ProviderResult | None:
+        for model in self.models:
+            body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature, "stream": False}
+            if tools:
+                body.update({"tools": tools, "tool_choice": "auto", "parallel_tool_calls": False})
+            try:
+                status, payload = await self._transport.post_json(
+                    self.endpoint,
+                    {"Authorization": f"Bearer {self._key}", "Content-Type": "application/json", "Accept": "application/json"},
+                    body,
+                )
+            except Exception:
+                self._diagnostic("nvidia", "transport", "network_error")
+                continue
+            if status == 429:
+                self._diagnostic("nvidia", "response", "http_429")
+                return None
+            if status >= 500:
+                self._diagnostic("nvidia", "response", "http_5xx")
+                continue
+            if status in {401, 402, 403}:
+                self._diagnostic("nvidia", "response", f"http_{status}")
+                return None
+            if status < 200 or status >= 300:
+                self._diagnostic("nvidia", "response", "http_4xx")
+                continue
+            choices = payload.get("choices") if isinstance(payload, dict) else None
+            if isinstance(choices, list) and choices:
+                return ProviderResult(payload=payload, model=str(payload.get("model") or model), provider="nvidia")
+            self._diagnostic("nvidia", "response", "empty_choices")
+        return None
+
+
 class PollinationsLiveProvider:
     """Optional user-authorized fallback; requires a secret key and provider budget."""
 
