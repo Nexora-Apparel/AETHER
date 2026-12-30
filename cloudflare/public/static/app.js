@@ -5,7 +5,7 @@
   let conversations = [];
   let selectedTaskId = "";
   let activeModelDriver = "auto";
-  let searchEnabled = false;
+  let searchEnabled = true;
   let deferredInstallPrompt = null;
   let puterModel = "claude-opus-5-5";
   let puterConsentGranted = false;
@@ -172,11 +172,10 @@
   }
 
   const THINKING_STAGES = [
-    { icon: "💡", label: "Preparing your request" },
     { icon: "🔍", label: "Loading conversation context" },
-    { icon: "⚡", label: "Starting media generation" },
-    { icon: "💡", label: "Requesting model output" },
-    { icon: "✓", label: "Saving conversation" }
+    { icon: "⚡", label: "Generating media" },
+    { icon: "⌛", label: "Waiting for provider response" },
+    { icon: "💾", label: "Saving conversation" }
   ];
   function createThinkingAccordion() {
     const root = document.createElement("section");
@@ -216,7 +215,6 @@
     const thinking = pending && pending.thinking;
     if (!thinking) return;
     const index = Math.max(0, Math.min(stageIndex, THINKING_STAGES.length - 1));
-    if (index <= thinking.current) return;
     const stage = THINKING_STAGES[index];
     const item = document.createElement("li");
     item.className = "thinking-step active";
@@ -236,7 +234,7 @@
       previous.removeAttribute("aria-current");
     });
     thinking.list.append(item);
-    thinking.current = index;
+    thinking.current = Math.max(thinking.current, index);
     const seconds = Math.max(0, Math.floor((Date.now() - thinking.startedAt) / 1000));
     thinking.elapsed.textContent = "Thinking for " + seconds + "s";
     if (!thinking.timer) {
@@ -2474,6 +2472,7 @@
     if (files.length) toast("File attachments aren’t available yet.");
     event.target.value = "";
   });
+  $("#search-toggle").setAttribute("aria-pressed", String(searchEnabled));
   $("#search-toggle").addEventListener("click", () => {
     searchEnabled = !searchEnabled;
     $("#search-toggle").setAttribute("aria-pressed", String(searchEnabled));
