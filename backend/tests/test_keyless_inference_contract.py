@@ -71,6 +71,8 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn("OpenRouter unavailable; trying Pollinations.ai", source)
         self.assertIn("last_failure_reason = \"rate_limited\"", provider)
         self.assertIn("PollinationsLiveProvider(pollinations_key)", source)
+        self.assertIn("PollinationsImageProvider(pollinations_key)", source)
+        self.assertIn("Authorization", provider)
 
     def test_cloudflare_daily_quota_is_persisted_and_skips_second_model(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
