@@ -1,0 +1,98 @@
+from pathlib import Path
+import json
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "cloudflare" / "src"))
+
+from research_runtime import (
+    execute_research,
+    parse_instant_answer,
+    parse_research_request,
+    validate_public_http_url,
+)
+
+
+class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_explicit_search_request_extracts_query(self):
+        request = parse_research_request("Research the web for Cloudflare D1 free limits")
+        self.assertEqual(request, {"kind": "search", "query": "Cloudflare D1 free limits"})
+
+    def test_search_toggle_forces_a_lookup(self):
+        request = parse_research_request("Explain D1 migrations", force=True)
+        self.assertEqual(request, {"kind": "search", "query": "Explain D1 migrations"})
+
+    def test_read_request_accepts_public_https_url(self):
+        request = parse_research_request("Read this page https://example.com/docs")
+        self.assertEqual(request, {"kind": "read", "url": "https://example.com/docs"})
+
+    def test_private_and_credential_urls_are_rejected(self):
+        for url in ("http://127.0.0.1/admin", "http://localhost/", "http://192.168.1.1/", "https://user:pass@example.com/"):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    validate_public_http_url(url)
+
+    def test_instant_answer_parser_returns_source_links(self):
+        payload = {
+            "Heading": "Example topic",
+            "AbstractText": "A short verified answer.",
+            "AbstractURL": "https://example.com/topic",
+            "RelatedTopics": [{"Text": "Related page", "FirstURL": "https://example.com/related"}],
+        }
+        result = parse_instant_answer(json.dumps(payload))
+        self.assertEqual(result["title"], "Example topic")
+        self.assertIn("verified answer", result["summary"])
+        self.assertEqual(len(result["sources"]), 2)
+
+    async def test_search_executes_without_api_key_and_returns_sources(self):
+        async def fake_fetch(url, headers):
+            self.assertIn("api.duckduckgo.com", url)
+            self.assertEqual(headers.get("Accept"), "application/json")
+            payload = {
+                "Heading": "D1",
+                "AbstractText": "D1 is a serverless SQL database.",
+                "AbstractURL": "https://developers.cloudflare.com/d1/",
+                "RelatedTopics": [],
+            }
+            return 200, json.dumps(payload)
+
+        result = await execute_research("Search the web for Cloudflare D1", fetcher=fake_fetch)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["kind"], "search")
+        self.assertIn("developers.cloudflare.com", result["content"])
+
+    async def test_reader_uses_jina_and_returns_page_source(self):
+        async def fake_fetch(url, headers):
+            self.assertTrue(url.startswith("https://r.jina.ai/https://example.com/guide"))
+            return 200, "# Guide\\nPage content"
+
+        result = await execute_research("Read https://example.com/guide", fetcher=fake_fetch)
+        self.assertTrue(result["available"])
+        self.assertEqual(result["kind"], "read")
+        self.assertIn("Page content", result["content"])
+        self.assertEqual(result["sources"][0]["url"], "https://example.com/guide")
+
+    async def test_upstream_failure_is_reported_without_fabricating_results(self):
+        async def fake_fetch(url, headers):
+            return 503, "unavailable"
+
+        result = await execute_research("Research the web for unavailable topic", fetcher=fake_fetch)
+        self.assertFalse(result["available"])
+        self.assertIn("HTTP 503", result["content"])
+
+
+class ResearchChatContractTests(unittest.TestCase):
+    def test_chat_exposes_opt_in_research_and_search_toggle(self):
+        main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
+        client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text()
+        self.assertIn("research_enabled: bool = False", main)
+        self.assertIn("execute_research(payload.message", main)
+        self.assertIn("research_enabled: searchEnabled", client)
+        self.assertIn("Live research enabled", client)
+        self.assertIn("api.duckduckgo.com", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
+        self.assertIn("https://r.jina.ai/", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
