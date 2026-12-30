@@ -2543,7 +2543,7 @@ async def _cleanup_expired_creator_storage_uploads(database: D1Database):
     """Abort stale multipart sessions and release their reserved bytes."""
     try:
         rows = await database.fetch_all(
-            """SELECT upload_id,owner_id,object_key,r2_upload_id,total_size_bytes
+            """SELECT upload_id,owner_id,object_key,r2_upload_id,total_size_bytes,created_at
                FROM creator_storage_uploads WHERE expires_at <= ?
                ORDER BY expires_at ASC LIMIT 20""",
             (datetime.now(timezone.utc).isoformat(),),
@@ -2558,8 +2558,14 @@ async def _cleanup_expired_creator_storage_uploads(database: D1Database):
         return
     for upload in rows:
         try:
-            multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
-            await multipart.abort()
+            try:
+                multipart = bucket.resumeMultipartUpload(upload["object_key"], upload["r2_upload_id"])
+                await multipart.abort()
+            except Exception:
+                # R2 automatically aborts incomplete multipart uploads after seven days.
+                created = datetime.fromisoformat(str(upload["created_at"]).replace("Z", "+00:00"))
+                if datetime.now(timezone.utc) < created + __import__("datetime").timedelta(days=7):
+                    raise
             await _release_creator_storage_reservation(
                 database, upload["owner_id"], int(upload["total_size_bytes"])
             )
