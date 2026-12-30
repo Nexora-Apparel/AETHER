@@ -32,7 +32,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from intent_parser import parse_user_intent
 from context_window import build_bounded_context
-from openrouter_runtime import D1OpenRouterQuotaLedger, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
+from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request)
 from improvement_runner import execute_improvement_cycle
@@ -798,7 +798,7 @@ async def get_task_result(
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
-    provider_mode: Literal["auto", "cloudflare", "openrouter"] = "auto"
+    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo"] = "auto"
 
 
 def _cloudflare_model_for_message(message: str) -> str:
@@ -864,6 +864,16 @@ async def _complete_live_chat(
         (item.get("content", "") for item in reversed(messages)
          if item.get("role") == "user"), ""
     ))
+    if provider_mode == "kilo":
+        try:
+            result = await KiloAnonymousFreeProvider(
+                diagnostic=emit_provider_diagnostic
+            ).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result is not None:
+                return result.payload, result.model, result.provider
+        except Exception:
+            emit_provider_diagnostic("kilo", "inference", "runtime_error")
+
     use_openrouter = should_use_openrouter(provider_mode, last_user_message)
     if use_openrouter and openrouter_key:
         try:
