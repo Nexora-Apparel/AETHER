@@ -1,7 +1,15 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
 from typing import Literal
+import base64
+import hashlib
+import hmac
 import json
 import re
+import secrets
+import time
+from contextvars import ContextVar
+from datetime import datetime, timezone
+from urllib.parse import quote
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -12,7 +20,7 @@ from access import AccessIdentityError, verify_access_jwt
 from crypto import encrypt_task_input
 from d1 import D1Database
 from runtime_bindings import read_runtime_binding
-from identity_repository import D1AccessIdentityRepository
+from identity_repository import D1AccessIdentityRepository, OwnerRecord
 from creator_profile_repository import D1CreatorProfileRepository, verified_creator_system_context
 from task_repository import D1TaskRepository
 from task_state import TaskStatus
@@ -29,6 +37,9 @@ from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request)
 from improvement_runner import execute_improvement_cycle
 
+_DEVICE_OWNER: ContextVar[OwnerRecord | None] = ContextVar("aether_device_owner", default=None)
+_DEVICE_TOKEN_ID: ContextVar[str | None] = ContextVar("aether_device_token_id", default=None)
+
 app = FastAPI(
     title="AETHER",
     version="0.1.0",
@@ -36,6 +47,101 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+
+class CreatorDeviceAuthMiddleware:
+    """Validate signed persistent device tokens before protected route handlers."""
+
+    def __init__(self, downstream):
+        self.downstream = downstream
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.downstream(scope, receive, send)
+            return
+        headers = {key.lower(): value for key, value in scope.get("headers", [])}
+        raw = headers.get(b"x-aether-device-token", b"")
+        owner = None
+        token_id = None
+        if raw:
+            try:
+                token = raw.decode("ascii")
+                owner, token_id = await _verify_creator_device_token(token)
+            except Exception:
+                owner = None
+                token_id = None
+        owner_reset = _DEVICE_OWNER.set(owner)
+        token_reset = _DEVICE_TOKEN_ID.set(token_id)
+        try:
+            await self.downstream(scope, receive, send)
+        finally:
+            _DEVICE_OWNER.reset(owner_reset)
+            _DEVICE_TOKEN_ID.reset(token_reset)
+
+
+app.add_middleware(CreatorDeviceAuthMiddleware)
+
+
+def _creator_signing_secret() -> bytes:
+    secret = getattr(env, "CREATOR_SECRET", None)
+    if not isinstance(secret, str) or len(secret) < 32:
+        raise RuntimeError("CREATOR_SECRET is not configured")
+    return secret.encode("utf-8")
+
+
+def _b64url_encode(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(value: str) -> bytes:
+    return base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+
+async def _verify_creator_device_token(token: str) -> tuple[OwnerRecord | None, str | None]:
+    if not isinstance(token, str) or len(token) > 2048:
+        return None, None
+    parts = token.split(".")
+    if len(parts) != 3 or parts[0] != "v1":
+        return None, None
+    try:
+        secret = _creator_signing_secret()
+        payload_bytes = _b64url_decode(parts[1])
+        supplied_signature = _b64url_decode(parts[2])
+        expected_signature = hmac.new(secret, b"v1." + parts[1].encode("ascii"), hashlib.sha256).digest()
+        if not hmac.compare_digest(supplied_signature, expected_signature):
+            return None, None
+        payload = json.loads(payload_bytes.decode("utf-8"))
+        owner_id = payload.get("owner_id")
+        token_id = payload.get("token_id")
+        expires_at = payload.get("exp")
+        if (not isinstance(owner_id, str) or len(owner_id) != 64
+                or not isinstance(token_id, str) or not 16 <= len(token_id) <= 80
+                or isinstance(expires_at, bool) or not isinstance(expires_at, int)
+                or expires_at <= int(time.time())):
+            return None, None
+        digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+        database = D1Database(env.AETHER_DB)
+        row = await database.fetch_one(
+            """SELECT t.owner_id, t.token_id, t.expires_at, t.revoked_at,
+                      i.email, i.created_at, i.last_seen_at
+               FROM creator_device_tokens t
+               JOIN access_identities i ON i.owner_id = t.owner_id
+               WHERE t.token_id = ? AND t.token_digest = ?""",
+            (token_id, digest),
+        )
+        if (row is None or row.get("revoked_at") is not None
+                or row.get("owner_id") != owner_id
+                or datetime.fromisoformat(str(row["expires_at"])).timestamp() <= time.time()):
+            return None, None
+        await database.execute(
+            "UPDATE creator_device_tokens SET last_used_at = ? WHERE token_id = ? AND revoked_at IS NULL",
+            (datetime.now(timezone.utc).isoformat(), token_id),
+        )
+        return OwnerRecord(
+            owner_id=str(row["owner_id"]), email=str(row["email"]),
+            created_at=str(row["created_at"]), last_seen_at=str(row["last_seen_at"]),
+        ), token_id
+    except Exception:
+        return None, None
 
 
 @app.get("/healthz")
@@ -66,25 +172,32 @@ async def health():
             "SELECT version FROM schema_migrations WHERE version = ?",
             ("0014_diagnostic_evidence",),
         )
+        mobile_migration = await database.fetch_one(
+            "SELECT version FROM schema_migrations WHERE version = ?",
+            ("0015_mobile_app_creator_media",),
+        )
     except Exception:
         raise HTTPException(status_code=503, detail="AETHER storage is unavailable") from None
 
     if (workflow_migration is None or creator_migration is None
             or openrouter_migration is None or improvement_migration is None
-            or ci_feedback_migration is None or diagnostic_migration is None):
+            or ci_feedback_migration is None or diagnostic_migration is None or mobile_migration is None):
         raise HTTPException(status_code=503, detail="AETHER storage schema is not ready")
 
     return {
         "status": "ok",
         "runtime": "cloudflare-python",
         "database": "ready",
-        "schema": diagnostic_migration["version"],
+        "schema": mobile_migration["version"],
     }
 
 
 async def _verified_owner(assertion: str | None):
     if not assertion:
-        raise HTTPException(status_code=401, detail="Cloudflare Access authentication required")
+        device_owner = _DEVICE_OWNER.get()
+        if device_owner is not None:
+            return device_owner
+        raise HTTPException(status_code=401, detail="Cloudflare Access or a valid creator device token is required")
 
     # Keep verification and persistence failures distinct. The previous broad
     # exception handler hid which dependency was unavailable, making production
@@ -200,6 +313,289 @@ async def trigger_self_improvement(
     if not result.get("started"):
         raise HTTPException(status_code=409, detail="Daily budget is used or another improvement cycle is running")
     return result
+
+
+
+class MediaGenerationRequest(BaseModel):
+    prompt: str = Field(min_length=4, max_length=1200)
+    style: str | None = Field(default=None, max_length=80)
+
+
+class WishlistCreateRequest(BaseModel):
+    title: str = Field(min_length=3, max_length=160)
+    description: str = Field(default="", max_length=1200)
+    priority: Literal["low", "normal", "high"] = "normal"
+
+
+class ApproveDeployRequest(BaseModel):
+    head_sha: str = Field(min_length=40, max_length=40)
+
+
+async def _reserve_media_budget(database: D1Database, kind: str, cap: int) -> bool:
+    if kind not in {"image", "video"}:
+        return False
+    day = datetime.now(timezone.utc).date().isoformat()
+    now = datetime.now(timezone.utc).isoformat()
+    column = "image_requests" if kind == "image" else "video_requests"
+    await database.execute(
+        f"""INSERT INTO media_generation_daily_budget
+            (budget_day, image_requests, video_requests, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(budget_day) DO UPDATE SET
+              {column} = media_generation_daily_budget.{column} + 1,
+              updated_at = excluded.updated_at
+            WHERE media_generation_daily_budget.{column} < ?""",
+        (day, 1 if kind == "image" else 0, 1 if kind == "video" else 0, now, cap),
+    )
+    row = await database.fetch_one(
+        f"SELECT {column} AS used FROM media_generation_daily_budget WHERE budget_day = ?",
+        (day,),
+    )
+    return row is not None and int(row.get("used", 0)) > 0
+
+
+@app.post("/v1/creator/device-token")
+async def create_creator_device_token(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        secret = _creator_signing_secret()
+        database = D1Database(env.AETHER_DB)
+        token_id = secrets.token_urlsafe(24)
+        issued = int(time.time())
+        expires = issued + 30 * 24 * 60 * 60
+        payload = {"owner_id": owner.owner_id, "token_id": token_id, "iat": issued, "exp": expires}
+        encoded = _b64url_encode(json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+        signing_input = "v1." + encoded
+        signature = _b64url_encode(hmac.new(secret, signing_input.encode("ascii"), hashlib.sha256).digest())
+        token = signing_input + "." + signature
+        await database.execute(
+            """INSERT INTO creator_device_tokens
+               (token_id, owner_id, token_digest, created_at, expires_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (token_id, owner.owner_id, hashlib.sha256(token.encode("ascii")).hexdigest(),
+             datetime.now(timezone.utc).isoformat(),
+             datetime.fromtimestamp(expires, timezone.utc).isoformat()),
+        )
+        return {"ok": True, "token": token, "expires_at": datetime.fromtimestamp(expires, timezone.utc).isoformat(),
+                "creator_name": "Yusuf Humphrey"}
+    except RuntimeError:
+        raise HTTPException(status_code=503, detail="Persistent creator authentication is not configured") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Persistent creator session could not be created") from None
+
+
+@app.post("/v1/creator/device-token/revoke")
+async def revoke_creator_device_token(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    token_id = _DEVICE_TOKEN_ID.get()
+    if not token_id:
+        raise HTTPException(status_code=400, detail="No device token is active on this request")
+    try:
+        await D1Database(env.AETHER_DB).execute(
+            """UPDATE creator_device_tokens SET revoked_at = ?
+               WHERE token_id = ? AND owner_id = ? AND revoked_at IS NULL""",
+            (datetime.now(timezone.utc).isoformat(), token_id, owner.owner_id),
+        )
+        return {"ok": True, "revoked": True}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Device token could not be revoked") from None
+
+
+@app.post("/v1/media/image")
+async def generate_image(
+    payload: MediaGenerationRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    await _verified_owner(cf_access_jwt_assertion)
+    prompt = payload.prompt.strip()
+    if len(prompt) < 4:
+        raise HTTPException(status_code=422, detail="Describe the image you want to create")
+    database = D1Database(env.AETHER_DB)
+    try:
+        if not await _reserve_media_budget(database, "image", 5):
+            raise HTTPException(status_code=429, detail="The free image allowance for today is used. Try again tomorrow.")
+        ai_binding = getattr(env, "AI", None)
+        if ai_binding is not None:
+            try:
+                generated = _plain_ai_value(await ai_binding.run(
+                    "@cf/black-forest-labs/flux-1-schnell",
+                    {"prompt": prompt, "num_steps": 4},
+                ))
+                image_value = generated.get("image") if isinstance(generated, dict) else generated
+                if isinstance(image_value, str) and image_value:
+                    if image_value.startswith("data:image/"):
+                        image_data_url = image_value
+                    else:
+                        image_data_url = "data:image/png;base64," + image_value
+                    return {"ok": True, "provider": "cloudflare-workers-ai",
+                            "image_data_url": image_data_url, "download_name": "aether-image.png"}
+                if isinstance(image_value, (bytes, bytearray, memoryview)):
+                    encoded = base64.b64encode(bytes(image_value)).decode("ascii")
+                    return {"ok": True, "provider": "cloudflare-workers-ai",
+                            "image_data_url": "data:image/png;base64," + encoded,
+                            "download_name": "aether-image.png"}
+            except Exception:
+                emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
+        # Keyless community fallback. Availability and rate limits are controlled by Pollinations.
+        image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=1024&height=1024&model=flux&nologo=true"
+        return {"ok": True, "provider": "pollinations-keyless-fallback",
+                "image_url": image_url, "download_name": "aether-image.png",
+                "notice": "Free community fallback; availability and rate limits are not guaranteed."}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="Free image generation is temporarily unavailable") from None
+
+
+@app.post("/v1/media/video")
+async def generate_video(
+    payload: MediaGenerationRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    await _verified_owner(cf_access_jwt_assertion)
+    database = D1Database(env.AETHER_DB)
+    try:
+        if not await _reserve_media_budget(database, "video", 1):
+            raise HTTPException(status_code=429, detail="The experimental free video allowance for today is used.")
+        # This public HF endpoint is best-effort only. No token, paid inference or provider account is used.
+        from js import AbortSignal, Object, fetch
+        from pyodide.ffi import to_js, to_py
+        options = to_js({
+            "method": "POST",
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"inputs": payload.prompt.strip()}),
+            "signal": AbortSignal.timeout(25000),
+        }, dict_converter=Object.fromEntries)
+        response = await fetch(
+            "https://api-inference.huggingface.co/models/ali-vilab/text-to-video-ms-1.7b",
+            options,
+        )
+        content_type = str(response.headers.get("content-type") or "")
+        if bool(response.ok) and ("video/" in content_type or "octet-stream" in content_type):
+            buffer = await response.arrayBuffer()
+            raw = bytes(to_py(buffer))
+            if raw:
+                return Response(content=raw, media_type=content_type or "video/mp4",
+                                headers={"Content-Disposition": 'inline; filename="aether-video.mp4"',
+                                         "Cache-Control": "no-store"})
+        return {"ok": False, "storyboard_available": True,
+                "reason": "The free community video endpoint is busy, unavailable or requires authentication.",
+                "notice": "No paid provider was contacted. A four-frame storyboard is available instead."}
+    except HTTPException:
+        raise
+    except Exception:
+        return {"ok": False, "storyboard_available": True,
+                "reason": "The free community video endpoint timed out or is unavailable.",
+                "notice": "No paid provider was contacted. A four-frame storyboard is available instead."}
+
+
+@app.get("/v1/wishlist")
+async def list_creator_wishlist(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    try:
+        rows = await D1Database(env.AETHER_DB).fetch_all(
+            """SELECT wishlist_id, title, description, priority, status, created_at, updated_at
+               FROM creator_wishlist WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 100""",
+            (owner.owner_id,),
+        )
+        return {"items": [dict(row) for row in rows]}
+    except Exception:
+        raise HTTPException(status_code=503, detail="AETHER wishlist could not be loaded") from None
+
+
+@app.post("/v1/wishlist")
+async def add_creator_wishlist_item(
+    payload: WishlistCreateRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    owner = await _verified_owner(cf_access_jwt_assertion)
+    now = datetime.now(timezone.utc).isoformat()
+    wishlist_id = secrets.token_urlsafe(16)
+    try:
+        await D1Database(env.AETHER_DB).execute(
+            """INSERT INTO creator_wishlist
+               (wishlist_id, owner_id, title, description, priority, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 'proposed', ?, ?)""",
+            (wishlist_id, owner.owner_id, payload.title.strip(), payload.description.strip(),
+             payload.priority, now, now),
+        )
+        return {"ok": True, "wishlist_id": wishlist_id, "status": "proposed"}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Wishlist item could not be saved") from None
+
+
+@app.get("/v1/self-improvement/pull-requests")
+async def list_self_improvement_pull_requests(
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    await _verified_owner(cf_access_jwt_assertion)
+    token = read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
+    if not token:
+        raise HTTPException(status_code=503, detail="Self-improvement GitHub credential is unavailable")
+    try:
+        workspace = GitHubWorkspace(token)
+        response = await workspace.request("GET", f"/repos/{workspace.repository}/pulls?state=open&per_page=100")
+        items = response if isinstance(response, list) else []
+        return {"items": [
+            {"number": int(item["number"]), "title": str(item.get("title") or "")[:180],
+             "head_sha": str((item.get("head") or {}).get("sha") or ""),
+             "head_branch": str((item.get("head") or {}).get("ref") or ""),
+             "base_branch": str((item.get("base") or {}).get("ref") or ""),
+             "url": str(item.get("html_url") or "")}
+            for item in items
+            if str((item.get("head") or {}).get("ref") or "").startswith("agent/self-improve-")
+            and str((item.get("base") or {}).get("ref") or "") == "main"
+        ]}
+    except Exception:
+        raise HTTPException(status_code=503, detail="Self-improvement proposals could not be loaded") from None
+
+
+@app.post("/v1/self-improvement/pull-requests/{pr_number}/approve-deploy")
+async def approve_and_deploy_self_improvement(
+    pr_number: int,
+    payload: ApproveDeployRequest,
+    cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+):
+    await _verified_owner(cf_access_jwt_assertion)
+    token = read_runtime_binding(env, "AETHER-Cloudflare-GitHub")
+    if not token:
+        raise HTTPException(status_code=503, detail="Self-improvement GitHub credential is unavailable")
+    try:
+        workspace = GitHubWorkspace(token)
+        path = f"/repos/{workspace.repository}/pulls/{pr_number}"
+        pull = await workspace.request("GET", path)
+        head = pull.get("head") or {}
+        if (pull.get("state") != "open"
+                or pull.get("base", {}).get("ref") != "main"
+                or not str(head.get("ref") or "").startswith("agent/self-improve-")
+                or head.get("sha") != payload.head_sha):
+            raise HTTPException(status_code=409, detail="Proposal changed or is not an eligible AETHER self-improvement PR")
+        checks = await workspace.request(
+            "GET", f"/repos/{workspace.repository}/commits/{payload.head_sha}/check-runs"
+        )
+        runs = checks.get("check_runs") if isinstance(checks, dict) else None
+        if not isinstance(runs, list) or not runs:
+            raise HTTPException(status_code=409, detail="No CI evidence exists for this proposal")
+        if any(item.get("status") != "completed" or item.get("conclusion") != "success" for item in runs):
+            raise HTTPException(status_code=409, detail="Every CI check must pass before deployment approval")
+        merge = await workspace.request(
+            "PUT", f"/repos/{workspace.repository}/pulls/{pr_number}/merge",
+            {"sha": payload.head_sha, "merge_method": "squash"},
+        )
+        if merge.get("merged") is not True:
+            raise HTTPException(status_code=409, detail="GitHub did not confirm the merge")
+        return {"ok": True, "merged": True, "merge_sha": merge.get("sha"),
+                "deployment": "Cloudflare deployment workflow triggered by the main-branch push"}
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=503, detail="The approved proposal could not be merged") from None
 
 
 class TaskCreateRequest(BaseModel):
