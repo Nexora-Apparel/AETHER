@@ -1,5 +1,6 @@
 """Cloudflare Python Worker entrypoint for AETHER."""
 from typing import Literal
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -13,7 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from workers import WorkerEntrypoint, asgi, env
 
 from access import AccessIdentityError, verify_access_jwt
@@ -32,7 +33,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
-from research_runtime import execute_research, validate_public_http_url, should_auto_research
+from research_runtime import execute_research, validate_public_http_url, should_auto_research, parse_research_request
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
@@ -1513,6 +1514,7 @@ async def _complete_live_chat(
     provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"] = "auto",
     max_tokens: int = 1024,
     temperature: float = 0.6,
+    progress=None,
 ):
     """Route by explicit mode; Auto uses OpenRouter only for engineering-heavy prompts."""
     last_user_message = str(next(
@@ -1520,6 +1522,8 @@ async def _complete_live_chat(
          if item.get("role") == "user"), ""
     ))
     if provider_mode == "kilo":
+        if progress:
+            await progress("action", "Routing to Kilo Auto Free")
         try:
             result = await KiloAnonymousFreeProvider(diagnostic=emit_provider_diagnostic).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
             if result is not None:
@@ -1566,6 +1570,8 @@ async def _complete_live_chat(
             "",
         )
         for model in cloudflare_models_for_mode(provider_mode, str(last_user)):
+            if progress:
+                await progress("action", "Trying Cloudflare Workers AI: " + model)
             params = {
                 "messages": messages,
                 "max_tokens": max_tokens,
@@ -1594,6 +1600,8 @@ async def _complete_live_chat(
     # Cloudflare Workers AI Neuron allocation is exhausted. Kilo's anonymous
     # free route is the first keyless fallback; no credential is sent.
     if provider_mode == "auto":
+        if progress:
+            await progress("action", "Cloudflare inference unavailable; falling back to Kilo Auto Free")
         try:
             result = await KiloAnonymousFreeProvider(
                 diagnostic=emit_provider_diagnostic
@@ -1663,9 +1671,38 @@ def _build_repository_inspection_fallback(source_files: list[dict]) -> str:
 
 
 @app.post("/v1/chat")
-async def chat(
+async def chat(payload: ChatRequest, cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion")):
+    """Stream operational progress and the final chat response using SSE."""
+    async def stream():
+        queue = asyncio.Queue()
+        async def progress(kind, message):
+            await queue.put(("progress", {"type": kind, "message": str(message)[:600]}))
+        async def produce():
+            try:
+                result = await _chat_response(payload, cf_access_jwt_assertion, progress)
+                await queue.put(("done", result))
+            except HTTPException as exc:
+                await queue.put(("error", {"detail": exc.detail, "status": exc.status_code}))
+            except Exception:
+                await queue.put(("error", {"detail": "AETHER could not complete this request.", "status": 503}))
+            finally:
+                await queue.put((None, None))
+        task = asyncio.create_task(produce())
+        try:
+            while True:
+                event, data = await queue.get()
+                if event is None:
+                    break
+                yield "event: " + event + chr(10) + "data: " + json.dumps(data, ensure_ascii=False) + chr(10) + chr(10)
+        finally:
+            if not task.done():
+                task.cancel()
+    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"})
+
+async def _chat_response(
     payload: ChatRequest,
     cf_access_jwt_assertion: str | None = Header(default=None, alias="Cf-Access-Jwt-Assertion"),
+    progress=None,
 ):
     """Generate a real assistant response and persist both sides encrypted."""
     owner = await _verified_owner(cf_access_jwt_assertion)
