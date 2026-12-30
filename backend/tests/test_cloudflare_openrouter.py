@@ -10,6 +10,7 @@ from cloudflare.src.openrouter_runtime import (
     KiloAnonymousFreeProvider,
     NVIDIANIMProvider,
     PollinationsLiveProvider,
+    PollinationsImageProvider,
 )
 
 
@@ -36,6 +37,13 @@ class FakeTransport:
 
     async def post_json(self, url, headers, body):
         self.calls.append((url, headers, body))
+        outcome = self.outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    async def get_bytes(self, url, headers):
+        self.calls.append((url, headers, None))
         outcome = self.outcomes.pop(0)
         if isinstance(outcome, Exception):
             raise outcome
@@ -185,6 +193,23 @@ class OpenRouterLiveQuotaTests(unittest.IsolatedAsyncioTestCase):
         result = await provider.complete([{"role": "user", "content": "hi"}], [])
         self.assertEqual(result.provider, "pollinations")
         self.assertEqual(transport.calls[0][1]["Authorization"], "Bearer user-authorized-secret")
+
+    async def test_pollinations_image_uses_bearer_secret_server_side(self):
+        transport = FakeTransport([(200, b"image-bytes", "image/png")])
+        provider = PollinationsImageProvider("user-authorized-secret", transport=transport)
+        result = await provider.generate("a blue mountain")
+        self.assertEqual(result, (b"image-bytes", "image/png"))
+        url, headers, _ = transport.calls[0]
+        self.assertTrue(url.startswith(PollinationsImageProvider.endpoint))
+        self.assertEqual(headers["Authorization"], "Bearer user-authorized-secret")
+        self.assertEqual(headers["Accept"], "image/*")
+
+    async def test_pollinations_image_rejects_non_image_responses(self):
+        events = []
+        transport = FakeTransport([(200, b"not-an-image", "application/json")])
+        provider = PollinationsImageProvider("secret", transport=transport, diagnostic=lambda *event: events.append(event))
+        self.assertIsNone(await provider.generate("test prompt"))
+        self.assertEqual(events, [("pollinations", "response", "invalid_response")])
 
 
 
