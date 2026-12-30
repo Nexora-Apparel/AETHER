@@ -81,7 +81,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v10", self.sw)
+        self.assertIn("aether-shell-v11", self.sw)
         self.assertIn("Test Voice", self.client)
         self.assertIn("attempts >= 15", self.client)
         self.assertIn("utterance.pitch = 1.06", self.client)
@@ -112,7 +112,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('Recent cycles', self.client)
         self.assertIn('Diagnostic evidence', self.client)
         self.assertIn('Persisted lessons', self.client)
-        self.assertIn('aether-shell-v10', self.sw)
+        self.assertIn('aether-shell-v11', self.sw)
 
     def test_private_storage_ui_supports_wifi_only_uploads_and_offline_media(self):
         self.assertIn('data-section="storage"', self.html)
@@ -133,9 +133,9 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('navigator.storage.estimate', self.client)
         self.assertIn('navigator.storage.persist', self.client)
         self.assertIn('20 MiB', self.client)
-        self.assertIn('aether-shell-v10', self.sw)
+        self.assertIn('aether-shell-v11', self.sw)
         backend_sw = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('aether-shell-v10', backend_sw)
+        self.assertIn('aether-shell-v11', backend_sw)
 
     def test_chat_history_delete_is_directly_accessible_and_clears_device_cache(self):
         self.assertIn('@app.delete("/v1/conversations/{conversation_id}")', self.main)
@@ -295,7 +295,7 @@ class AndroidScrollingRegressionTests(unittest.TestCase):
     def test_service_worker_cache_version_is_synchronized(self):
         cloudflare = (ROOT / "cloudflare" / "public" / "sw.js").read_text(encoding="utf-8")
         packaged = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('const CACHE_NAME = "aether-shell-v10"', cloudflare)
+        self.assertIn('const CACHE_NAME = "aether-shell-v11"', cloudflare)
         self.assertEqual(cloudflare, packaged)
 
 
