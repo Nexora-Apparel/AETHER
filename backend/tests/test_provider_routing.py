@@ -58,7 +58,8 @@ class ProviderRoutingTests(unittest.TestCase):
             ("@cf/qwen/qwen2.5-coder-32b-instruct", CLOUDFLARE_CHAT_MODEL),
         )
 
-    def test_unknown_mode_safely_defaults_to_auto(self):
+    def test_kilo_mode_is_preserved_and_unknown_mode_defaults_to_auto(self):
+        self.assertEqual(normalize_provider_mode("kilo"), "kilo")
         self.assertEqual(normalize_provider_mode("unexpected"), "auto")
 
 
