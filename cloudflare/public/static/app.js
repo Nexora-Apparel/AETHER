@@ -1545,10 +1545,23 @@
     if (!db) return [];
     try {
       return await new Promise((resolve, reject) => {
-        const request = db.transaction("records", "readonly").objectStore("records").getAll();
-        request.onsuccess = () => resolve((request.result || [])
-          .filter(item => item && typeof item.key === "string" && item.key.startsWith("offline-media:"))
-          .map(item => ({ file_id: item.key.slice("offline-media:".length), ...(item.value || {}) })));
+        const records = [];
+        const request = db.transaction("records", "readonly").objectStore("records").openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) { resolve(records); return; }
+          const item = cursor.value;
+          if (item && typeof item.key === "string" && item.key.startsWith("offline-media:")) {
+            const value = item.value || {};
+            records.push({
+              file_id: item.key.slice("offline-media:".length),
+              file_name: value.file_name || "Offline file",
+              content_type: value.content_type || "application/octet-stream",
+              size_bytes: Number(value.size_bytes || 0)
+            });
+          }
+          cursor.continue();
+        };
         request.onerror = () => reject(request.error);
       });
     } finally { db.close(); }
