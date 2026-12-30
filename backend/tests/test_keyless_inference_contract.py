@@ -75,6 +75,15 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn('PollinationsImageProvider(pollinations_key).generate(prompt)', source)
         self.assertIn('getattr(env, "POLLINATIONS_API_KEY", None)', source)
 
+    def test_closed_fullscreen_dialogs_are_never_rendered_over_chat(self):
+        css = (ROOT / "cloudflare/public/static/style.css").read_text()
+        html = (ROOT / "cloudflare/public/index.html").read_text()
+        self.assertIn('dialog:not([open]){display:none!important}', css)
+        self.assertIn('.section-page[open],.memory-page[open]{display:flex}', css)
+        self.assertNotIn('<dialog id="memory-dialog" class="memory-dialog memory-page" open', html)
+        self.assertNotIn('<dialog id="section-dialog" class="memory-dialog section-page" open', html)
+        self.assertNotIn('<dialog id="creator-dialog" class="memory-dialog" open', html)
+
     def test_pwa_restores_to_chat_and_refreshes_cached_shell(self):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
         worker = (ROOT / "cloudflare/public/sw.js").read_text()
