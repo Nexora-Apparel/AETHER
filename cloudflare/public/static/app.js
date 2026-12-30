@@ -300,6 +300,47 @@
       .trim();
   }
 
+
+  function chooseNaturalVoice() {
+    const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    if (!voices.length) return null;
+    const english = voices.filter(voice => /^en(-|$)/i.test(voice.lang || ""));
+    const pool = english.length ? english : voices;
+    const priority = [
+      /google uk english female/i, /samantha/i, /aria/i, /jenny/i,
+      /google us english/i, /zira/i, /ava/i, /serena/i, /tessa/i, /moira/i
+    ];
+    for (const pattern of priority) {
+      const match = pool.find(voice => pattern.test(voice.name || ""));
+      if (match) return match;
+    }
+    return pool.find(voice => /female|woman/i.test(voice.name || "")) || pool[0];
+  }
+
+  function refreshVoiceChoices(select) {
+    if (!("speechSynthesis" in window)) return;
+    voiceChoices = window.speechSynthesis.getVoices() || [];
+    if (!select) return;
+    const previous = selectedVoiceURI || select.value;
+    select.replaceChildren();
+    voiceChoices.forEach(voice => {
+      const option = document.createElement("option");
+      option.value = voice.voiceURI;
+      option.textContent = voice.name + " · " + voice.lang;
+      select.append(option);
+    });
+    const preferred = voiceChoices.find(voice => voice.voiceURI === previous) || chooseNaturalVoice();
+    if (preferred) {
+      select.value = preferred.voiceURI;
+      selectedVoiceURI = preferred.voiceURI;
+    }
+  }
+
+  function selectedSpeechVoice() {
+    const voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    return voices.find(voice => voice.voiceURI === selectedVoiceURI) || chooseNaturalVoice();
+  }
+
   function speakText(source, resumeListening = false) {
     if (!("speechSynthesis" in window) || typeof window.SpeechSynthesisUtterance !== "function") {
       if (resumeListening && voiceActive) startVoiceRecognition();
@@ -313,8 +354,11 @@
     }
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = navigator.language || "en-US";
-    utterance.rate = 1;
+    const voice = selectedSpeechVoice();
+    if (voice) { utterance.voice = voice; utterance.lang = voice.lang || "en-US"; }
+    else utterance.lang = navigator.language || "en-US";
+    utterance.rate = 1.02;
+    utterance.pitch = 1.08;
     if (resumeListening) voiceSpeaking = true;
     utterance.onstart = () => {
       voiceSpeaking = true;
@@ -533,17 +577,83 @@
     });
   }
 
+
+  function openDeviceCache() {
+    return new Promise((resolve, reject) => {
+      if (!("indexedDB" in window)) return resolve(null);
+      const request = indexedDB.open(CACHE_DB_NAME, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains("records")) db.createObjectStore("records", { keyPath: "key" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  async function cacheWrite(key, value) {
+    try {
+      const db = await openDeviceCache();
+      if (!db) return;
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction("records", "readwrite");
+        transaction.objectStore("records").put({ key, value, updated_at: Date.now() });
+        transaction.oncomplete = resolve;
+        transaction.onerror = () => reject(transaction.error);
+      });
+      db.close();
+    } catch {}
+  }
+
+  async function cacheRead(key) {
+    try {
+      const db = await openDeviceCache();
+      if (!db) return null;
+      const value = await new Promise((resolve, reject) => {
+        const request = db.transaction("records", "readonly").objectStore("records").get(key);
+        request.onsuccess = () => resolve(request.result ? request.result.value : null);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return value;
+    } catch { return null; }
+  }
+
+  async function hydrateDeviceToken() {
+    let token = "";
+    try { token = localStorage.getItem(DEVICE_TOKEN_KEY) || ""; } catch {}
+    if (!token) {
+      token = await cacheRead("creator-device-token") || "";
+      if (token) try { localStorage.setItem(DEVICE_TOKEN_KEY, token); } catch {}
+    }
+    return token;
+  }
+
+  async function persistDeviceToken(token) {
+    if (typeof token !== "string" || token.length < 40) return;
+    try { localStorage.setItem(DEVICE_TOKEN_KEY, token); } catch {}
+    await cacheWrite("creator-device-token", token);
+  }
+
   async function refreshHistory() {
     try {
       const data = await api("/v1/conversations");
       conversations = Array.isArray(data.items) ? data.items : [];
+      await cacheWrite("conversation-list", conversations);
       renderHistory(conversations);
     } catch {
-      $("#conversation-list").replaceChildren();
-      const empty = document.createElement("p");
-      empty.className = "history-empty";
-      empty.textContent = "Your chats couldn't be loaded. Try again shortly.";
-      $("#conversation-list").append(empty);
+      const cached = await cacheRead("conversation-list");
+      conversations = Array.isArray(cached) ? cached : [];
+      renderHistory(conversations);
+      if (!conversations.length) {
+        $("#conversation-list").replaceChildren();
+        const empty = document.createElement("p");
+        empty.className = "history-empty";
+        empty.textContent = "Chat history is unavailable offline.";
+        $("#conversation-list").append(empty);
+      } else {
+        toast("Showing locally cached chat titles. Reconnect to sync.");
+      }
     }
   }
 
@@ -576,11 +686,21 @@
       const data = await api("/v1/conversations/" + encodeURIComponent(conversationId));
       $("#chat-messages").replaceChildren();
       clientHistory = (data.messages || []).filter(item => item.role === "user" || item.role === "assistant").map(item => ({ role: item.role, content: item.content }));
+      await cacheWrite("conversation:" + conversationId, clientHistory);
       lastPrompt = [...clientHistory].reverse().find(item => item.role === "user")?.content || "";
       (data.messages || []).forEach(item => addMessage(item.role, item.content));
       renderHistory(conversations);
     } catch {
-      pending.body.textContent = "I couldn’t open this chat. Please try again.";
+      const cached = await cacheRead("conversation:" + conversationId);
+      if (Array.isArray(cached) && cached.length) {
+        clientHistory = cached;
+        $("#chat-messages").replaceChildren();
+        cached.forEach(item => addMessage(item.role, item.content));
+        lastPrompt = [...cached].reverse().find(item => item.role === "user")?.content || "";
+        toast("Opened the local offline copy. New messages require a connection.");
+      } else {
+        pending.body.textContent = "I couldn’t open this chat. Reconnect to sync this conversation.";
+      }
       pending.article.classList.remove("message-pending");
     }
   }
@@ -1177,8 +1297,21 @@
 
   async function start() {
     try {
+      await hydrateDeviceToken();
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+      }
       const identity = await api("/v1/me");
       creatorIdentity = identity;
+      if (!localStorage.getItem(DEVICE_TOKEN_KEY)) {
+        try {
+          const session = await api("/v1/creator/device-token", { method: "POST" });
+          if (session && session.token) await persistDeviceToken(session.token);
+        } catch {
+          toast("Cloudflare Access is active. Persistent device sign-in will be available after its signing secret is configured.");
+        }
+      }
+      await cacheWrite("creator-profile", { creator_name: identity.creator_name || "Yusuf Humphrey" });
       if (!identity.authenticated || !identity.email) throw new Error("not signed in");
       ownerEmail = identity.email;
       if (!identity.creator_authenticated || identity.role !== "creator") throw new Error("creator authentication missing");
@@ -1189,6 +1322,19 @@
       $("#app-view").hidden = false;
       await refreshHistory();
     } catch (error) {
+      const cachedProfile = await cacheRead("creator-profile");
+      const cachedChats = await cacheRead("conversation-list");
+      if (cachedProfile && Array.isArray(cachedChats)) {
+        creatorIdentity = { creator_authenticated: false, creator_name: cachedProfile.creator_name || "Yusuf Humphrey", offline: true };
+        conversations = cachedChats;
+        $("#profile-name").textContent = creatorIdentity.creator_name;
+        $("#profile-avatar").textContent = creatorIdentity.creator_name.charAt(0).toUpperCase();
+        $("#auth-view").hidden = true;
+        $("#app-view").hidden = false;
+        renderHistory(conversations);
+        toast("Offline mode: cached chats are available. Sign-in is required to sync or send messages.");
+        return;
+      }
       $("#auth-view").replaceChildren();
       const mark = document.createElement("span");
       mark.className = "brand-mark auth-mark";
@@ -1233,16 +1379,104 @@
   $("#section-done").addEventListener("click", () => $("#section-dialog").close());
   document.querySelectorAll("[data-section]").forEach(button => button.addEventListener("click", async () => {
     const section = button.dataset.section, dialog = $("#section-dialog"), content = $("#section-content");
-    $("#section-title").textContent = section === "goals" ? "Projects / Goals" : section === "plugins" ? "Plugins" : "Background Tasks";
-    content.textContent = "Loading…";
+    const titles = { goals: "Projects / Goals", plugins: "Plugins", tasks: "Background Tasks", settings: "Voice Settings", wishlist: "AETHER Wishlist", "self-improvement": "Self-Improvement" };
+    $("#section-title").textContent = titles[section] || "AETHER";
+    content.replaceChildren();
     closeDrawer();
     if (typeof dialog.showModal === "function") dialog.showModal();
+    if (section === "settings") {
+      const label = document.createElement("label");
+      label.className = "voice-setting-label";
+      label.textContent = "Preferred natural-sounding voice (available voices depend on this device)";
+      const select = document.createElement("select");
+      select.className = "voice-select";
+      label.append(select);
+      content.append(label);
+      refreshVoiceChoices(select);
+      if ("speechSynthesis" in window) window.speechSynthesis.addEventListener("voiceschanged", () => refreshVoiceChoices(select), { once: true });
+      select.addEventListener("change", () => {
+        selectedVoiceURI = select.value;
+        try { localStorage.setItem("aether-voice-uri", selectedVoiceURI); } catch {}
+        toast("Voice preference saved on this device.");
+      });
+      const note = document.createElement("p");
+      note.textContent = "Voice speed 1.02 · pitch 1.08. Device voices do not expose reliable age information; the preference is for a natural, warm English voice.";
+      content.append(note);
+      return;
+    }
+    if (section === "self-improvement") {
+      const run = document.createElement("button");
+      run.className = "section-primary-button";
+      run.textContent = "Run self-improvement now";
+      run.addEventListener("click", async () => {
+        run.disabled = true; run.textContent = "Running…";
+        try {
+          const result = await api("/v1/self-improvement/run", { method: "POST" });
+          toast(result.summary || "Self-improvement cycle completed.");
+          await loadSelfImprovementSection(content);
+        } catch (error) { toast(error.message || "Self-improvement could not start."); }
+        finally { run.disabled = false; run.textContent = "Run self-improvement now"; }
+      });
+      content.append(run);
+      await loadSelfImprovementSection(content);
+      return;
+    }
+    if (section === "wishlist") {
+      try {
+        const data = await api("/v1/wishlist");
+        const items = data.items || [];
+        if (!items.length) { content.textContent = "No wishlist items yet."; return; }
+        items.forEach(item => {
+          const row = document.createElement("div"); row.className = "section-list-row";
+          const title = document.createElement("strong"); title.textContent = item.title;
+          const description = document.createElement("p"); description.textContent = item.description || "";
+          const meta = document.createElement("small"); meta.textContent = item.priority + " · " + item.status;
+          row.append(title, description, meta); content.append(row);
+        });
+      } catch { content.textContent = "The wishlist could not be loaded."; }
+      return;
+    }
+    content.textContent = "Loading…";
     try {
       const data = await api(section === "goals" ? "/v1/goals" : section === "plugins" ? "/v1/plugins" : "/v1/tasks");
       const items = data.items || [];
       content.textContent = items.length ? items.map(item => (item.title || item.name || item.plugin_id || item.task_id) + " · " + (item.status || (item.enabled ? "Enabled" : "Disabled"))).join("\\n") : "Nothing here yet.";
     } catch { content.textContent = "This section could not be loaded."; }
   }));
+
+  async function loadSelfImprovementSection(content) {
+    const old = content.querySelector(".proposal-list");
+    if (old) old.remove();
+    const list = document.createElement("div"); list.className = "proposal-list";
+    content.append(list);
+    try {
+      const data = await api("/v1/self-improvement/pull-requests");
+      const items = data.items || [];
+      if (!items.length) { list.textContent = "No eligible AETHER self-improvement proposals are open."; return; }
+      items.forEach(item => {
+        const card = document.createElement("div"); card.className = "section-list-row";
+        const title = document.createElement("strong"); title.textContent = "PR #" + item.number + " · " + item.title;
+        const branch = document.createElement("small"); branch.textContent = item.head_branch;
+        const approve = document.createElement("button"); approve.className = "section-primary-button"; approve.textContent = "Approve & Deploy";
+        approve.addEventListener("click", async () => {
+          if (!window.confirm("Merge PR #" + item.number + " into main and trigger the Cloudflare production deployment? Only do this after reviewing the proposal and its passing CI.")) return;
+          approve.disabled = true; approve.textContent = "Verifying CI…";
+          try {
+            const result = await api("/v1/self-improvement/pull-requests/" + item.number + "/approve-deploy", {
+              method: "POST", body: JSON.stringify({ head_sha: item.head_sha })
+            });
+            approve.textContent = "Merged · deployment triggered";
+            toast("PR #" + item.number + " merged. Cloudflare deployment workflow was triggered.");
+          } catch (error) {
+            approve.disabled = false; approve.textContent = "Approve & Deploy";
+            toast(error.message || "Approval failed. CI must pass first.");
+          }
+        });
+        card.append(title, branch, approve); list.append(card);
+      });
+    } catch { list.textContent = "Self-improvement proposals could not be loaded."; }
+  }
+
   $("#memory-close").addEventListener("click", () => $("#memory-dialog").close());
   $("#memory-done").addEventListener("click", () => $("#memory-dialog").close());
   $("#memory-delete").addEventListener("click", clearPersonalMemory);
