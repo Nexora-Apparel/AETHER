@@ -1181,7 +1181,7 @@ class SelfImprovementEngine:
         source = await read_pinned(target, 180000)
         if progress:
             await progress("action", "📂 Reading cloudflare/src/self_improvement.py…")
-        engine_context = await read_pinned("cloudflare/src/self_improvement.py", 60000)
+        engine_context = source if target == "cloudflare/src/self_improvement.py" else await read_pinned("cloudflare/src/self_improvement.py", 60000)
         if progress:
             await progress("action", "📂 Reading WISHLIST.md…")
         wishlist_context = await read_pinned("WISHLIST.md", 14000, optional=True)
