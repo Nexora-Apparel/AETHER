@@ -186,6 +186,9 @@ class CreatorPrivateStorageTests(unittest.TestCase):
         self.assertTrue({"creator_storage_files", "creator_storage_usage"}.issubset(tables))
         usage_columns = {row[1] for row in connection.execute("PRAGMA table_info(creator_storage_usage)")}
         self.assertTrue({"budget_month", "class_a_operations", "class_b_operations"}.issubset(usage_columns))
+        migration_versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
+        self.assertIn("0015_mobile_app_creator_media", migration_versions)
+        self.assertIn("0017_creator_storage_operation_budgets", migration_versions)
         connection.execute(
             """INSERT INTO creator_storage_files
                (file_id,owner_id,object_key,file_name,content_type,size_bytes,created_at)
