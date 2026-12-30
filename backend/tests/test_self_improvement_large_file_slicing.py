@@ -1,0 +1,69 @@
+import unittest
+
+from cloudflare.src.self_improvement import (
+    apply_targeted_window_patches,
+    build_targeted_line_windows,
+)
+
+
+class AutomaticLargeFileWindowTests(unittest.TestCase):
+    def make_source(self):
+        lines = [f"value_{index} = {index}\n" for index in range(100)]
+        lines[49] = "except Exception:\n"
+        return "".join(lines)
+
+    def test_extracts_automatic_bounded_forty_line_context(self):
+        source = self.make_source()
+        windows = build_targeted_line_windows(source, "Fix the errors mentioned earlier")
+        self.assertTrue(windows)
+        window = windows[0]
+        self.assertEqual(window["start_line"], 10)
+        self.assertEqual(window["end_line"], 90)
+        self.assertIn("except Exception:", window["content"])
+        self.assertLessEqual(len(window["content"].splitlines()), 81)
+
+    def test_discovers_patch_engine_symbols_without_manual_ranges(self):
+        source = "\n".join(
+            [f"value_{index} = {index}" for index in range(50)]
+            + ["async def propose_self_improvement_pr():", "    return None"]
+            + [f"tail_{index} = {index}" for index in range(50)]
+        )
+        windows = build_targeted_line_windows(source, "Improve self_improvement.py automatically")
+        self.assertTrue(any("propose_self_improvement_pr" in item["content"] for item in windows))
+
+    def test_applies_window_diff_and_preserves_untouched_file_regions(self):
+        source = self.make_source()
+        windows = build_targeted_line_windows(source, "Fix the errors mentioned earlier")
+        start = windows[0]["start_line"]
+        local_line = 50 - start + 1
+        patch = (
+            f"@@ -{local_line},1 +{local_line},1 @@\n"
+            "-except Exception:\n"
+            "+except ValueError:\n"
+        )
+        updated = apply_targeted_window_patches(
+            source, windows, [{"start_line": start, "patch": patch}]
+        )
+        self.assertIn("except ValueError:\n", updated)
+        self.assertNotIn("except Exception:\n", updated)
+        self.assertEqual(updated.splitlines()[0], source.splitlines()[0])
+        self.assertEqual(updated.splitlines()[-1], source.splitlines()[-1])
+
+    def test_rejects_patch_for_unknown_window_start(self):
+        source = self.make_source()
+        windows = build_targeted_line_windows(source, "Fix the errors")
+        with self.assertRaises(ValueError):
+            apply_targeted_window_patches(
+                source, windows, [{"start_line": 999, "patch": "@@ -1,1 +1,1 @@\n-a\n+b\n"}]
+            )
+
+    def test_rejects_windows_that_exceed_the_model_input_cap(self):
+        source = "x" * 500 + "\n" + "except Exception:\n" + "y" * 500 + "\n"
+        with self.assertRaises(RuntimeError):
+            build_targeted_line_windows(
+                source, "Fix errors", radius=1, max_chars=1000
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
