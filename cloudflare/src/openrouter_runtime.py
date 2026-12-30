@@ -145,8 +145,9 @@ class OpenRouterLiveProvider:
     async def complete(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
         *, max_tokens: int = 1024, temperature: float = 0.6,
+        models: tuple[str, ...] | None = None,
     ) -> ProviderResult | None:
-        for model in OPENROUTER_MODELS:
+        for model in (models or OPENROUTER_MODELS):
             try:
                 reserved = await self._ledger.reserve_request()
             except Exception:
