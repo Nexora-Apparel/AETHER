@@ -90,6 +90,10 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('id="install-app-button"', self.html)
         self.assertIn("beforeinstallprompt", self.client)
         self.assertIn("appinstalled", self.client)
+        self.assertIn('value="kilo"', self.html)
+        self.assertIn('choice === "kilo"', self.client)
+        self.assertIn("upstream providers may log prompts", self.client)
+        self.assertIn("Kilo anonymous free-model routing enabled", self.client)
         self.assertIn("data-section=\"self-improvement\"", self.html)
         self.assertIn('data-prompt="Create a video of "', self.html)
 
