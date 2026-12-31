@@ -75,13 +75,24 @@ def research_provenance(result: dict | None) -> dict:
         1 for item in sources
         if isinstance(item, dict) and isinstance(item.get("url"), str) and item["url"].startswith("https://")
     ) if isinstance(sources, list) else 0
-    usable = result.get("available") is True and isinstance(result.get("content"), str) and bool(result["content"].strip())
+    evidence_read_count = result.get("evidence_read_count", 0)
+    if not isinstance(evidence_read_count, int) or evidence_read_count < 0:
+        evidence_read_count = 0
+    # Search-result URLs are candidates, not evidence. Only successfully
+    # retrieved page bodies count as usable research evidence.
+    usable = (
+        result.get("available") is True
+        and isinstance(result.get("content"), str)
+        and bool(result["content"].strip())
+        and (kind == "read" or evidence_read_count > 0)
+    )
     return {
         "pipeline_invoked": kind != "none",
         "kind": kind,
         "usable_evidence": usable,
         "source_count": source_count,
-        "page_read_succeeded": kind == "read" and usable,
+        "verified_source_count": evidence_read_count,
+        "page_read_succeeded": usable and (kind == "read" or evidence_read_count > 0),
     }
 
 
@@ -462,7 +473,7 @@ async def execute_research(
             if status < 200 or status >= 300 or not body.strip():
                 return {"available": False, "kind": "read", "content": f"The webpage reader returned HTTP {status} or no readable page text.", "sources": []}
             await _emit_research_progress(progress, "🌐 Retrieved page " + target)
-            return {"available": True, "kind": "read", "content": body[:18000].strip(), "sources": [{"title": "Read webpage", "url": target}], "truncated": len(body) > 18000}
+            return {"available": True, "kind": "read", "content": body[:18000].strip(), "sources": [{"title": "Read webpage", "url": target}], "evidence_read_count": 1, "truncated": len(body) > 18000}
 
         query = request["query"]
         await _emit_research_progress(progress, '🔍 Searching the web for "' + query + '"')
@@ -682,9 +693,12 @@ async def execute_research(
         # Read a bounded sample of search hits so research is based on page
         # content rather than result snippets alone. Each attempt is streamed.
         successful_reads = 0
+        page_attempts = 0
+        max_page_attempts = 6
         for item in unique:
-            if successful_reads >= 3:
+            if successful_reads >= 3 or page_attempts >= max_page_attempts:
                 break
+            page_attempts += 1
             await _emit_research_progress(progress, "🌐 Reading " + item["title"] + " — " + item["url"])
             try:
                 reader_url = "https://r.jina.ai/" + quote(item["url"], safe=":/?&=%#")
@@ -706,6 +720,10 @@ async def execute_research(
                             rendered = await browser.quickAction("markdown", {"url": item["url"]})
                             rendered_status = int(rendered.status)
                             rendered_body = await rendered.text()
+                            await _emit_research_progress(
+                                progress,
+                                f"Cloudflare Chrome page render returned HTTP {rendered_status} and {len(rendered_body)} characters for {item['url']}.",
+                            )
                             if 200 <= rendered_status < 300 and rendered_body.strip():
                                 successful_reads += 1
                                 notes.append(
@@ -713,7 +731,11 @@ async def execute_research(
                                     + rendered_body[:3500].strip()
                                 )
                                 await _emit_research_progress(progress, "🌐 Browser-rendered " + item["title"] + " — " + item["url"])
-                        except Exception:
+                        except Exception as browser_error:
+                            await _emit_research_progress(
+                                progress,
+                                "Cloudflare Chrome page render failed for " + item["url"] + ": " + str(browser_error)[:180],
+                            )
                             notes.append("Browser rendering also failed for " + item["url"] + ".")
             except Exception:
                 notes.append("Page read failed for " + item["url"] + "; trying browser rendering.")
@@ -722,6 +744,10 @@ async def execute_research(
                         rendered = await browser.quickAction("markdown", {"url": item["url"]})
                         rendered_status = int(rendered.status)
                         rendered_body = await rendered.text()
+                        await _emit_research_progress(
+                            progress,
+                            f"Cloudflare Chrome page render returned HTTP {rendered_status} and {len(rendered_body)} characters for {item['url']}.",
+                        )
                         if 200 <= rendered_status < 300 and rendered_body.strip():
                             successful_reads += 1
                             notes.append(
@@ -729,7 +755,11 @@ async def execute_research(
                                 + rendered_body[:3500].strip()
                             )
                             await _emit_research_progress(progress, "🌐 Browser-rendered " + item["title"] + " — " + item["url"])
-                    except Exception:
+                    except Exception as browser_error:
+                        await _emit_research_progress(
+                            progress,
+                            "Cloudflare Chrome page render failed for " + item["url"] + ": " + str(browser_error)[:180],
+                        )
                         notes.append("Browser rendering also failed for " + item["url"] + ".")
         if unique and successful_reads == 0:
             notes.append("Search links were found, but none of the candidate pages could be retrieved. No page-content facts have been verified.");
@@ -742,7 +772,7 @@ async def execute_research(
             content = "The configured and keyless research providers returned no usable results. No live facts have been verified."
         content += "\n\nCoverage: bounded multi-source public search; results are not a complete commercial web index."
         has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:")) for note in notes))
-        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16], "providers_attempted": providers_attempted}
+        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16], "evidence_read_count": successful_reads, "page_attempt_count": page_attempts, "providers_attempted": providers_attempted}
     except Exception:
         return {"available": False, "kind": request["kind"], "content": "The free research services could not be reached. No live result is available for this turn.", "sources": [], "providers_attempted": []}
 
