@@ -6,10 +6,11 @@ untrusted reference data; URL validation blocks private-network targets.
 """
 from __future__ import annotations
 
+import html
 import ipaddress
 import json
 import re
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 _URL = re.compile(r"https?://\S+", re.I)
 _SEARCH = re.compile(r"^\s*(?:please\s+)?(?:search(?:\s+the\s+web|\s+online)?|web\s+search|research(?:\s+the\s+web)?|look\s+up|find\s+(?:information|sources)\s+online)\s+(?:for|about|on)?\s*(.+)$", re.I)
@@ -190,6 +191,54 @@ def parse_instant_answer(raw: str) -> dict:
 
 _MARKDOWN_LINK = re.compile(r'(?<!!)\[([^\]\n]{1,500})\]\((https?://[^)\s]+)\)', re.I)
 _RAW_URL = re.compile(r'https?://[^\s<>)\]\\]+', re.I)
+
+_HTML_TAG = re.compile(r"<[^>]+>")
+_HTML_HREF = re.compile(r'<a\\b[^>]*href=["\\']([^"\\']+)["\\'][^>]*>(.*?)</a>', re.I | re.S)
+
+
+def parse_html_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
+    """Extract public result links from HTML search pages, excluding engine navigation."""
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    output: list[dict[str, str]] = []
+    seen: set[str] = set()
+    blocked_hosts = {
+        "google.com", "www.google.com", "bing.com", "www.bing.com",
+        "duckduckgo.com", "www.duckduckgo.com", "html.duckduckgo.com",
+    }
+    for match in _HTML_HREF.finditer(raw):
+        href = html.unescape(match.group(1)).strip()
+        title = html.unescape(_HTML_TAG.sub(" ", match.group(2)))
+        title = re.sub(r"\\s+", " ", title).strip()
+        if not title or len(title) < 3:
+            continue
+        try:
+            if href.startswith("//"):
+                href = "https:" + href
+            parsed = urlsplit(href)
+            if parsed.path == "/url":
+                query = parse_qs(parsed.query)
+                href = (query.get("q") or query.get("uddg") or [""])[0]
+            elif href.startswith("/url?"):
+                query = parse_qs(urlsplit(href).query)
+                href = (query.get("q") or query.get("uddg") or [""])[0]
+            elif href.startswith("/"):
+                continue
+            href = unquote(href)
+            url = validate_public_http_url(href)
+            host = (urlsplit(url).hostname or "").casefold()
+        except (ValueError, TypeError):
+            continue
+        if host in blocked_hosts or host.endswith(".google.com") or host.endswith(".bing.com") or host.endswith(".duckduckgo.com"):
+            continue
+        if url not in seen:
+            seen.add(url)
+            output.append({"title": title[:240], "url": url})
+            if len(output) >= limit:
+                break
+    return output
+
+
 
 
 def sanitize_research_citations(answer: str, research_result: dict | None) -> tuple[str, int]:
@@ -476,9 +525,36 @@ async def execute_research(
             except Exception:
                 notes.append("Jina Search request failed.")
 
+            # Independent HTML search endpoints provide another route when
+            # Jina Search is unavailable or returns an empty result set.
+            html_searches = (
+                ("duckduckgo_html", "https://html.duckduckgo.com/html/?q=" + quote(query, safe="")),
+                ("bing_html", "https://www.bing.com/search?q=" + quote(query, safe="") + "&count=10"),
+                ("google_html", "https://www.google.com/search?q=" + quote(query, safe="") + "&num=10"),
+            )
+            for provider_name, search_url in html_searches:
+                providers_attempted.append(provider_name)
+                try:
+                    status, body = await _safe_get(
+                        fetch_fn, search_url,
+                        {"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; AETHERResearch/1.0)"},
+                    )
+                    if 200 <= status < 300 and body.strip():
+                        found = parse_html_search_results(body, limit=8)
+                        results.extend(found)
+                        await _emit_research_progress(
+                            progress,
+                            f"Search fallback {provider_name}: {len(found)} candidate(s).",
+                        )
+                    else:
+                        notes.append(f"{provider_name} search unavailable (HTTP {status}).")
+                except Exception:
+                    notes.append(f"{provider_name} search request failed.")
+
         # Never expose off-topic hits (for example, an unrelated Wikipedia
         # disambiguation page) as evidence for the user's question.
         results = _rank_research_sources(query, results)
+        await _emit_research_progress(progress, f"Research providers produced {len(results)} relevant candidate(s) before page checks.")
         unique, seen = [], set()
         for item in results:
             try:
@@ -516,6 +592,7 @@ async def execute_research(
                 notes.append("Page read failed for " + item["url"] + "; trying the next relevant source.")
         if unique and successful_reads == 0:
             notes.append("Search links were found, but none of the candidate pages could be retrieved. No page-content facts have been verified.");
+        await _emit_research_progress(progress, f"Research page retrieval completed: {successful_reads} page(s) read from {len(unique)} relevant candidate(s).");
 
         content = "\n\n".join(notes)
         if unique:
