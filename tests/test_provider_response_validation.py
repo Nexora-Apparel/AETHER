@@ -23,7 +23,7 @@ class ProviderResponseValidationTests(unittest.TestCase):
     def test_accepts_structurally_valid_tool_call(self):
         payload = {"choices": [{"message": {"tool_calls": [{
             "id": "call-1", "type": "function",
-            "function": {"name": "calculator_calculate", "arguments": "{\\"expression\\":\\"1+1\\"}"},
+            "function": {"name": "calculator_calculate", "arguments": '{"expression":"1+1"}'},
         }]}}]}
         self.assertTrue(is_usable_chat_completion(payload))
 
