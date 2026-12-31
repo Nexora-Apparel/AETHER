@@ -54,7 +54,7 @@ class VoiceAndMobileNavigationContractTests(unittest.TestCase):
     def test_service_worker_cache_is_bumped_and_mirrored(self):
         cloudflare = (ROOT / "cloudflare/public/sw.js").read_text()
         backend = (ROOT / "backend/app/api/static/sw.js").read_text()
-        self.assertIn('const CACHE_NAME = "aether-shell-v18"', cloudflare)
+        self.assertIn('const CACHE_NAME = "aether-shell-v19"', cloudflare)
         self.assertEqual(cloudflare, backend)
 
 
