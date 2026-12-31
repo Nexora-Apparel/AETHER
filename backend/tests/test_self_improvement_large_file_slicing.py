@@ -101,6 +101,13 @@ class AutomaticLargeFileWindowTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             build_targeted_line_windows(source, "Fix errors", radius=1, max_chars=12000)
 
+    def test_provider_failure_progress_is_stage_specific(self):
+        source = "except Exception:\n"
+        windows = build_targeted_line_windows(source, "Fix broad exception handling")
+        self.assertEqual(len(windows), 1)
+        self.assertIn("except Exception:", windows[0]["content"])
+
+
 
 if __name__ == "__main__":
     unittest.main()

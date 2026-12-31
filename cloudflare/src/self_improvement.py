@@ -1261,15 +1261,23 @@ class SelfImprovementEngine:
         if openrouter_key:
             if progress:
                 await progress("action", "🧠 Trying OpenRouter large-context coding models (GLM 5.3 / Nemotron 3 Ultra)")
+            openrouter_diagnostics: list[tuple[str, str, str]] = []
             try:
                 result = await OpenRouterLiveProvider(
-                    openrouter_key, D1OpenRouterQuotaLedger(self.repository.db)
+                    openrouter_key, D1OpenRouterQuotaLedger(self.repository.db),
+                    diagnostic=lambda provider, stage, code: openrouter_diagnostics.append((provider, stage, code)),
                 ).complete(
                     messages, [], max_tokens=6000, temperature=0.1,
                     models=SELF_IMPROVEMENT_OPENROUTER_MODELS,
                 )
-            except Exception:
+            except Exception as exc:
+                openrouter_diagnostics.append(("openrouter", "inference", "runtime_error"))
                 result = None
+            if result is None and progress:
+                reason = openrouter_diagnostics[-1][2] if openrouter_diagnostics else "provider_unavailable"
+                await progress("status", "OpenRouter coding attempt unavailable (" + reason + "); checking approved fallback providers")
+            elif result is not None and progress:
+                await progress("status", "Large-context coding response received from OpenRouter (" + result.model + "); validating patch output")
         if result is None and ai_binding is not None:
             if progress:
                 await progress("action", "🧠 Trying Cloudflare Workers AI Qwen 2.5 Coder 32B")
@@ -1292,6 +1300,10 @@ class SelfImprovementEngine:
                     )
             except Exception:
                 result = None
+            if result is None and progress:
+                await progress("status", "Cloudflare Qwen coding fallback unavailable; checking authenticated Pollinations")
+            elif result is not None and progress:
+                await progress("status", "Large-context coding response received from Cloudflare; validating patch output")
         if result is None and pollinations_key:
             if progress:
                 await progress("action", "🧠 Trying authenticated Pollinations Qwen Coder")
@@ -1301,9 +1313,18 @@ class SelfImprovementEngine:
                 ).complete(messages, [], max_tokens=6000, temperature=0.1)
             except Exception:
                 result = None
+            if result is None and progress:
+                await progress("status", "Pollinations Qwen Coder fallback unavailable")
+            elif result is not None and progress:
+                await progress("status", "Large-context coding response received from Pollinations; validating patch output")
         if result is None:
             raise RuntimeError("self_improvement_large_context_coder_unavailable")
-        proposal = _parse_workers_ai_proposal(result.payload)
+        if progress:
+            await progress("status", "Validating structured coding response and regression test")
+        try:
+            proposal = _parse_workers_ai_proposal(result.payload)
+        except Exception:
+            raise RuntimeError("self_improvement_model_response_invalid") from None
         rationale = proposal.get("rationale")
         test_content = proposal.get("regression_test_content")
         if not isinstance(rationale,str) or not rationale.strip() or len(rationale)>2000:
@@ -1320,6 +1341,8 @@ class SelfImprovementEngine:
                 candidate = apply_targeted_window_patches(source, windows, patches)
             except (TypeError, ValueError):
                 raise RuntimeError("self_improvement_window_patch_validation_failed") from None
+            if progress:
+                await progress("status", "Window patches validated; checking candidate and regression test before PR creation")
         else:
             patch = proposal.get("source_patch")
             if not isinstance(patch,str) or not patch.strip() or len(patch)>16000:
