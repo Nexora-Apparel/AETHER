@@ -69,6 +69,8 @@ def apply_execution_evidence(
     media_capability_id: str | None = None,
     media_attempted: bool | None = None,
     media_generation_succeeded: bool | None = None,
+    storage_attempted: bool | None = None,
+    storage_operation_succeeded: bool | None = None,
 ) -> dict[str, Any]:
     """Return a copy enriched only with explicit server-observed execution facts."""
     import copy
@@ -137,6 +139,16 @@ def apply_execution_evidence(
                 else "attempted" if media_attempted else "not_attempted"
             )
             media["verified"] = bool(media_generation_succeeded)
+
+    if storage_attempted is not None:
+        evidence["storage_operation_succeeded"] = bool(storage_operation_succeeded)
+        storage = capabilities.get("storage.private_r2")
+        if storage is not None:
+            storage["execution"] = (
+                "succeeded" if storage_operation_succeeded
+                else "attempted" if storage_attempted else "not_attempted"
+            )
+            storage["verified"] = bool(storage_operation_succeeded)
 
     return result
 

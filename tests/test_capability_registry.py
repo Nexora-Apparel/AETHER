@@ -173,6 +173,34 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertTrue(video["verified"])
         self.assertFalse(initial["capabilities"][5]["verified"])
 
+    def test_r2_storage_requires_observed_object_operation_success(self):
+        initial = build_capability_registry({"AETHER_MEDIA": object()})
+        failed = apply_execution_evidence(
+            initial,
+            storage_attempted=True,
+            storage_operation_succeeded=False,
+        )
+        storage = next(
+            item for item in failed["capabilities"]
+            if item["id"] == "storage.private_r2"
+        )
+        self.assertEqual(storage["execution"], "attempted")
+        self.assertFalse(storage["verified"])
+        self.assertFalse(failed["execution_evidence"]["storage_operation_succeeded"])
+
+        succeeded = apply_execution_evidence(
+            initial,
+            storage_attempted=True,
+            storage_operation_succeeded=True,
+        )
+        storage = next(
+            item for item in succeeded["capabilities"]
+            if item["id"] == "storage.private_r2"
+        )
+        self.assertEqual(storage["execution"], "succeeded")
+        self.assertTrue(storage["verified"])
+        self.assertFalse(initial["capabilities"][4]["verified"])
+
     def test_client_voice_is_not_reported_as_server_tool(self):
         voice = next(
             item for item in build_capability_registry({})["capabilities"]

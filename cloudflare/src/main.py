@@ -436,6 +436,14 @@ def _creator_storage_bucket():
     return bucket
 
 
+def _storage_capability_evidence(succeeded: bool):
+    return apply_execution_evidence(
+        build_capability_registry(env),
+        storage_attempted=True,
+        storage_operation_succeeded=succeeded,
+    )
+
+
 def _creator_storage_filename(value: str | None) -> str:
     name = str(value or "file").replace("/", "_").replace("\\", "_")
     name = re.sub(r"[^A-Za-z0-9._ ()-]", "_", name).strip(" .")[:120]
@@ -540,7 +548,8 @@ async def upload_creator_file(
             (file_id, owner.owner_id, object_key, file_name, content_type, size_bytes, etag, now),
         )
         return {"ok": True, "file": {"file_id": file_id, "file_name": file_name,
-                "content_type": content_type, "size_bytes": size_bytes, "created_at": now}}
+                "content_type": content_type, "size_bytes": size_bytes, "created_at": now},
+                "capability_registry": _storage_capability_evidence(True)}
     except HTTPException:
         raise
     except Exception:
@@ -629,7 +638,8 @@ async def create_creator_storage_upload(
              total_bytes, part_size, expected_parts, reserved_operations, created_at, expires_at),
         )
         return {"ok": True, "upload": {"upload_id": upload_id, "part_size_bytes": part_size,
-                "expected_parts": expected_parts, "size_bytes": total_bytes, "expires_at": expires_at}}
+                "expected_parts": expected_parts, "size_bytes": total_bytes, "expires_at": expires_at},
+                "capability_registry": _storage_capability_evidence(True)}
     except Exception:
         if multipart is not None:
             try:
@@ -711,7 +721,8 @@ async def upload_creator_storage_part(
                  etag=excluded.etag,size_bytes=excluded.size_bytes,created_at=excluded.created_at""",
             (upload_id, part_number, etag[:256], len(raw), datetime.now(timezone.utc).isoformat()),
         )
-        return {"ok": True, "part": {"part_number": part_number, "etag": etag, "size_bytes": len(raw)}}
+        return {"ok": True, "part": {"part_number": part_number, "etag": etag, "size_bytes": len(raw)},
+                "capability_registry": _storage_capability_evidence(True)}
     except HTTPException:
         raise
     except Exception:
@@ -770,7 +781,8 @@ async def complete_creator_storage_upload(
         await database.execute("DELETE FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?",
                                (upload_id, owner.owner_id))
         return {"ok": True, "file": {"file_id": upload["file_id"], "file_name": upload["file_name"],
-                "content_type": upload["content_type"], "size_bytes": int(upload["total_size_bytes"])}}
+                "content_type": upload["content_type"], "size_bytes": int(upload["total_size_bytes"])},
+                "capability_registry": _storage_capability_evidence(True)}
     except HTTPException:
         raise
     except Exception:
@@ -796,7 +808,7 @@ async def abort_creator_storage_upload(
         await _release_creator_storage_reservation(database, owner.owner_id, int(upload["total_size_bytes"]))
         await database.execute("DELETE FROM creator_storage_uploads WHERE upload_id = ? AND owner_id = ?",
                                (upload_id, owner.owner_id))
-        return {"ok": True, "aborted": True}
+        return {"ok": True, "aborted": True, "capability_registry": _storage_capability_evidence(True)}
     except Exception:
         raise HTTPException(status_code=503, detail="Upload could not be aborted; retry later") from None
 
@@ -893,6 +905,8 @@ async def download_creator_file(
             "X-Content-Type-Options": "nosniff",
             "Accept-Ranges": "bytes",
             "Content-Length": str(len(raw)),
+            "X-AETHER-Storage-Execution": "succeeded",
+            "X-AETHER-Storage-Verified": "true",
         }
         status_code = 200
         if partial:
@@ -935,7 +949,8 @@ async def delete_creator_file(
                    WHERE owner_id = ?""",
                 (int(deleted[0]["size_bytes"]), datetime.now(timezone.utc).isoformat(), owner.owner_id),
             )
-        return {"ok": True, "deleted": bool(deleted)}
+        return {"ok": True, "deleted": bool(deleted),
+                "capability_registry": _storage_capability_evidence(bool(deleted))}
     except HTTPException:
         raise
     except Exception:
