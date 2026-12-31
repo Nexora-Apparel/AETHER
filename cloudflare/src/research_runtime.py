@@ -124,8 +124,8 @@ async def _safe_get(fetch_fn, url: str, headers: dict[str, str]) -> tuple[int, s
     return await fetch_fn(url, headers)
 
 
-_MARKDOWN_HTTP_LINK = re.compile(r"\\[([^\\]\\n]{1,300})\\]\\((https?://[^)\\s]+)(?:\\s+\\"[^\\"]*\\")?\\)", re.I)
-_RAW_HTTP_URL = re.compile(r"https?://[^\\s<>\\])]+", re.I)
+_MARKDOWN_HTTP_LINK = re.compile(r"\[([^\]\n]{1,300})\]\((https?://[^)\s]+)\)", re.I)
+_RAW_HTTP_URL = re.compile(r"https?://[^\s<>()]+", re.I)
 
 
 def sanitize_research_citations(answer: str, research_result: dict | None) -> str:
