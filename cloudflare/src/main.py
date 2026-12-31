@@ -2319,9 +2319,24 @@ async def _chat_response(
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("The assistant returned an empty answer")
         if research_result is not None:
-            answer, removed_citations = sanitize_research_citations(answer, research_result)
-            if removed_citations:
-                answer = answer.rstrip() + "\n\nI omitted " + str(removed_citations) + " link(s) that were not present in the retrieved source list."
+            final_research_provenance = research_provenance(research_result)
+            if not final_research_provenance.get("usable_evidence"):
+                # Do not let a language model fill missing live evidence with
+                # remembered or fabricated current facts. This is a server-side
+                # fail-closed response, independent of provider/model compliance.
+                candidate_count = int(final_research_provenance.get("candidate_source_count", 0) or 0)
+                answer = (
+                    "I couldn't verify this request from live sources. "
+                    "The search found " + str(candidate_count) + " candidate link(s), "
+                    "but retrieved zero usable page contents. "
+                    "I therefore won't guess current prices, quotas, billing units, or dates. "
+                    "The live research reader is currently blocked or rate-limited; "
+                    "please retry after the source reader recovers."
+                )
+            else:
+                answer, removed_citations = sanitize_research_citations(answer, research_result)
+                if removed_citations:
+                    answer = answer.rstrip() + "\n\nI omitted " + str(removed_citations) + " link(s) that were not present in the retrieved source list."
         if repository_inspection_requested and _is_source_inspection_refusal(answer):
             if repository_inspection_files:
                 answer = _build_repository_inspection_fallback(repository_inspection_files)

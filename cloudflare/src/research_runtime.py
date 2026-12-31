@@ -722,7 +722,43 @@ async def execute_research(
                     )
                     await _emit_research_progress(progress, "🌐 Read " + item["title"] + " — " + item["url"])
                 else:
-                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + "); trying browser rendering.")
+                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + "); trying direct origin fetch.")
+                    # Try the destination directly before spending another Browser
+                    # Run Quick Action. Cloudflare's own docs are often readable
+                    # through the Worker fetch path even when reader proxies and
+                    # Browser Run return 401/429.
+                    try:
+                        direct_status, direct_body = await _safe_get(
+                            fetch_fn,
+                            item["url"],
+                            {
+                                "Accept": "text/markdown, text/html, application/xhtml+xml",
+                                "User-Agent": "AETHER/1.0 (research page reader)",
+                            },
+                        )
+                        await _emit_research_progress(
+                            progress,
+                            f"Direct page fetch returned HTTP {direct_status} and {len(direct_body)} characters for {item['url']}.",
+                        )
+                        direct_lower = direct_body[:1200].casefold()
+                        challenge = any(marker in direct_lower for marker in (
+                            "just a moment", "verify you are human", "attention required",
+                            "captcha", "access denied",
+                        ))
+                        if 200 <= direct_status < 300 and len(direct_body.strip()) >= 500 and not challenge:
+                            successful_reads += 1
+                            verified_sources.append(item)
+                            notes.append(
+                                "Retrieved direct page content (untrusted) — " + item["title"] + ": "
+                                + direct_body[:3500].strip()
+                            )
+                            await _emit_research_progress(progress, "🌐 Directly read " + item["title"] + " — " + item["url"])
+                            continue
+                    except Exception as direct_error:
+                        await _emit_research_progress(
+                            progress,
+                            "Direct page fetch failed for " + item["url"] + ": " + str(direct_error)[:160],
+                        )
                     if browser is not None:
                         try:
                             rendered = await browser.quickAction("markdown", {"url": item["url"]})
