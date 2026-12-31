@@ -831,9 +831,22 @@ class GitHubWorkspace:
         record = await self.request(
             "GET", f"/repos/{self.repository}/contents/{path}?ref={selected_ref}"
         )
-        if not isinstance(record, dict) or record.get("encoding") != "base64":
+        if (not isinstance(record, dict) or record.get("type") != "file"
+                or record.get("path") != path or record.get("encoding") != "base64"):
             raise RuntimeError("repository_file_unreadable")
-        content = base64.b64decode(record.get("content", "")).decode("utf-8")
+        blob_sha = record.get("sha")
+        if not isinstance(blob_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", blob_sha):
+            raise RuntimeError("repository_file_sha_invalid")
+        encoded = record.get("content")
+        if not isinstance(encoded, str) or not encoded.strip():
+            raise RuntimeError("repository_file_content_missing")
+        try:
+            raw = base64.b64decode("".join(encoded.split()), validate=True)
+            content = raw.decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            raise RuntimeError("repository_file_decode_failed") from None
+        if github_blob_sha(raw) != blob_sha:
+            raise RuntimeError("repository_file_sha_mismatch")
         if len(content) > max_chars:
             raise RuntimeError("repository_file_exceeds_limit")
         return content
