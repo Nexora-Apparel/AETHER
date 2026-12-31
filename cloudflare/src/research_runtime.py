@@ -32,9 +32,19 @@ _AUTO_RESEARCH = re.compile(
 
 
 def should_auto_research(message: str) -> bool:
-    """Detect questions whose answers depend on external or current facts."""
+    """Detect external/current factual requests while leaving arithmetic offline."""
     text = str(message or "").strip()
-    return bool(text and _AUTO_RESEARCH.search(text))
+    if not text:
+        return False
+    if re.fullmatch(r"(?:what is\s+)?[\d\s()+*/%.,=-]+[?!.]?", text, re.I):
+        return False
+    factual = re.search(
+        r"\b(?:what is|who is|where is|when is|when did|who won|how does|how to|"
+        r"tutorial|guide|current events|breaking news|exchange rate|weather|"
+        r"election|president of|population of|history of)\b",
+        text, re.I,
+    )
+    return bool(_AUTO_RESEARCH.search(text) or factual)
 
 
 def should_explicit_research(message: str) -> bool:
