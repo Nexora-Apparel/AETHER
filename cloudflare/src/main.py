@@ -2060,7 +2060,10 @@ async def _chat_response(
                                     "merge_deploy_requires_owner_approval":True,
                                 }
                             except Exception as exc:
-                                safe_code = str(exc) if re.fullmatch(r"[a-z0-9_]{3,100}",str(exc)) else "self_improvement_failed"
+                                raw_code = str(exc)
+                                safe_code = raw_code if re.fullmatch(r"[a-z0-9_]{3,100}", raw_code) else "self_improvement_unexpected_" + type(exc).__name__.casefold()[:40]
+                                if progress:
+                                    await progress("status", "Self-improvement stopped safely (" + safe_code + "); no repository changes were committed")
                                 tool_result = {"error":safe_code}
                     elif tool_name == "calculator_calculate" and isinstance(tool_id, str):
                         if progress:
