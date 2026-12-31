@@ -57,7 +57,6 @@ def _entry(
     }
 
 
-
 def apply_execution_evidence(
     snapshot: dict[str, Any],
     *,
@@ -111,14 +110,20 @@ def apply_execution_evidence(
     }
     if research_provenance is not None:
         invoked = bool(research_provenance.get("pipeline_invoked"))
+        usable = bool(research_provenance.get("usable_evidence"))
         research = capabilities.get("research.public_web")
         if research is not None:
-            research["execution"] = "succeeded" if invoked else "not_attempted"
-            research["verified"] = invoked
-            research["usable_evidence"] = bool(research_provenance.get("usable_evidence"))
+            # Invocation proves an attempt, not that the lookup produced evidence.
+            research["execution"] = (
+                "succeeded" if usable else "attempted" if invoked else "not_attempted"
+            )
+            research["verified"] = usable
+            research["pipeline_invoked"] = invoked
+            research["usable_evidence"] = usable
             research["source_count"] = int(research_provenance.get("source_count") or 0)
             research["page_read_succeeded"] = bool(research_provenance.get("page_read_succeeded"))
         evidence["research_executed"] = invoked
+        evidence["research_usable_evidence"] = usable
 
     if repository_attempted is not None:
         evidence["repository_read_succeeded"] = bool(repository_read_succeeded)
@@ -151,6 +156,7 @@ def apply_execution_evidence(
             storage["verified"] = bool(storage_operation_succeeded)
 
     return result
+
 
 def build_capability_registry(
     runtime_env: Any,
@@ -303,6 +309,7 @@ def build_capability_registry(
             "provider_selected": None,
             "provider_request_succeeded": False,
             "research_executed": False,
+            "research_usable_evidence": False,
             "repository_read_succeeded": False,
             "storage_operation_succeeded": False,
             "media_generation_succeeded": False,
