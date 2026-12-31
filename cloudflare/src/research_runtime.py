@@ -253,6 +253,18 @@ async def _safe_get(fetch_fn, url: str, headers: dict[str, str]) -> tuple[int, s
     return await fetch_fn(url, headers)
 
 
+def _has_valid_research_sources(items: list[dict[str, str]]) -> bool:
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            validate_public_http_url(item.get("url", ""))
+            return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
 async def _emit_research_progress(progress, message: str) -> None:
     if progress:
         try:
@@ -315,7 +327,7 @@ async def execute_research(
                     notes.append(f"Tavily Search unavailable or returned no sources (HTTP {status}).")
             except Exception:
                 notes.append("Tavily Search request failed; continuing fallback chain.")
-        if not results and exa_key:
+        if not _has_valid_research_sources(results) and exa_key:
             providers_attempted.append("exa")
             try:
                 status, body = await _worker_post_json(
@@ -331,7 +343,7 @@ async def execute_research(
                     notes.append(f"Exa Search unavailable or returned no sources (HTTP {status}).")
             except Exception:
                 notes.append("Exa Search request failed; continuing fallback chain.")
-        if not results and brave_key:
+        if not _has_valid_research_sources(results) and brave_key:
             providers_attempted.append("brave")
             try:
                 brave_url = "https://api.search.brave.com/res/v1/web/search?q=" + quote(query, safe="") + "&count=5"
@@ -347,7 +359,7 @@ async def execute_research(
 
         # Free keyless fallback stack: DuckDuckGo, Wikipedia, public GitHub,
         # and Jina Search. This is a broad best-effort chain, not a full-web index.
-        if not results:
+        if not _has_valid_research_sources(results):
             providers_attempted.append("duckduckgo")
             ddg_url = "https://api.duckduckgo.com/?q=" + quote(query, safe="") + "&format=json&no_html=1&skip_disambig=1&no_redirect=1"
             try:
