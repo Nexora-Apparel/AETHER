@@ -1999,7 +1999,6 @@ async def _chat_response(
         # Skip the separate web-search path for repository-inspection prompts.
         auto_research_requested = (
             not repository_inspection_requested
-            and True
             and should_auto_research(payload.message)
         )
         explicit_research_requested = (
