@@ -104,7 +104,7 @@ def parse_instant_answer(raw: str) -> dict:
     return {"title": title, "summary": summary, "sources": unique[:8]}
 
 
-_MARKDOWN_LINK = re.compile(r'(?<!!)\\[([^]\\n]{1,500})\\]\\((https?://[^)\\s]+)(?:\\s+["\\'][^)]*["\\'])?\\)', re.I)
+_MARKDOWN_LINK = re.compile(r'(?<!!)\\[([^\\]\\n]{1,500})\\]\\((https?://[^)\\s]+)(?:\\s+["\\'][^)]*["\\'])?\\)', re.I)
 _RAW_URL = re.compile(r'https?://[^\\s<>)\\]]+', re.I)
 
 
