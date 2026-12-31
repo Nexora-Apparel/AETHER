@@ -33,7 +33,7 @@ from plugin_repository import D1PluginRepository
 from goal_repository import D1GoalRepository
 from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
-from research_runtime import execute_research, validate_public_http_url, should_auto_research, parse_research_request
+from research_runtime import execute_research, validate_public_http_url, should_auto_research, parse_research_request, sanitize_research_citations
 from context_window import build_bounded_context
 from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, PollinationsImageProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
@@ -2132,6 +2132,8 @@ async def _chat_response(
                 f"\n\n[Open PR #{chat_action['number']}]({chat_action['url']})"
                 "\n\nThe PR is not merged. Review its changes and passing CI, then use the in-chat approval control to authorize merge and deployment."
             )
+        if research_result is not None:
+            answer = sanitize_research_citations(answer, research_result)
         failure_stage = "persistence"
         if progress:
             await progress("status", "Saving the conversation")
