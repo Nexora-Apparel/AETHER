@@ -25,6 +25,9 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(should_auto_research("Compare current Vercel pricing"))
         self.assertFalse(should_auto_research("You good?"))
         self.assertFalse(should_auto_research("Tell me a short bedtime story"))
+        self.assertTrue(should_auto_research("Who is the current president of France?"))
+        self.assertTrue(should_auto_research("Find a tutorial for Cloudflare Workers"))
+        self.assertFalse(should_auto_research("What is 12 * 8?"))
 
     def test_explicit_search_request_extracts_query(self):
         request = parse_research_request("Research the web for Cloudflare D1 free limits")
@@ -117,6 +120,73 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["kind"], "search")
         self.assertIn("developers.cloudflare.com", result["content"])
 
+    async def test_jina_search_results_are_extracted_as_citable_sources(self):
+        from research_runtime import parse_jina_search_results
+
+        raw = (
+            "## Official documentation\\n"
+            "[Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)\\n"
+            "Other result: https://example.com/article\\n"
+            "Unsafe result: http://127.0.0.1/private"
+        )
+        sources = parse_jina_search_results(raw)
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(sources[0]["title"], "Workers AI pricing")
+        self.assertEqual(
+            sources[0]["url"],
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+        )
+        self.assertEqual(sources[1]["url"], "https://example.com/article")
+
+    async def test_jina_search_urls_flow_into_research_source_registry(self):
+        async def fake_fetch(url, headers):
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "[Official pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)"
+            return 404, "not found"
+
+        result = await execute_research("Search the web for Workers AI pricing", fetcher=fake_fetch)
+        self.assertTrue(result["available"])
+        self.assertIn(
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+            [item["url"] for item in result["sources"]],
+        )
+
+    async def test_search_streams_actual_query_and_retrieved_source_events(self):
+        events = []
+
+        async def progress(kind, message):
+            events.append((kind, message))
+
+        async def fake_fetch(url, headers):
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "[Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)"
+            if "r.jina.ai" in url:
+                return 200, "# Cloudflare Workers AI pricing\\nRetrieved official page text."
+            return 404, "not found"
+
+        result = await execute_research(
+            "Search the web for Cloudflare Workers AI pricing",
+            fetcher=fake_fetch, progress=progress,
+        )
+        self.assertTrue(result["available"])
+        self.assertTrue(any('Searching the web for "Cloudflare Workers AI pricing"' in item[1] for item in events))
+        self.assertTrue(any("Cloudflare pricing" in item[1] and "https://developers.cloudflare.com/" in item[1] for item in events))
+        self.assertTrue(any("Reading Cloudflare pricing" in item[1] for item in events))
+        self.assertTrue(any("Read Cloudflare pricing" in item[1] for item in events))
+        self.assertIn("Retrieved official page text", result["content"])
+
     async def test_reader_uses_jina_and_returns_page_source(self):
         async def fake_fetch(url, headers):
             self.assertTrue(url.startswith("https://r.jina.ai/https://example.com/guide"))
@@ -204,10 +274,10 @@ class ResearchChatContractTests(unittest.TestCase):
     def test_chat_exposes_opt_in_research_and_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
         client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text()
-        self.assertIn("research_enabled: bool = False", main)
-        self.assertIn("execute_research(payload.message", main)
+        self.assertIn("research_enabled: bool = True", main)
+        self.assertIn("execute_research(", main)
         self.assertIn("research_enabled: searchEnabled", client)
-        self.assertIn("Live research enabled", client)
+        self.assertIn("Live web research is ON by default", client)
         self.assertIn("api.duckduckgo.com", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
         self.assertIn("https://r.jina.ai/", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
         self.assertIn("should_explicit_research(payload.message)", main)

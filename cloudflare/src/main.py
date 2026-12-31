@@ -1520,7 +1520,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
     provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia", "groq"] = "auto"
-    research_enabled: bool = False
+    research_enabled: bool = True
 
 
 def _cloudflare_model_for_message(message: str) -> str:
@@ -2013,7 +2013,40 @@ async def _chat_response(
                     await progress("action", "Reading " + research_request.get("url", "the supplied webpage"))
                 else:
                     await progress("action", "Searching the web for " + json.dumps(research_request.get("query", payload.message)))
-            research_result = await execute_research(payload.message, force=auto_research_requested, brave_key=getattr(env, "BRAVE_SEARCH_API_KEY", None), tavily_key=getattr(env, "TAVILY_API_KEY", None), exa_key=getattr(env, "EXA_API_KEY", None))
+            # Search provider credentials may be supplied as Worker secrets or
+            # connected in Plugins. Plugin credentials are encrypted at rest in D1.
+            async def connected_search_key(plugin_id, binding_name):
+                bound = getattr(env, binding_name, None)
+                if isinstance(bound, str) and bound.strip():
+                    return bound.strip()
+                try:
+                    row = await D1Database(env.AETHER_DB).fetch_one(
+                        "SELECT config_nonce, config_ciphertext FROM plugin_installations WHERE owner_id = ? AND plugin_id = ? AND enabled = 1",
+                        (owner.owner_id, plugin_id),
+                    )
+                    if not row or not row.get("config_nonce") or not row.get("config_ciphertext"):
+                        return None
+                    key = getattr(env, "AETHER_ENCRYPTION_KEY", None)
+                    if not key:
+                        return None
+                    raw = await decrypt_task_input(
+                        bytes(row["config_nonce"]), bytes(row["config_ciphertext"]),
+                        key_b64=key, owner_id=owner.owner_id, task_id="plugin:" + plugin_id,
+                    )
+                    config = json.loads(raw)
+                    value = config.get("api_key") if isinstance(config, dict) else None
+                    return value.strip() if isinstance(value, str) and value.strip() else None
+                except Exception:
+                    return None
+
+            tavily_key = await connected_search_key("tavily", "TAVILY_API_KEY")
+            exa_key = await connected_search_key("exa", "EXA_API_KEY")
+            brave_key = await connected_search_key("brave_search", "BRAVE_SEARCH_API_KEY")
+            research_result = await execute_research(
+                payload.message, force=auto_research_requested,
+                brave_key=brave_key, tavily_key=tavily_key, exa_key=exa_key,
+                progress=progress,
+            )
             provenance = research_provenance(research_result)
             if progress:
                 status_text = (

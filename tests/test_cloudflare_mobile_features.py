@@ -60,7 +60,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         # A casual prompt such as "You good?" must not require a search API or
         # an explicit search toggle before provider fallback can answer it.
         self.assertIn('provider_mode: Literal["auto"', source)
-        self.assertIn('research_enabled: bool = False', source)
+        self.assertIn('research_enabled: bool = True', source)
 
     def test_groq_is_first_auto_candidate_and_existing_fallbacks_remain_ordered(self):
         source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
@@ -120,7 +120,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn("/static/icon.svg", [item["src"] for item in manifest["icons"]])
         self.assertIn('navigator.serviceWorker.register("/sw.js"', self.client)
         self.assertIn('if (url.pathname.startsWith("/v1/")) return;', self.sw)
-        self.assertIn("aether-shell-v18", self.sw)
+        self.assertIn("aether-shell-v19", self.sw)
         self.assertIn("Test Voice", self.client)
         self.assertIn("attempts >= 15", self.client)
         self.assertIn("utterance.pitch = 1.05", self.client)
@@ -151,7 +151,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('Recent cycles', self.client)
         self.assertIn('Diagnostic evidence', self.client)
         self.assertIn('Persisted lessons', self.client)
-        self.assertIn('aether-shell-v18', self.sw)
+        self.assertIn('aether-shell-v19', self.sw)
 
     def test_private_storage_ui_supports_wifi_only_uploads_and_offline_media(self):
         self.assertIn('data-section="storage"', self.html)
@@ -172,9 +172,9 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('navigator.storage.estimate', self.client)
         self.assertIn('navigator.storage.persist', self.client)
         self.assertIn('20 MiB', self.client)
-        self.assertIn('aether-shell-v18', self.sw)
+        self.assertIn('aether-shell-v19', self.sw)
         backend_sw = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('aether-shell-v18', backend_sw)
+        self.assertIn('aether-shell-v19', backend_sw)
 
     def test_chat_history_delete_is_directly_accessible_and_clears_device_cache(self):
         self.assertIn('@app.delete("/v1/conversations/{conversation_id}")', self.main)
@@ -334,7 +334,7 @@ class AndroidScrollingRegressionTests(unittest.TestCase):
     def test_service_worker_cache_version_is_synchronized(self):
         cloudflare = (ROOT / "cloudflare" / "public" / "sw.js").read_text(encoding="utf-8")
         packaged = (ROOT / "backend" / "app" / "api" / "static" / "sw.js").read_text(encoding="utf-8")
-        self.assertIn('const CACHE_NAME = "aether-shell-v18"', cloudflare)
+        self.assertIn('const CACHE_NAME = "aether-shell-v19"', cloudflare)
         self.assertEqual(cloudflare, packaged)
 
 

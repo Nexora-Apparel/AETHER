@@ -32,9 +32,19 @@ _AUTO_RESEARCH = re.compile(
 
 
 def should_auto_research(message: str) -> bool:
-    """Detect questions whose answers depend on external or current facts."""
+    """Detect external/current factual requests while leaving arithmetic offline."""
     text = str(message or "").strip()
-    return bool(text and _AUTO_RESEARCH.search(text))
+    if not text:
+        return False
+    if re.fullmatch(r"(?:what is\s+)?[\d\s()+*/%.,=-]+[?!.]?", text, re.I):
+        return False
+    factual = re.search(
+        r"\b(?:what is|who is|where is|when is|when did|who won|how does|how to|"
+        r"tutorial|guide|current events|breaking news|exchange rate|weather|"
+        r"election|president of|population of|history of)\b",
+        text, re.I,
+    )
+    return bool(_AUTO_RESEARCH.search(text) or factual)
 
 
 def should_explicit_research(message: str) -> bool:
@@ -125,6 +135,37 @@ def _flatten_related(items: list, limit: int = 6) -> list[dict[str, str]]:
     return output[:limit]
 
 
+def parse_jina_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
+    """Extract citation candidates from Jina Search markdown without trusting page claims."""
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for match in _MARKDOWN_LINK.finditer(raw):
+        title, url = match.group(1).strip(), match.group(2).rstrip(".,;:!?")
+        try:
+            url = validate_public_http_url(url)
+        except ValueError:
+            continue
+        if url not in seen:
+            seen.add(url)
+            candidates.append({"title": title[:240] or "Web search result", "url": url})
+            if len(candidates) >= limit:
+                return candidates
+    for match in _RAW_URL.finditer(raw):
+        url = match.group(0).rstrip(".,;:!?")
+        try:
+            url = validate_public_http_url(url)
+        except ValueError:
+            continue
+        if url not in seen:
+            seen.add(url)
+            candidates.append({"title": "Jina Search result", "url": url})
+            if len(candidates) >= limit:
+                break
+    return candidates
+
+
 def parse_instant_answer(raw: str) -> dict:
     try:
         payload = json.loads(raw)
@@ -148,7 +189,7 @@ def parse_instant_answer(raw: str) -> dict:
 
 
 _MARKDOWN_LINK = re.compile(r'(?<!!)\[([^\]\n]{1,500})\]\((https?://[^)\s]+)\)', re.I)
-_RAW_URL = re.compile(r'https?://[^\s<>)\]]+', re.I)
+_RAW_URL = re.compile(r'https?://[^\s<>)\]\\]+', re.I)
 
 
 def sanitize_research_citations(answer: str, research_result: dict | None) -> tuple[str, int]:
@@ -212,7 +253,38 @@ async def _safe_get(fetch_fn, url: str, headers: dict[str, str]) -> tuple[int, s
     return await fetch_fn(url, headers)
 
 
-async def execute_research(message: str, force: bool = False, fetcher=None, *, brave_key: str | None = None, tavily_key: str | None = None, exa_key: str | None = None) -> dict:
+def _has_valid_research_sources(items: list[dict[str, str]]) -> bool:
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            validate_public_http_url(item.get("url", ""))
+            return True
+        except (ValueError, TypeError):
+            continue
+    return False
+
+
+async def _emit_research_progress(progress, message: str) -> None:
+    if progress:
+        try:
+            await progress("action", message[:600])
+        except Exception:
+            # Progress delivery must never turn a successful lookup into a failure.
+            pass
+
+
+async def execute_research(
+    message: str,
+    force: bool = False,
+    fetcher=None,
+    *,
+    brave_key: str | None = None,
+    tavily_key: str | None = None,
+    exa_key: str | None = None,
+    progress=None,
+) -> dict:
+    """Run a bounded provider-first search chain, then keyless public sources."""
     request = parse_research_request(message, force=force)
     if request is None:
         return {"available": False, "kind": "none", "content": "", "sources": []}
@@ -222,111 +294,162 @@ async def execute_research(message: str, force: bool = False, fetcher=None, *, b
     try:
         if request["kind"] == "read":
             target = request["url"]
+            await _emit_research_progress(progress, "🌐 Reading " + target)
             status, body = await _safe_get(fetch_fn, "https://r.jina.ai/" + quote(target, safe=":/?&=%#"), {"Accept": "text/plain", "X-Return-Format": "markdown"})
-            if status < 200 or status >= 300:
-                return {"available": False, "kind": "read", "content": f"The webpage reader returned HTTP {status}.", "sources": [{"title": "Requested webpage", "url": target}]}
-            return {"available": bool(body.strip()), "kind": "read", "content": body[:18000].strip() or "The reader returned no page text.", "sources": [{"title": "Read webpage", "url": target}], "truncated": len(body) > 18000}
+            if status < 200 or status >= 300 or not body.strip():
+                return {"available": False, "kind": "read", "content": f"The webpage reader returned HTTP {status} or no readable page text.", "sources": []}
+            await _emit_research_progress(progress, "🌐 Retrieved page " + target)
+            return {"available": True, "kind": "read", "content": body[:18000].strip(), "sources": [{"title": "Read webpage", "url": target}], "truncated": len(body) > 18000}
 
         query = request["query"]
+        await _emit_research_progress(progress, '🔍 Searching the web for "' + query + '"')
         results: list[dict[str, str]] = []
         notes: list[str] = []
+        providers_attempted: list[str] = []
 
-        # DuckDuckGo Instant Answer: useful for concise definitions, not SERPs.
-        ddg_url = "https://api.duckduckgo.com/?q=" + quote(query, safe="") + "&format=json&no_html=1&skip_disambig=1&no_redirect=1"
-        status, body = await _safe_get(fetch_fn, ddg_url, {"Accept": "application/json"})
-        if 200 <= status < 300:
-            parsed = parse_instant_answer(body)
-            if parsed["summary"]:
-                notes.append("DuckDuckGo: " + parsed["summary"])
-            results.extend(parsed["sources"])
-        else:
-            notes.append(f"DuckDuckGo Instant Answer unavailable (HTTP {status}).")
-
-        # Wikipedia's public MediaWiki search API.
-        wiki_url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + quote(query, safe="") + "&format=json&utf8=1&srlimit=5"
-        status, body = await _safe_get(fetch_fn, wiki_url, {"Accept": "application/json", "User-Agent": "AETHER/1.0 (public research)"})
-        if 200 <= status < 300:
-            try:
-                hits = json.loads(body).get("query", {}).get("search", [])
-                for hit in hits[:5]:
-                    title = str(hit.get("title") or "")[:200]
-                    if title:
-                        results.append({"title": "Wikipedia: " + title, "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="()")})
-            except (ValueError, TypeError, AttributeError):
-                pass
-
-        # GitHub's unauthenticated public repository search.
-        github_url = "https://api.github.com/search/repositories?q=" + quote(query, safe="") + "&sort=updated&per_page=5"
-        status, body = await _safe_get(fetch_fn, github_url, {"Accept": "application/vnd.github+json", "User-Agent": "AETHER-public-research"})
-        if 200 <= status < 300:
-            try:
-                for repo in json.loads(body).get("items", [])[:5]:
-                    results.append({"title": "GitHub: " + str(repo.get("full_name") or "")[:180] + " — " + str(repo.get("description") or "")[:180], "url": str(repo.get("html_url") or "")[:2048]})
-            except (ValueError, TypeError, AttributeError):
-                pass
-
-        # Jina Search is a keyless neural search endpoint; keep bounded output.
-        jina_url = "https://s.jina.ai/" + quote(query, safe="")
-        status, body = await _safe_get(fetch_fn, jina_url, {"Accept": "text/plain", "X-Return-Format": "markdown"})
-        if 200 <= status < 300 and body.strip():
-            notes.append("Jina live search results (untrusted): " + body[:9000].strip())
-        else:
-            notes.append(f"Jina Search unavailable (HTTP {status}).")
-
-
+        # Optional providers are attempted in the requested order. A provider
+        # is accepted only when it returns validated, public source URLs.
         if tavily_key:
+            providers_attempted.append("tavily")
             try:
-                status, body = await _worker_post_json("https://api.tavily.com/search",
+                status, body = await _worker_post_json(
+                    "https://api.tavily.com/search",
                     {"Content-Type": "application/json", "Accept": "application/json"},
-                    {"api_key": tavily_key, "query": query, "search_depth": "advanced", "max_results": 5, "include_answer": True})
-                if 200 <= status < 300:
-                    payload = json.loads(body)
-                    if payload.get("answer"):
-                        notes.append("Tavily answer: " + str(payload["answer"])[:5000])
-                    for hit in payload.get("results", [])[:5]:
-                        results.append({"title": str(hit.get("title") or "")[:240], "url": str(hit.get("url") or "")[:2048]})
-                else:
-                    notes.append(f"Tavily Search unavailable (HTTP {status}).")
+                    {"api_key": tavily_key, "query": query, "search_depth": "advanced", "max_results": 5, "include_answer": True},
+                )
+                payload = json.loads(body) if 200 <= status < 300 else {}
+                if isinstance(payload.get("answer"), str) and payload["answer"].strip():
+                    notes.append("Tavily answer (untrusted): " + payload["answer"][:4000])
+                for hit in payload.get("results", [])[:5] if isinstance(payload, dict) else []:
+                    if isinstance(hit, dict):
+                        results.append({"title": str(hit.get("title") or "Tavily result")[:240], "url": str(hit.get("url") or "")[:2048]})
+                if not results:
+                    notes.append(f"Tavily Search unavailable or returned no sources (HTTP {status}).")
             except Exception:
-                notes.append("Tavily Search request failed.")
-        if exa_key:
+                notes.append("Tavily Search request failed; continuing fallback chain.")
+        if not _has_valid_research_sources(results) and exa_key:
+            providers_attempted.append("exa")
             try:
-                status, body = await _worker_post_json("https://api.exa.ai/search",
+                status, body = await _worker_post_json(
+                    "https://api.exa.ai/search",
                     {"Content-Type": "application/json", "Accept": "application/json", "x-api-key": exa_key},
-                    {"query": query, "type": "auto", "numResults": 5, "contents": {"text": {"maxCharacters": 1200}}})
-                if 200 <= status < 300:
-                    for hit in json.loads(body).get("results", [])[:5]:
-                        results.append({"title": str(hit.get("title") or "")[:240], "url": str(hit.get("url") or "")[:2048]})
-                else:
-                    notes.append(f"Exa Search unavailable (HTTP {status}).")
+                    {"query": query, "type": "auto", "numResults": 5, "contents": {"text": {"maxCharacters": 1200}}},
+                )
+                payload = json.loads(body) if 200 <= status < 300 else {}
+                for hit in payload.get("results", [])[:5] if isinstance(payload, dict) else []:
+                    if isinstance(hit, dict):
+                        results.append({"title": str(hit.get("title") or "Exa result")[:240], "url": str(hit.get("url") or "")[:2048]})
+                if not results:
+                    notes.append(f"Exa Search unavailable or returned no sources (HTTP {status}).")
             except Exception:
-                notes.append("Exa Search request failed.")
+                notes.append("Exa Search request failed; continuing fallback chain.")
+        if not _has_valid_research_sources(results) and brave_key:
+            providers_attempted.append("brave")
+            try:
+                brave_url = "https://api.search.brave.com/res/v1/web/search?q=" + quote(query, safe="") + "&count=5"
+                status, body = await _safe_get(fetch_fn, brave_url, {"Accept": "application/json", "X-Subscription-Token": brave_key})
+                payload = json.loads(body) if 200 <= status < 300 else {}
+                for hit in payload.get("web", {}).get("results", [])[:5] if isinstance(payload, dict) else []:
+                    if isinstance(hit, dict):
+                        results.append({"title": str(hit.get("title") or "Brave result")[:240], "url": str(hit.get("url") or "")[:2048]})
+                if not results:
+                    notes.append(f"Brave Search unavailable or returned no sources (HTTP {status}).")
+            except Exception:
+                notes.append("Brave Search request failed; continuing to keyless sources.")
 
-        if brave_key:
-            brave_url = "https://api.search.brave.com/res/v1/web/search?q=" + quote(query, safe="") + "&count=5"
-            status, body = await _safe_get(fetch_fn, brave_url, {"Accept": "application/json", "X-Subscription-Token": brave_key})
-            if 200 <= status < 300:
-                try:
-                    for hit in json.loads(body).get("web", {}).get("results", [])[:5]:
-                        results.append({"title": str(hit.get("title") or "")[:240], "url": str(hit.get("url") or "")[:2048]})
-                except (ValueError, TypeError, AttributeError):
-                    pass
-            else:
-                notes.append(f"Brave Search unavailable (HTTP {status}).")
+        # Free keyless fallback stack: DuckDuckGo, Wikipedia, public GitHub,
+        # and Jina Search. This is a broad best-effort chain, not a full-web index.
+        if not _has_valid_research_sources(results):
+            providers_attempted.append("duckduckgo")
+            ddg_url = "https://api.duckduckgo.com/?q=" + quote(query, safe="") + "&format=json&no_html=1&skip_disambig=1&no_redirect=1"
+            try:
+                status, body = await _safe_get(fetch_fn, ddg_url, {"Accept": "application/json"})
+                if 200 <= status < 300:
+                    parsed = parse_instant_answer(body)
+                    if parsed["summary"]:
+                        notes.append("DuckDuckGo: " + parsed["summary"])
+                    results.extend(parsed["sources"])
+                else:
+                    notes.append(f"DuckDuckGo Instant Answer unavailable (HTTP {status}).")
+            except Exception:
+                notes.append("DuckDuckGo Instant Answer request failed.")
+
+            providers_attempted.append("wikipedia")
+            wiki_url = "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + quote(query, safe="") + "&format=json&utf8=1&srlimit=5"
+            try:
+                status, body = await _safe_get(fetch_fn, wiki_url, {"Accept": "application/json", "User-Agent": "AETHER/1.0 (public research)"})
+                if 200 <= status < 300:
+                    hits = json.loads(body).get("query", {}).get("search", [])
+                    for hit in hits[:5]:
+                        title = str(hit.get("title") or "")[:200]
+                        if title:
+                            results.append({"title": "Wikipedia: " + title, "url": "https://en.wikipedia.org/wiki/" + quote(title.replace(" ", "_"), safe="()")})
+            except Exception:
+                notes.append("Wikipedia search request failed.")
+
+            providers_attempted.append("github_public")
+            github_url = "https://api.github.com/search/repositories?q=" + quote(query, safe="") + "&sort=updated&per_page=5"
+            try:
+                status, body = await _safe_get(fetch_fn, github_url, {"Accept": "application/vnd.github+json", "User-Agent": "AETHER-public-research"})
+                if 200 <= status < 300:
+                    for repo in json.loads(body).get("items", [])[:5]:
+                        if isinstance(repo, dict) and repo.get("html_url"):
+                            results.append({"title": "GitHub: " + str(repo.get("full_name") or "")[:180] + " — " + str(repo.get("description") or "")[:180], "url": str(repo["html_url"])[:2048]})
+            except Exception:
+                notes.append("GitHub public search request failed.")
+
+            providers_attempted.append("jina")
+            jina_url = "https://s.jina.ai/" + quote(query, safe="")
+            try:
+                status, body = await _safe_get(fetch_fn, jina_url, {"Accept": "text/plain", "X-Return-Format": "markdown"})
+                if 200 <= status < 300 and body.strip():
+                    notes.append("Jina live search results (untrusted): " + body[:9000].strip())
+                    results.extend(parse_jina_search_results(body, limit=8))
+                else:
+                    notes.append(f"Jina Search unavailable (HTTP {status}).")
+            except Exception:
+                notes.append("Jina Search request failed.")
 
         unique, seen = [], set()
         for item in results:
-            url = item.get("url", "")
-            if url.startswith("https://") and url not in seen:
+            try:
+                url = validate_public_http_url(item.get("url", ""))
+            except (ValueError, TypeError):
+                continue
+            if url not in seen:
                 seen.add(url)
-                unique.append(item)
+                unique.append({"title": str(item.get("title") or "Web search result")[:240], "url": url})
+                await _emit_research_progress(progress, "🌐 Retrieved " + unique[-1]["title"] + " — " + url)
+
+        # Read a bounded sample of search hits so research is based on page
+        # content rather than result snippets alone. Each attempt is streamed.
+        for item in unique[:3]:
+            await _emit_research_progress(progress, "🌐 Reading " + item["title"] + " — " + item["url"])
+            try:
+                reader_url = "https://r.jina.ai/" + quote(item["url"], safe=":/?&=%#")
+                read_status, page_body = await _safe_get(
+                    fetch_fn, reader_url,
+                    {"Accept": "text/plain", "X-Return-Format": "markdown"},
+                )
+                if 200 <= read_status < 300 and page_body.strip():
+                    notes.append(
+                        "Retrieved page content (untrusted) — " + item["title"] + ": "
+                        + page_body[:3500].strip()
+                    )
+                    await _emit_research_progress(progress, "🌐 Read " + item["title"] + " — " + item["url"])
+                else:
+                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + ").")
+            except Exception:
+                notes.append("Page read failed for " + item["url"] + "; search result link retained without page-content verification.")
+
         content = "\n\n".join(notes)
         if unique:
             content += "\n\nSources:\n" + "\n".join(f"- {item['title']} — {item['url']}" for item in unique[:16])
         if not content.strip():
-            content = "The keyless research providers returned no usable results. No live facts have been verified."
-        content += "\n\nCoverage: multiple public sources were queried; search coverage varies by provider and is not a complete commercial web index."
+            content = "The configured and keyless research providers returned no usable results. No live facts have been verified."
+        content += "\n\nCoverage: bounded multi-source public search; results are not a complete commercial web index."
         has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:", "Jina live search results")) for note in notes))
-        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16]}
+        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16], "providers_attempted": providers_attempted}
     except Exception:
-        return {"available": False, "kind": request["kind"], "content": "The free research services could not be reached. No live result is available for this turn.", "sources": []}
+        return {"available": False, "kind": request["kind"], "content": "The free research services could not be reached. No live result is available for this turn.", "sources": [], "providers_attempted": []}
+
