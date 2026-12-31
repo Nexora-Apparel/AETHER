@@ -2044,6 +2044,7 @@ async def _chat_response(
             research_result = await execute_research(
                 payload.message, force=auto_research_requested,
                 brave_key=brave_key, tavily_key=tavily_key, exa_key=exa_key,
+                browser=getattr(env, "BROWSER", None),
                 progress=progress,
             )
             provenance = research_provenance(research_result)

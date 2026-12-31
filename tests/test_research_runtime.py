@@ -96,6 +96,61 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("verified answer", result["summary"])
         self.assertEqual(len(result["sources"]), 2)
 
+    async def test_google_browser_run_is_primary_search_and_returns_sources(self):
+        class FakeResponse:
+            def __init__(self, status, body):
+                self.status = status
+                self._body = body
+
+            async def text(self):
+                return self._body
+
+        class FakeBrowser:
+            def __init__(self):
+                self.calls = []
+
+            async def quickAction(self, action, options):
+                self.calls.append((action, options))
+                if action == "content":
+                    return FakeResponse(
+                        200,
+                        '<a href="https://developers.cloudflare.com/workers-ai/platform/pricing/">'
+                        '<h3>Cloudflare Workers AI pricing</h3></a>',
+                    )
+                if action == "markdown":
+                    return FakeResponse(200, "# Workers AI pricing\\nOfficial pricing page content.")
+                return FakeResponse(404, "")
+
+        async def fake_fetch(url, headers):
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 503, "unavailable"
+            if "r.jina.ai/" in url:
+                return 503, "reader unavailable"
+            return 404, "not found"
+
+        browser = FakeBrowser()
+        result = await execute_research(
+            "Search the web for Cloudflare Workers AI pricing",
+            fetcher=fake_fetch,
+            browser=browser,
+        )
+        self.assertTrue(browser.calls)
+        self.assertEqual(browser.calls[0][0], "content")
+        self.assertIn("www.google.com/search?q=", browser.calls[0][1]["url"])
+        self.assertIn("google_browser", result["providers_attempted"])
+        self.assertTrue(result["available"])
+        self.assertIn(
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+            [source["url"] for source in result["sources"]],
+        )
+        self.assertIn("Official pricing page content", result["content"])
+
     async def test_search_executes_without_api_key_and_returns_sources(self):
         async def fake_fetch(url, headers):
             if "api.duckduckgo.com" in url:

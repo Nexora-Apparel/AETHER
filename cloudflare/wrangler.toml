@@ -17,6 +17,11 @@ ACCESS_OWNER_EMAIL = "humphrery87@gmail.com"
 [ai]
 binding = "AI"
 
+# Cloudflare-managed headless Chrome for Google Search and rendered page reads.
+# Workers Free includes 10 browser minutes per day.
+[browser]
+binding = "BROWSER"
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
