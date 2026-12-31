@@ -35,13 +35,16 @@ Sources:
 - [Gemini API pricing and free-tier description](https://ai.google.dev/gemini-api/docs/pricing)
 - [Gemini API Additional Terms — unpaid services and data use](https://ai.google.dev/gemini-api/terms)
 
-## Groq — not integrated yet
+## Groq GPT-OSS 120B — integrated as the first Auto candidate
 
-Groq publishes per-model limits across requests/minute, requests/day, tokens/minute, and tokens/day. Exact limits are account/organization-specific and must be checked in the Groq console. Response headers can report remaining request and token quotas after a request, but the reviewed documentation does not establish a universal pre-dispatch quota endpoint suitable for AETHER's strict fail-closed routing.
+The owner selected exactly one Groq model: `openai/gpt-oss-120b`. AETHER reads the server-side `GROQ_API_KEY` secret and tries this model first in Auto mode. If Groq is unconfigured, rate-limited, rejects the request, or is unavailable, AETHER continues through the pre-existing Cloudflare Workers AI, Kilo Auto Free, OpenRouter :free, and Pollinations fallback chain. Explicit Groq mode is pinned to this one model and does not silently substitute another Groq model.
 
-Groq's Developer tier requires a valid payment method and bills token usage. Do not upgrade to it. The free tier may be useful for public-only experiments after AETHER has verified the current account limits, terms, data handling, and no-billing configuration. Until those checks are automated and tested, do not register Groq as an eligible production route.
+**Important cost and privacy boundary:** adding a key does not establish that the Groq account is on a free-only tier. Groq publishes account/model-specific rate limits and paid token pricing; AETHER does not currently have a Groq spend/quota ledger or a verified billing-tier check. Confirm the account's free-tier eligibility and billing settings in the Groq console before using Auto mode. If billing is enabled, requests may incur charges. Prompts and conversation context sent to this route are processed by Groq under its service terms; do not use it for secrets or material you are not willing to send to that provider.
+
+The integration uses one fixed model ID, sends one request per turn, does not retry 429 responses, and falls back without trying alternative Groq models. It does not claim unlimited or guaranteed free availability.
 
 Sources:
+- [Groq model documentation](https://console.groq.com/docs/models)
 - [Groq rate limits](https://console.groq.com/docs/rate-limits)
 - [Groq billing FAQs](https://console.groq.com/docs/billing-faqs)
 

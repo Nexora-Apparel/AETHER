@@ -36,7 +36,7 @@ from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
 from research_runtime import execute_research, validate_public_http_url, should_auto_research, should_explicit_research, research_provenance, parse_research_request, sanitize_research_citations
 from context_window import build_bounded_context
-from openrouter_runtime import D1OpenRouterQuotaLedger, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, PollinationsImageProvider, emit_provider_diagnostic
+from openrouter_runtime import D1OpenRouterQuotaLedger, GroqLiveProvider, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, PollinationsImageProvider, emit_provider_diagnostic
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request, is_self_improvement_request)
 from improvement_runner import execute_improvement_cycle
@@ -1519,7 +1519,7 @@ async def get_task_result(
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
-    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"] = "auto"
+    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia", "groq"] = "auto"
     research_enabled: bool = False
 
 
@@ -1574,11 +1574,11 @@ def _cloudflare_ai_error_code(error: Exception) -> str:
 async def _complete_live_chat(
     messages: list[dict], tools: list[dict], *, database: D1Database,
     ai_binding, openrouter_key: str | None, pollinations_key: str | None,
-    nvidia_key: str | None = None,
-    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia"] = "auto",
+    nvidia_key: str | None = None, groq_key: str | None = None,
+    provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia", "groq"] = "auto",
     max_tokens: int = 1024, temperature: float = 0.6, progress=None,
 ):
-    """Run bounded provider failover; Auto is Cloudflare -> Kilo -> OpenRouter -> Pollinations."""
+    """Run bounded provider failover; configured Groq is tried before existing providers in Auto."""
     last_user_message = str(next((item.get("content", "") for item in reversed(messages)
                                   if item.get("role") == "user"), ""))
 
@@ -1601,6 +1601,36 @@ async def _complete_live_chat(
         except Exception:
             emit_provider_diagnostic("openrouter", "inference", "runtime_error")
             return None
+
+    # Explicit Groq mode is provider-pinned to the one owner-selected model.
+    if provider_mode == "groq":
+        if not groq_key:
+            emit_provider_diagnostic("groq", "configuration", "not_configured")
+            raise RuntimeError("Groq provider is not configured")
+        await emit("Routing to Groq GPT-OSS 120B")
+        try:
+            result = await GroqLiveProvider(groq_key, diagnostic=emit_provider_diagnostic).complete(
+                messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result:
+                return result.payload, result.model, result.provider
+        except Exception:
+            emit_provider_diagnostic("groq", "inference", "runtime_error")
+        raise RuntimeError("Groq provider is unavailable")
+
+    # Auto tries the single selected Groq model first. Any failure falls through
+    # to the unchanged Cloudflare -> Kilo -> OpenRouter -> Pollinations chain.
+    if provider_mode == "auto" and groq_key:
+        await emit("Trying Groq GPT-OSS 120B")
+        try:
+            result = await GroqLiveProvider(groq_key, diagnostic=emit_provider_diagnostic).complete(
+                messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result:
+                return result.payload, result.model, result.provider
+        except Exception:
+            emit_provider_diagnostic("groq", "inference", "runtime_error")
+        await emit("Groq unavailable; continuing to existing provider fallbacks")
+    elif provider_mode == "auto":
+        emit_provider_diagnostic("groq", "configuration", "not_configured")
 
     # Explicit NVIDIA mode remains provider-pinned, with the configured NVIDIA models.
     if provider_mode == "nvidia":
@@ -1802,6 +1832,7 @@ async def _chat_response(
     openrouter_key = getattr(env, "OPENROUTER_API_KEY", None)
     pollinations_key = getattr(env, "POLLINATIONS_API_KEY", None)
     nvidia_key = getattr(env, "NVIDIA_API_KEY", None)
+    groq_key = getattr(env, "GROQ_API_KEY", None)
     if not encryption_key:
         raise HTTPException(status_code=503, detail="AETHER encrypted chat storage is not ready")
 
@@ -2119,6 +2150,7 @@ async def _chat_response(
             openrouter_key=openrouter_key,
             pollinations_key=pollinations_key,
             nvidia_key=nvidia_key,
+            groq_key=groq_key,
             provider_mode=payload.provider_mode,
             max_tokens=1024,
             temperature=0.6,
@@ -2216,6 +2248,7 @@ async def _chat_response(
                     openrouter_key=openrouter_key,
                     pollinations_key=pollinations_key,
                     nvidia_key=nvidia_key,
+                    groq_key=groq_key,
                     provider_mode=payload.provider_mode,
                     max_tokens=1024,
                     temperature=0.6,

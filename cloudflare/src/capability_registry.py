@@ -90,6 +90,7 @@ def apply_execution_evidence(
             "openrouter": "provider.openrouter",
             "nvidia_nim": "provider.nvidia_nim",
             "nvidia": "provider.nvidia_nim",
+            "groq": "provider.groq",
             "pollinations": "provider.pollinations_text",
             "pollinations_anonymous": "provider.pollinations_text",
             "pollinations_text": "provider.pollinations_text",
@@ -165,12 +166,13 @@ def build_capability_registry(
 ) -> dict[str, Any]:
     """Build a secret-safe snapshot from actual Worker bindings and code paths."""
     mode = provider_mode if provider_mode in {
-        "auto", "cloudflare", "openrouter", "kilo", "nvidia"
+        "auto", "cloudflare", "openrouter", "kilo", "nvidia", "groq"
     } else "auto"
 
     ai = _binding(runtime_env, "AI")
     openrouter = _binding(runtime_env, "OPENROUTER_API_KEY")
     nvidia = _binding(runtime_env, "NVIDIA_API_KEY")
+    groq = _binding(runtime_env, "GROQ_API_KEY")
     pollinations = _binding(runtime_env, "POLLINATIONS_API_KEY")
     github = (
         _binding(runtime_env, "AETHER-Cloudflare-GitHub")
@@ -181,11 +183,20 @@ def build_capability_registry(
     ai_configured = _present(ai)
     openrouter_configured = _present(openrouter)
     nvidia_configured = _present(nvidia)
+    groq_configured = _present(groq)
     pollinations_key_configured = _present(pollinations)
     github_configured = _present(github)
     media_configured = _present(media_bucket)
 
     providers = [
+        _entry(
+            "provider.groq", "Groq GPT-OSS 120B", "server",
+            implemented=True, configured=groq_configured,
+            enabled=mode in {"auto", "groq"},
+            callable=groq_configured and mode in {"auto", "groq"},
+            detail="Single pinned model openai/gpt-oss-120b; Auto tries it before existing providers when the secret is configured. Groq account quota and billing tier are external and not verified here.",
+            model="openai/gpt-oss-120b",
+        ),
         _entry(
             "provider.cloudflare_workers_ai", "Cloudflare Workers AI", "server",
             implemented=True, configured=ai_configured,

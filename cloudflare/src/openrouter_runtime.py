@@ -27,11 +27,11 @@ OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 # Diagnostics are deliberately allowlisted. Never log prompts, headers, keys,
 # provider response bodies, exception strings, or account identifiers.
 def emit_provider_diagnostic(provider: str, stage: str, code: str) -> None:
-    allowed_providers = {"openrouter", "cloudflare", "pollinations", "kilo"}
+    allowed_providers = {"openrouter", "cloudflare", "pollinations", "kilo", "nvidia", "groq"}
     allowed_stages = {"quota", "transport", "response", "inference", "configuration"}
     allowed_codes = {
         "quota_database_error", "daily_cap_exhausted", "network_error",
-        "http_401", "http_402", "http_429", "http_4xx", "http_5xx",
+        "http_401", "http_402", "http_403", "http_429", "http_4xx", "http_5xx",
         "invalid_response", "empty_choices", "runtime_error", "not_configured",
         "timeout", "capacity", "binding_error",
     }
@@ -331,6 +331,80 @@ class NVIDIANIMProvider:
                 return ProviderResult(payload=payload, model=str(payload.get("model") or model), provider="nvidia")
             self._diagnostic("nvidia", "response", "empty_choices")
         return None
+
+
+class GroqLiveProvider:
+    """Single-model Groq route; never substitutes another model or retries quota failures."""
+
+    endpoint = "https://api.groq.com/openai/v1/chat/completions"
+    model = "openai/gpt-oss-120b"
+
+    def __init__(self, api_key: str, *, transport: Any | None = None, diagnostic: Any | None = None) -> None:
+        if not isinstance(api_key, str) or not api_key.strip():
+            raise ValueError("Groq API key is required")
+        self._key = api_key.strip()
+        self._transport = transport or FetchTransport()
+        self._diagnostic = diagnostic or emit_provider_diagnostic
+
+    async def complete(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+        *, max_tokens: int = 1024, temperature: float = 0.6,
+    ) -> ProviderResult | None:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "max_completion_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": False,
+        }
+        if tools:
+            body.update({
+                "tools": tools,
+                "tool_choice": "auto",
+                "parallel_tool_calls": False,
+            })
+        try:
+            status, payload = await self._transport.post_json(
+                self.endpoint,
+                {
+                    "Authorization": f"Bearer {self._key}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json",
+                },
+                body,
+            )
+        except Exception:
+            self._diagnostic("groq", "transport", "network_error")
+            return None
+
+        if status == 429:
+            self._diagnostic("groq", "response", "http_429")
+            return None
+        if status == 401:
+            self._diagnostic("groq", "response", "http_401")
+            return None
+        if status == 402:
+            self._diagnostic("groq", "response", "http_402")
+            return None
+        if status == 403:
+            self._diagnostic("groq", "response", "http_403")
+            return None
+        if status >= 500:
+            self._diagnostic("groq", "response", "http_5xx")
+            return None
+        if status < 200 or status >= 300:
+            self._diagnostic("groq", "response", "http_4xx")
+            return None
+
+        choices = payload.get("choices") if isinstance(payload, dict) else None
+        if not isinstance(choices, list) or not choices:
+            self._diagnostic("groq", "response", "empty_choices")
+            return None
+        return ProviderResult(
+            payload=payload,
+            model=str(payload.get("model") or self.model),
+            provider="groq",
+        )
 
 
 class PollinationsLiveProvider:
