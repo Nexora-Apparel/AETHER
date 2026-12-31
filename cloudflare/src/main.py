@@ -1981,7 +1981,7 @@ async def _chat_response(
                     "A successful research pipeline does not guarantee usable sources; inspect "
                     "usable_evidence and source_count. A repository read is successful only "
                     "when repository.read.verified is true. Do not claim attempted operations "
-                    "succeeded when verified is false.\\n"
+                    "succeeded when verified is false.\n"
                     + json.dumps(capability_snapshot, ensure_ascii=False)
                 ),
             })

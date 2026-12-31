@@ -87,6 +87,7 @@ def apply_execution_evidence(
             "nvidia_nim": "provider.nvidia_nim",
             "nvidia": "provider.nvidia_nim",
             "pollinations": "provider.pollinations_text",
+            "pollinations_anonymous": "provider.pollinations_text",
             "pollinations_text": "provider.pollinations_text",
         }
         selected_id = aliases.get(normalized)
