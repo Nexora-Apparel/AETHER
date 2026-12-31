@@ -409,6 +409,27 @@ async def execute_research(
                 unique.append({"title": str(item.get("title") or "Web search result")[:240], "url": url})
                 await _emit_research_progress(progress, "🌐 Retrieved " + unique[-1]["title"] + " — " + url)
 
+        # Read a bounded sample of search hits so research is based on page
+        # content rather than result snippets alone. Each attempt is streamed.
+        for item in unique[:3]:
+            await _emit_research_progress(progress, "🌐 Reading " + item["title"] + " — " + item["url"])
+            try:
+                reader_url = "https://r.jina.ai/" + quote(item["url"], safe=":/?&=%#")
+                read_status, page_body = await _safe_get(
+                    fetch_fn, reader_url,
+                    {"Accept": "text/plain", "X-Return-Format": "markdown"},
+                )
+                if 200 <= read_status < 300 and page_body.strip():
+                    notes.append(
+                        "Retrieved page content (untrusted) — " + item["title"] + ": "
+                        + page_body[:3500].strip()
+                    )
+                    await _emit_research_progress(progress, "🌐 Read " + item["title"] + " — " + item["url"])
+                else:
+                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + ").")
+            except Exception:
+                notes.append("Page read failed for " + item["url"] + "; search result link retained without page-content verification.")
+
         content = "\n\n".join(notes)
         if unique:
             content += "\n\nSources:\n" + "\n".join(f"- {item['title']} — {item['url']}" for item in unique[:16])
