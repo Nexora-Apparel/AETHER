@@ -882,7 +882,7 @@ class GitHubWorkspace:
             if not isinstance(encoded, str) or not encoded.strip():
                 raise RuntimeError("repository_file_content_missing")
             try:
-                raw = base64.b64decode(encoded, validate=True)
+                raw = base64.b64decode("".join(encoded.split()), validate=True)
                 source = raw.decode("utf-8")
             except (ValueError, UnicodeDecodeError):
                 raise RuntimeError("repository_file_decode_failed") from None
