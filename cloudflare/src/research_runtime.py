@@ -75,6 +75,11 @@ def research_provenance(result: dict | None) -> dict:
         1 for item in sources
         if isinstance(item, dict) and isinstance(item.get("url"), str) and item["url"].startswith("https://")
     ) if isinstance(sources, list) else 0
+    candidate_sources = result.get("candidate_sources")
+    candidate_source_count = sum(
+        1 for item in candidate_sources
+        if isinstance(item, dict) and isinstance(item.get("url"), str) and item["url"].startswith("https://")
+    ) if isinstance(candidate_sources, list) else source_count
     evidence_read_count = result.get("evidence_read_count", 0)
     if not isinstance(evidence_read_count, int) or evidence_read_count < 0:
         evidence_read_count = 0
@@ -91,6 +96,7 @@ def research_provenance(result: dict | None) -> dict:
         "kind": kind,
         "usable_evidence": usable,
         "source_count": source_count,
+        "candidate_source_count": candidate_source_count,
         "verified_source_count": evidence_read_count,
         "page_read_succeeded": usable and (kind == "read" or evidence_read_count > 0),
     }
@@ -693,6 +699,7 @@ async def execute_research(
         # Read a bounded sample of search hits so research is based on page
         # content rather than result snippets alone. Each attempt is streamed.
         successful_reads = 0
+        verified_sources: list[dict[str, str]] = []
         page_attempts = 0
         max_page_attempts = 6
         for item in unique:
@@ -708,6 +715,7 @@ async def execute_research(
                 )
                 if 200 <= read_status < 300 and page_body.strip():
                     successful_reads += 1
+                    verified_sources.append(item)
                     notes.append(
                         "Retrieved page content (untrusted) — " + item["title"] + ": "
                         + page_body[:3500].strip()
@@ -726,6 +734,7 @@ async def execute_research(
                             )
                             if 200 <= rendered_status < 300 and rendered_body.strip():
                                 successful_reads += 1
+                                verified_sources.append(item)
                                 notes.append(
                                     "Retrieved rendered page content (untrusted) — " + item["title"] + ": "
                                     + rendered_body[:3500].strip()
@@ -750,6 +759,7 @@ async def execute_research(
                         )
                         if 200 <= rendered_status < 300 and rendered_body.strip():
                             successful_reads += 1
+                            verified_sources.append(item)
                             notes.append(
                                 "Retrieved rendered page content (untrusted) — " + item["title"] + ": "
                                 + rendered_body[:3500].strip()
@@ -772,7 +782,7 @@ async def execute_research(
             content = "The configured and keyless research providers returned no usable results. No live facts have been verified."
         content += "\n\nCoverage: bounded multi-source public search; results are not a complete commercial web index."
         has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:")) for note in notes))
-        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16], "evidence_read_count": successful_reads, "page_attempt_count": page_attempts, "providers_attempted": providers_attempted}
+        return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": verified_sources[:16], "candidate_sources": unique[:16], "evidence_read_count": successful_reads, "page_attempt_count": page_attempts, "providers_attempted": providers_attempted}
     except Exception:
         return {"available": False, "kind": request["kind"], "content": "The free research services could not be reached. No live result is available for this turn.", "sources": [], "providers_attempted": []}
 
