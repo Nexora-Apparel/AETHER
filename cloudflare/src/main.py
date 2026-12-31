@@ -1632,6 +1632,23 @@ async def _complete_live_chat(
     elif provider_mode == "auto":
         emit_provider_diagnostic("groq", "configuration", "not_configured")
 
+    # Auto must also exercise the already-configured NVIDIA key. Previously
+    # NVIDIA was reachable only through an explicit provider selection, so an
+    # Auto request could fail even while the user's NVIDIA credential existed.
+    if provider_mode == "auto" and nvidia_key:
+        await emit("Trying NVIDIA NIM fallback")
+        try:
+            result = await NVIDIANIMProvider(
+                nvidia_key, diagnostic=emit_provider_diagnostic
+            ).complete(messages, tools, max_tokens=max_tokens, temperature=temperature)
+            if result:
+                return result.payload, result.model, result.provider
+        except Exception:
+            emit_provider_diagnostic("nvidia", "inference", "runtime_error")
+        await emit("NVIDIA NIM unavailable; continuing to Cloudflare and free fallbacks")
+    elif provider_mode == "auto":
+        emit_provider_diagnostic("nvidia", "configuration", "not_configured")
+
     # Explicit NVIDIA mode remains provider-pinned, with the configured NVIDIA models.
     if provider_mode == "nvidia":
         if nvidia_key:
@@ -2056,7 +2073,8 @@ async def _chat_response(
                 )
                 await progress(
                     "status",
-                    status_text + "; " + str(provenance["source_count"]) + " source link(s) collected",
+                    status_text + "; " + str(provenance["source_count"]) + " candidate link(s), "
+                    + str(provenance.get("verified_source_count", 0)) + " page(s) read",
                 )
             context.append({
                 "role": "system",
