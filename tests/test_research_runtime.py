@@ -160,6 +160,37 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertNotIn("Internet of Things", result["content"])
 
+    async def test_page_reader_skips_unreadable_hits_and_tries_later_sources(self):
+        calls = []
+        async def fake_fetch(url, headers):
+            calls.append(url)
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({"RelatedTopics": []})
+            if "wikipedia.org/w/api.php" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "\\n".join([
+                    "[Cloudflare Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)",
+                    "[Cloudflare Workers AI docs](https://developers.cloudflare.com/workers-ai/)",
+                    "[Cloudflare Workers AI limits](https://developers.cloudflare.com/workers-ai/platform/limits/)",
+                    "[Cloudflare Workers AI overview](https://developers.cloudflare.com/workers-ai/)",
+                ])
+            if "r.jina.ai/" in url:
+                if "pricing/" in url:
+                    return 503, "temporarily unavailable"
+                return 200, "# Cloudflare Workers AI\\nRetrieved source text."
+            return 404, "not found"
+
+        result = await execute_research(
+            "Search the web for Cloudflare Workers AI pricing", fetcher=fake_fetch
+        )
+        reader_calls = [url for url in calls if "r.jina.ai/" in url]
+        self.assertGreaterEqual(len(reader_calls), 2)
+        self.assertTrue(result["available"])
+        self.assertIn("Retrieved page content", result["content"])
+
     async def test_relevance_filter_rejects_unrelated_topics(self):
         from research_runtime import _rank_research_sources
 
