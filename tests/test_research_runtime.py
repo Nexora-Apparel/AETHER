@@ -24,12 +24,14 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
             "available": True,
             "kind": "search",
             "content": "Sources:\\n- Cloudflare pricing — https://developers.cloudflare.com/workers-ai/platform/pricing/",
-            "sources": [{"title": "Cloudflare pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"}],
+            "sources": [],
+            "candidate_sources": [{"title": "Cloudflare pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"}],
             "evidence_read_count": 0,
         })
         self.assertFalse(provenance["usable_evidence"])
         self.assertFalse(provenance["page_read_succeeded"])
-        self.assertEqual(provenance["source_count"], 1)
+        self.assertEqual(provenance["source_count"], 0)
+        self.assertEqual(provenance["candidate_source_count"], 1)
         self.assertEqual(provenance["verified_source_count"], 0)
 
     def test_successfully_read_search_page_counts_as_verified_evidence(self):
@@ -314,9 +316,10 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
         result = await execute_research("Search the web for Workers AI pricing", fetcher=fake_fetch)
         self.assertTrue(result["available"])
+        self.assertEqual(result["sources"], [])
         self.assertIn(
             "https://developers.cloudflare.com/workers-ai/platform/pricing/",
-            [item["url"] for item in result["sources"]],
+            [item["url"] for item in result["candidate_sources"]],
         )
 
     async def test_search_streams_actual_query_and_retrieved_source_events(self):
