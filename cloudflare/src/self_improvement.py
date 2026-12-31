@@ -5,6 +5,7 @@ PR creation; this module intentionally has no merge, deployment or permission AP
 """
 from __future__ import annotations
 
+import ast
 import base64
 import hashlib
 import json
@@ -675,6 +676,67 @@ class D1ImprovementRepository:
         return inserted
 
 
+
+def github_blob_sha(content: bytes) -> str:
+    """Return Git's canonical SHA-1 for a blob's exact bytes."""
+    header = b"blob " + str(len(content)).encode("ascii") + b"\\0"
+    return hashlib.sha1(header + content).hexdigest()
+
+
+def _exception_type_is_broad(node: ast.expr | None) -> bool:
+    if node is None:
+        return True
+    if isinstance(node, ast.Name):
+        return node.id in {"Exception", "BaseException"}
+    if isinstance(node, ast.Attribute):
+        return node.attr in {"Exception", "BaseException"}
+    if isinstance(node, ast.Tuple):
+        return any(_exception_type_is_broad(item) for item in node.elts)
+    return False
+
+
+def build_broad_exception_inventory(path: str, source: str) -> list[dict[str, Any]]:
+    """Mechanically inventory broad handlers from exact Python source text."""
+    if not isinstance(path, str) or not path or not isinstance(source, str):
+        raise ValueError("repository_source_invalid")
+    try:
+        tree = ast.parse(source, filename=path)
+    except SyntaxError:
+        raise ValueError("repository_source_python_syntax_invalid") from None
+    lines = source.splitlines()
+    functions = [
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    findings: list[dict[str, Any]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler) or not _exception_type_is_broad(node.type):
+            continue
+        line_number = int(node.lineno)
+        enclosing = [
+            fn for fn in functions
+            if fn.lineno <= line_number <= getattr(fn, "end_lineno", fn.lineno)
+        ]
+        function = min(
+            enclosing,
+            key=lambda fn: getattr(fn, "end_lineno", fn.lineno) - fn.lineno,
+            default=None,
+        )
+        start = max(1, line_number - 2)
+        end = min(len(lines), line_number + 2)
+        findings.append({
+            "path": path,
+            "line": line_number,
+            "function": function.name if function else None,
+            "handler": "bare" if node.type is None else ast.unparse(node.type),
+            "excerpt_start_line": start,
+            "excerpt": "\\n".join(
+                f"{index}: {lines[index - 1]}" for index in range(start, end + 1)
+            ),
+        })
+    return sorted(findings, key=lambda item: item["line"])
+
+
 class GitHubWorkspace:
     """Minimal GitHub REST client. Token is memory-only and never logged."""
     def __init__(self, token: str | None = None, repository: str = REPOSITORY, transport: Any = None):
@@ -777,44 +839,84 @@ class GitHubWorkspace:
         return content
 
     async def inspect_repository_sources(self, max_files: int = 4) -> dict[str, Any]:
-        """Read a bounded set of first-party source files for an authenticated chat inspection."""
+        """Return pinned, SHA-verified source metadata and deterministic exception evidence."""
         inventory = await self.inspect_repository()
+        branch = inventory.get("default_branch")
+        if not isinstance(branch, str) or not branch:
+            raise RuntimeError("repository_default_branch_unavailable")
+        ref_record = await self.request(
+            "GET", f"/repos/{self.repository}/git/ref/heads/{branch}"
+        )
+        source_commit = str((ref_record.get("object") or {}).get("sha") or "")
+        if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+            raise RuntimeError("repository_source_commit_invalid")
         preferred = [
             "cloudflare/src/main.py",
-            "WISHLIST.md",
             "cloudflare/src/self_improvement.py",
             "cloudflare/src/provider_routing.py",
             "cloudflare/src/openrouter_runtime.py",
-            "cloudflare/src/builtin_plugins.py",
-            "docs/SELF_IMPROVEMENT_ENGINE.md",
         ]
         available = set(inventory.get("paths", []))
-        selected = [path for path in preferred if path in available][:max(1, min(max_files, 4))]
-        sources = []
+        selected = [path for path in preferred if path in available][
+            :max(2, min(max_files, 4))
+        ]
+        required = {"cloudflare/src/main.py", "cloudflare/src/self_improvement.py"}
+        if not required.issubset(set(selected)):
+            raise RuntimeError("repository_required_source_missing")
+        sources: list[dict[str, Any]] = []
+        exception_inventory: list[dict[str, Any]] = []
         total_chars = 0
+        max_total_chars = 240000
         for path in selected:
             record = await self.request(
-                "GET", f"/repos/{self.repository}/contents/{path}?ref={inventory['default_branch']}"
+                "GET", f"/repos/{self.repository}/contents/{path}?ref={source_commit}"
             )
-            if not isinstance(record, dict) or record.get("encoding") != "base64":
-                continue
+            if not isinstance(record, dict) or record.get("type") != "file":
+                raise RuntimeError("repository_file_record_invalid")
+            if record.get("path") != path or record.get("encoding") != "base64":
+                raise RuntimeError("repository_file_encoding_invalid")
+            blob_sha = record.get("sha")
+            if not isinstance(blob_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", blob_sha):
+                raise RuntimeError("repository_file_sha_invalid")
+            encoded = record.get("content")
+            if not isinstance(encoded, str) or not encoded.strip():
+                raise RuntimeError("repository_file_content_missing")
             try:
-                source = base64.b64decode(record.get("content", "")).decode("utf-8")
-            except Exception:
-                continue
-            remaining = 18000 - total_chars
-            if remaining <= 0:
-                break
-            source = source[:min(6000, remaining)]
-            sources.append({"path": path, "content": source})
+                raw = base64.b64decode(encoded, validate=True)
+                source = raw.decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                raise RuntimeError("repository_file_decode_failed") from None
+            if github_blob_sha(raw) != blob_sha:
+                raise RuntimeError("repository_file_sha_mismatch")
+            if len(source) > 180000 or total_chars + len(source) > max_total_chars:
+                raise RuntimeError("repository_source_context_limit_exceeded")
             total_chars += len(source)
+            handlers = build_broad_exception_inventory(path, source) if path.endswith(".py") else []
+            exception_inventory.extend(handlers)
+            sources.append({
+                "path": path,
+                "blob_sha": blob_sha,
+                "source_commit": source_commit,
+                "line_count": len(source.splitlines()),
+                "content_chars": len(source),
+                "content": source[:6000],
+                "content_truncated": len(source) > 6000,
+                "exception_handlers": handlers,
+            })
+        if len(sources) != len(selected):
+            raise RuntimeError("repository_source_inventory_incomplete")
         return {
             "repository": self.repository,
-            "default_branch": inventory.get("default_branch"),
+            "default_branch": branch,
+            "source_commit": source_commit,
             "file_count": len(sources),
+            "total_source_chars": total_chars,
             "files": sources,
+            "exception_inventory": exception_inventory,
+            "exception_handler_count": len(exception_inventory),
             "read_only": True,
-            "note": "Source excerpts from the current default branch; no files were changed.",
+            "evidence_status": "sha_verified_complete",
+            "note": "All listed files were fetched at one pinned commit and Git blob SHAs were verified.",
         }
 
     async def collect_ci_observations(self, repository: D1ImprovementRepository) -> dict[str, int]:
