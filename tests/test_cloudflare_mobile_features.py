@@ -62,6 +62,22 @@ class MobileExperienceContractTests(unittest.TestCase):
         self.assertIn('provider_mode: Literal["auto"', source)
         self.assertIn('research_enabled: bool = False', source)
 
+    def test_groq_is_first_auto_candidate_and_existing_fallbacks_remain_ordered(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        provider = (ROOT / "cloudflare" / "src" / "openrouter_runtime.py").read_text(encoding="utf-8")
+        route = source[source.index("async def _complete_live_chat("):source.index("def _is_source_inspection_refusal")]
+        groq = route.index('if provider_mode == "auto" and groq_key:')
+        cloudflare = route.index('if provider_mode in {"auto", "cloudflare"} and ai_binding is not None:')
+        kilo = route.index('if provider_mode in {"auto", "kilo"}:')
+        openrouter = route.index('if provider_mode in {"auto", "kilo", "openrouter"}:')
+        pollinations = route.index('OpenRouter unavailable; trying authenticated Pollinations.ai')
+        self.assertEqual([groq, cloudflare, kilo, openrouter, pollinations],
+                         sorted([groq, cloudflare, kilo, openrouter, pollinations]))
+        self.assertIn('getattr(env, "GROQ_API_KEY", None)', source)
+        self.assertIn('model = "openai/gpt-oss-120b"', provider)
+        self.assertIn("Groq unavailable; continuing to existing provider fallbacks", route)
+
+
     def test_chat_streams_real_operational_events_and_has_no_fake_thinking_placeholders(self):
         source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
         client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text(encoding="utf-8")
@@ -388,3 +404,15 @@ class CreatorStorageMultipartContractTests(unittest.TestCase):
         self.assertIn("operation_count: int = 1", source)
         self.assertIn("class_a_operations + excluded.class_a_operations", source)
         self.assertIn("<= ?", source)
+
+    def test_multipart_completion_rejects_expired_sessions(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        start = source.index("async def complete_creator_storage_upload")
+        end = source.index('@app.delete("/v1/storage/uploads/{upload_id}")', start)
+        completion = source[start:end]
+        self.assertIn('upload.get("expires_at")', completion)
+        self.assertIn('detail="Upload session expired; start a new upload"', completion)
+        self.assertLess(
+            completion.index('detail="Upload session expired; start a new upload"'),
+            completion.index("bucket.head(upload[\"object_key\"])"),
+        )
