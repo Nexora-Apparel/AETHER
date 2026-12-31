@@ -202,8 +202,8 @@ def parse_bing_rss_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
         return []
     output: list[dict[str, str]] = []
     seen: set[str] = set()
-    for item in re.findall(r"<item\\b[^>]*>(.*?)</item>", raw, re.I | re.S):
-        title_match = re.search(r"<title><!\\[CDATA\\[(.*?)\\]\\]></title>|<title>(.*?)</title>", item, re.I | re.S)
+    for item in re.findall(r"<item\b[^>]*>(.*?)</item>", raw, re.I | re.S):
+        title_match = re.search(r"<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>", item, re.I | re.S)
         link_match = re.search(r"<link>(.*?)</link>", item, re.I | re.S)
         if not title_match or not link_match:
             continue
@@ -215,7 +215,7 @@ def parse_bing_rss_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
             continue
         if title and url not in seen:
             seen.add(url)
-            output.append({"title": re.sub(r"\\s+", " ", title)[:240], "url": url})
+            output.append({"title": re.sub(r"\s+", " ", title)[:240], "url": url})
             if len(output) >= limit:
                 break
     return output
