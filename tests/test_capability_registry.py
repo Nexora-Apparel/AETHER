@@ -254,6 +254,24 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertFalse(voice["callable"])
         self.assertIsNone(voice["configured"])
         self.assertTrue(voice["client_capability"])
+        self.assertEqual(voice["speech_input"], "browser SpeechRecognition API")
+        self.assertIn("server TTS", voice["speech_output"])
+
+        capabilities = {
+            item["id"]: item for item in build_capability_registry({})["capabilities"]
+        }
+        shell = capabilities["offline.app_shell"]
+        chats = capabilities["offline.chat_history"]
+        media = capabilities["offline.media_cache"]
+        for item in (shell, chats, media):
+            self.assertEqual(item["surface"], "client")
+            self.assertIsNone(item["configured"])
+            self.assertFalse(item["callable"])
+            self.assertTrue(item["implemented"])
+        self.assertEqual(shell["cache_policy"], "network_first")
+        self.assertEqual(chats["storage"], "IndexedDB")
+        self.assertTrue(media["user_initiated"])
+        self.assertIn("evicted", media["detail"])
 
     def test_external_plugin_marketplace_is_not_claimed_as_connected(self):
         item = next(
