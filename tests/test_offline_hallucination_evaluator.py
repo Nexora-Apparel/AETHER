@@ -53,7 +53,7 @@ class OfflineHallucinationEvaluatorTests(unittest.TestCase):
         )
         self.assertEqual(report["model_calls"], 0)
         self.assertEqual(report["overall_status"], "REVIEW_REQUIRED")
-        self.assertEqual(report["review_required"], 1)
+        self.assertEqual(report["review_required"], len(self.fixture["cases"]))
         self.assertEqual(len(report["missing_case_ids"]), len(self.fixture["cases"]) - 1)
 
     def test_duplicate_and_unknown_case_ids_are_invalid(self):
