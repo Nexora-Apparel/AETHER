@@ -388,3 +388,15 @@ class CreatorStorageMultipartContractTests(unittest.TestCase):
         self.assertIn("operation_count: int = 1", source)
         self.assertIn("class_a_operations + excluded.class_a_operations", source)
         self.assertIn("<= ?", source)
+
+    def test_multipart_completion_rejects_expired_sessions(self):
+        source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
+        start = source.index("async def complete_creator_storage_upload")
+        end = source.index('@app.delete("/v1/storage/uploads/{upload_id}")', start)
+        completion = source[start:end]
+        self.assertIn('upload.get("expires_at")', completion)
+        self.assertIn('detail="Upload session expired; start a new upload"', completion)
+        self.assertLess(
+            completion.index('detail="Upload session expired; start a new upload"'),
+            completion.index("bucket.head(upload[\"object_key\"])"),
+        )
