@@ -14,6 +14,7 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertFalse(providers["provider.cloudflare_workers_ai"]["configured"])
         self.assertFalse(providers["provider.openrouter"]["configured"])
         self.assertFalse(providers["provider.nvidia_nim"]["configured"])
+        self.assertFalse(providers["provider.groq"]["configured"])
         self.assertTrue(providers["provider.kilo"]["callable"])
         self.assertFalse(capabilities["repository.read"]["callable"])
         self.assertFalse(capabilities["storage.private_r2"]["configured"])
@@ -24,6 +25,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             "AI": object(),
             "OPENROUTER_API_KEY": "configured-secret-placeholder",
             "NVIDIA_API_KEY": "configured-secret-placeholder",
+            "GROQ_API_KEY": "configured-secret-placeholder",
             "AETHER-Cloudflare-GitHub": "configured-secret-placeholder",
             "AETHER_MEDIA": object(),
         }
@@ -34,6 +36,7 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertTrue(providers["provider.cloudflare_workers_ai"]["configured"])
         self.assertTrue(providers["provider.openrouter"]["configured"])
         self.assertTrue(providers["provider.nvidia_nim"]["configured"])
+        self.assertTrue(providers["provider.groq"]["configured"])
         self.assertTrue(capabilities["repository.read"]["callable"])
         self.assertTrue(capabilities["storage.private_r2"]["callable"])
         self.assertTrue(capabilities["repository.self_improvement_pr"]["callable"])
@@ -56,6 +59,24 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertFalse(cloudflare["provider.nvidia_nim"]["enabled"])
         self.assertTrue(nvidia["provider.nvidia_nim"]["callable"])
         self.assertFalse(nvidia["provider.cloudflare_workers_ai"]["enabled"])
+
+    def test_groq_mode_is_pinned_and_auto_exposes_only_the_configured_model(self):
+        env = {"GROQ_API_KEY": "configured-secret-placeholder", "AI": object()}
+        auto = {
+            item["id"]: item
+            for item in build_capability_registry(env, provider_mode="auto")["providers"]
+        }
+        groq = {
+            item["id"]: item
+            for item in build_capability_registry(env, provider_mode="groq")["providers"]
+        }
+        self.assertTrue(auto["provider.groq"]["configured"])
+        self.assertTrue(auto["provider.groq"]["enabled"])
+        self.assertEqual(auto["provider.groq"]["model"], "openai/gpt-oss-120b")
+        self.assertTrue(groq["provider.groq"]["callable"])
+        self.assertFalse(groq["provider.cloudflare_workers_ai"]["enabled"])
+        self.assertNotIn("configured-secret-placeholder", repr(auto["provider.groq"]))
+
 
     def test_keyless_media_routes_are_configured_without_provider_credentials(self):
         result = build_capability_registry({})
