@@ -1091,7 +1091,8 @@ async def generate_image(
                     encoded = base64.b64encode(image_bytes).decode("ascii")
                     return {"ok": True, "provider": "pollinations-authenticated",
                             "image_data_url": f"data:{content_type};base64," + encoded,
-                            "download_name": "aether-image.png"}
+                            "download_name": "aether-image.png",
+                            "capability_registry": image_capability_evidence(True)}
             except Exception:
                 emit_provider_diagnostic("pollinations", "inference", "runtime_error")
         # Keyless community fallback remains available when no key is set or
@@ -1158,7 +1159,8 @@ async def generate_video(
     except Exception:
         return {"ok": False, "storyboard_available": True,
                 "reason": "The free community video endpoint timed out or is unavailable.",
-                "notice": "No paid provider was contacted. A four-frame storyboard is available instead."}
+                "notice": "No paid provider was contacted. A four-frame storyboard is available instead.",
+                "capability_registry": video_capability_evidence(False)}
 
 
 @app.get("/v1/capabilities")
