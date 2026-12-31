@@ -109,7 +109,7 @@ class RepositoryFileReaderTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         async def transport(method, path, body):
             calls.append((method, path))
-            raw = b"VALUE = 7\\n"
+            raw = b"VALUE = 7\n"
             return {
                 "type": "file",
                 "path": "cloudflare/src/example.py",
@@ -119,7 +119,7 @@ class RepositoryFileReaderTests(unittest.IsolatedAsyncioTestCase):
             }
         workspace = GitHubWorkspace("read-only-test-token", transport=transport)
         content = await workspace.read_repo_file("cloudflare/src/example.py", ref="a"*40)
-        self.assertEqual(content, "VALUE = 7\\n")
+        self.assertEqual(content, "VALUE = 7\n")
         self.assertEqual(calls[0][1], "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py?ref=" + "a"*40)
     async def test_rejects_paths_outside_repository_allowlist(self):
         from cloudflare.src.self_improvement import GitHubWorkspace
