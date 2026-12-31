@@ -57,6 +57,30 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertTrue(nvidia["provider.nvidia_nim"]["callable"])
         self.assertFalse(nvidia["provider.cloudflare_workers_ai"]["enabled"])
 
+    def test_keyless_media_routes_are_configured_without_provider_credentials(self):
+        result = build_capability_registry({})
+        capabilities = {item["id"]: item for item in result["capabilities"]}
+        image = capabilities["media.image_generation"]
+        video = capabilities["media.video_generation"]
+        self.assertTrue(image["configured"])
+        self.assertTrue(image["callable"])
+        self.assertFalse(image["workers_ai_binding_configured"])
+        self.assertFalse(image["pollinations_key_configured"])
+        self.assertTrue(video["configured"])
+        self.assertEqual(video["authentication"], "keyless")
+
+    def test_self_improvement_accepts_its_actual_pollinations_fallback(self):
+        result = build_capability_registry({
+            "AETHER-Cloudflare-GitHub": "configured-token",
+            "POLLINATIONS_API_KEY": "configured-token",
+        })
+        capability = next(
+            item for item in result["capabilities"]
+            if item["id"] == "repository.self_improvement_pr"
+        )
+        self.assertTrue(capability["configured"])
+        self.assertTrue(capability["callable"])
+
     def test_optional_research_credentials_are_reported_as_presence_only(self):
         result = build_capability_registry({
             "BRAVE_SEARCH_API_KEY": "secret-value",
