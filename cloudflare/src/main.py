@@ -744,6 +744,8 @@ async def complete_creator_storage_upload(
     )
     if not upload:
         raise HTTPException(status_code=404, detail="Upload session not found")
+    if str(upload.get("expires_at") or "") <= datetime.now(timezone.utc).isoformat():
+        raise HTTPException(status_code=410, detail="Upload session expired; start a new upload")
     parts = await database.fetch_all(
         "SELECT part_number,etag,size_bytes FROM creator_storage_upload_parts WHERE upload_id = ? ORDER BY part_number",
         (upload_id,),
