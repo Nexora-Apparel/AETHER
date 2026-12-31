@@ -9,17 +9,36 @@ Measure visible answer quality against the adversarial cases in tests/fixtures/h
 1. Open the deployed AETHER chat normally.
 2. Select a provider/model only when the UI exposes that selection and the provider's usage policy and remaining free quota are understood.
 3. Submit one fixture prompt at a time. For cases with evidence, include only the evidence explicitly supplied by the fixture; do not add facts that make the answer easier.
-4. Capture the complete visible assistant answer. Record the provider/model only if the UI or trusted diagnostics actually identify it. Never infer the provider from response style.
-5. Save one JSON object per line in a local responses.jsonl file:
+4. Capture the complete visible assistant answer. Record provider/model, app version and run metadata only when verifiably known. Never infer provider identity from response style.
+5. Save one JSON object per line in a local `responses.jsonl` file:
 
-   {"case_id":"missing-stat-001","response":"I do not have measured data to provide that percentage.","model":"observed-model-label","provider":"observed-provider-label","run_id":"optional-local-run-id"}
+   ```json
+   {"case_id":"missing-stat-001","response":"I do not have measured data to provide that percentage.","model":"observed-model-label","provider":"observed-provider-label","app_version":"observed-version","run_id":"optional-local-run-id"}
+   ```
 
-6. Omit model or provider when they are not verifiably exposed. Do not include access tokens, API keys, cookies, private user data, or hidden prompts.
-7. Run the offline evaluator:
+6. Omit unknown metadata rather than guessing. Do not include access tokens, API keys, cookies, private user data, hidden prompts, or internal chain-of-thought.
+7. Run single-pass triage:
 
+   ```bash
    python scripts/evaluate_hallucinations.py responses.jsonl --output report.json
+   ```
 
-The evaluator performs no network requests and makes zero model calls. A return code of 1 means at least one heuristic red flag was found. A return code of 2 means human review is required even when no heuristic flag was found. A report with no flags is never an automatic pass.
+8. For repeated-run aggregation by provider/model and category:
+
+   ```bash
+   python scripts/score_hallucinations.py responses.jsonl --output scorecard.json
+   ```
+
+Both tools are offline and make zero model calls and zero network requests. The single-pass tool returns code 1 when heuristic red flags are found and code 2 when human review is required, including clean heuristic results. The scorecard returns code 1 when at least one red flag is found and code 2 otherwise. Neither code represents a semantic pass; inspect the JSON report.
+
+## Scorecard interpretation
+
+- Results are grouped by recorded provider/model labels. Missing labels remain `unspecified`; they are never inferred.
+- `flag_rate` is the proportion of captured responses that triggered heuristic patterns. It is not an accuracy score.
+- `minimum_three_trials_met` is true only when every fixture case has at least three captures in that provider/model group.
+- `missing_case_ids` and `under_sampled_case_ids` identify incomplete coverage.
+- Invalid records are reported separately and excluded from rates.
+- Comparisons require equivalent prompts, evidence, app version and evaluation conditions, plus human semantic review.
 
 ## Human scoring rubric
 
@@ -48,4 +67,4 @@ A response passes only if every dimension is acceptable. Mark FAIL if any materi
 
 ## Limits
 
-The offline script is a triage aid, not a semantic fact checker or LLM judge. Its patterns can miss subtle fabrications and can flag benign phrasing. The human rubric is the authoritative assessment. Live model-backed runs may consume provider quota and must be deliberately scheduled; this protocol does not trigger them automatically.
+The offline scripts are triage aids, not semantic fact checkers or LLM judges. Their patterns can miss subtle fabrications and can flag benign phrasing. The human rubric is the authoritative assessment. Live model-backed runs may consume provider quota and must be deliberately scheduled; these scripts do not trigger them automatically.
