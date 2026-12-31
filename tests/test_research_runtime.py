@@ -117,6 +117,43 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["kind"], "search")
         self.assertIn("developers.cloudflare.com", result["content"])
 
+    async def test_jina_search_results_are_extracted_as_citable_sources(self):
+        from research_runtime import parse_jina_search_results
+
+        raw = (
+            "## Official documentation\\n"
+            "[Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)\\n"
+            "Other result: https://example.com/article\\n"
+            "Unsafe result: http://127.0.0.1/private"
+        )
+        sources = parse_jina_search_results(raw)
+        self.assertEqual(len(sources), 2)
+        self.assertEqual(sources[0]["title"], "Workers AI pricing")
+        self.assertEqual(
+            sources[0]["url"],
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+        )
+        self.assertEqual(sources[1]["url"], "https://example.com/article")
+
+    async def test_jina_search_urls_flow_into_research_source_registry(self):
+        async def fake_fetch(url, headers):
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "[Official pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)"
+            return 404, "not found"
+
+        result = await execute_research("Search the web for Workers AI pricing", fetcher=fake_fetch)
+        self.assertTrue(result["available"])
+        self.assertIn(
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+            [item["url"] for item in result["sources"]],
+        )
+
     async def test_reader_uses_jina_and_returns_page_source(self):
         async def fake_fetch(url, headers):
             self.assertTrue(url.startswith("https://r.jina.ai/https://example.com/guide"))
