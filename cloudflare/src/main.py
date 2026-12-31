@@ -1520,7 +1520,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     conversation_id: str | None = Field(default=None, min_length=1, max_length=80)
     provider_mode: Literal["auto", "cloudflare", "openrouter", "kilo", "nvidia", "groq"] = "auto"
-    research_enabled: bool = False
+    research_enabled: bool = True
 
 
 def _cloudflare_model_for_message(message: str) -> str:
