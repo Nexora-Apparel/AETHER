@@ -105,7 +105,7 @@ def parse_instant_answer(raw: str) -> dict:
 
 
 _MARKDOWN_LINK = re.compile(r'(?<!!)\[([^\]\n]{1,500})\]\((https?://[^)\s]+)\)', re.I)
-_RAW_URL = re.compile(r'https?://[^\\s<>)\\]]+', re.I)
+_RAW_URL = re.compile(r'https?://[^\s<>)\]]+', re.I)
 
 
 def sanitize_research_citations(answer: str, research_result: dict | None) -> tuple[str, int]:
