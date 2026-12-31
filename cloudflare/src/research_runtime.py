@@ -216,6 +216,9 @@ def parse_html_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
             if href.startswith("//"):
                 href = "https:" + href
             parsed = urlsplit(href)
+            query = parse_qs(parsed.query)
+            if (parsed.hostname or "").casefold().endswith("duckduckgo.com") and query.get("uddg"):
+                href = query["uddg"][0]
             if parsed.path == "/url":
                 query = parse_qs(parsed.query)
                 href = (query.get("q") or query.get("uddg") or [""])[0]
