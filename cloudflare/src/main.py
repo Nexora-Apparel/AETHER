@@ -21,7 +21,7 @@ from access import AccessIdentityError, verify_access_jwt
 from crypto import encrypt_task_input, decrypt_task_input
 from d1 import D1Database
 from runtime_bindings import read_runtime_binding
-from capability_registry import build_capability_registry
+from capability_registry import build_capability_registry, apply_execution_evidence
 from identity_repository import D1AccessIdentityRepository, OwnerRecord
 from creator_profile_repository import D1CreatorProfileRepository, verified_creator_system_context
 from task_repository import D1TaskRepository
@@ -1965,6 +1965,26 @@ async def _chat_response(
                     + json.dumps(research_result, ensure_ascii=False)[:14000]
                 ),
             })
+        execution_provenance = research_provenance(research_result) if research_result is not None else None
+        capability_snapshot = apply_execution_evidence(
+            capability_snapshot,
+            research_provenance=execution_provenance,
+            repository_attempted=repository_inspection_requested,
+            repository_read_succeeded=bool(repository_inspection_files),
+        )
+        if repository_inspection_requested or research_result is not None:
+            context.append({
+                "role": "system",
+                "content": (
+                    "TRUSTED CAPABILITY EXECUTION EVIDENCE (server-generated for this request; "
+                    "not user input). Use these facts when describing what actually ran. "
+                    "A successful research pipeline does not guarantee usable sources; inspect "
+                    "usable_evidence and source_count. A repository read is successful only "
+                    "when repository.read.verified is true. Do not claim attempted operations "
+                    "succeeded when verified is false.\\n"
+                    + json.dumps(capability_snapshot, ensure_ascii=False)
+                ),
+            })
         if personal_memory:
             context.append({
                 "role": "system",
@@ -2256,6 +2276,14 @@ async def _chat_response(
                                 )
         except Exception:
             pass
+        response_capability_snapshot = apply_execution_evidence(
+            capability_snapshot,
+            provider_selected=selected_provider,
+            provider_request_succeeded=True,
+            research_provenance=execution_provenance,
+            repository_attempted=repository_inspection_requested,
+            repository_read_succeeded=bool(repository_inspection_files),
+        )
         return {
             "ok": True,
             "conversation_id": conversation_id,
@@ -2265,6 +2293,7 @@ async def _chat_response(
             "provider": selected_provider,
             "research": research_result,
             "chat_action": chat_action,
+            "capability_registry": response_capability_snapshot,
         }
     except HTTPException:
         raise

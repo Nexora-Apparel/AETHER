@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from cloudflare.src.capability_registry import build_capability_registry
+from cloudflare.src.capability_registry import apply_execution_evidence, build_capability_registry
 
 
 class CapabilityRegistryTests(unittest.TestCase):
@@ -78,6 +78,70 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertEqual(result["provider_mode"], "auto")
         providers = {item["id"]: item for item in result["providers"]}
         self.assertTrue(providers["provider.cloudflare_workers_ai"]["enabled"])
+
+    def test_execution_evidence_updates_only_server_observed_capabilities(self):
+        initial = build_capability_registry({
+            "AI": object(),
+            "AETHER-Cloudflare-GitHub": "configured-token",
+        })
+        updated = apply_execution_evidence(
+            initial,
+            provider_selected="cloudflare",
+            provider_request_succeeded=True,
+            research_provenance={
+                "pipeline_invoked": True,
+                "usable_evidence": False,
+                "source_count": 0,
+                "page_read_succeeded": False,
+            },
+            repository_attempted=True,
+            repository_read_succeeded=True,
+        )
+        providers = {item["id"]: item for item in updated["providers"]}
+        capabilities = {item["id"]: item for item in updated["capabilities"]}
+        self.assertTrue(providers["provider.cloudflare_workers_ai"]["verified"])
+        self.assertTrue(providers["provider.cloudflare_workers_ai"]["selected_for_response"])
+        self.assertEqual(providers["provider.cloudflare_workers_ai"]["execution"], "succeeded")
+        self.assertTrue(capabilities["research.public_web"]["verified"])
+        self.assertFalse(capabilities["research.public_web"]["usable_evidence"])
+        self.assertEqual(capabilities["research.public_web"]["source_count"], 0)
+        self.assertTrue(capabilities["repository.read"]["verified"])
+        self.assertEqual(capabilities["repository.read"]["execution"], "succeeded")
+        self.assertFalse(initial["execution_evidence"]["provider_request_succeeded"])
+        self.assertFalse(initial["capabilities"][0]["verified"])
+
+    def test_failed_provider_attempt_is_not_marked_verified(self):
+        initial = build_capability_registry({"NVIDIA_API_KEY": "configured-token"})
+        updated = apply_execution_evidence(
+            initial,
+            provider_selected="nvidia",
+            provider_request_succeeded=False,
+        )
+        provider = next(
+            item for item in updated["providers"]
+            if item["id"] == "provider.nvidia_nim"
+        )
+        self.assertEqual(provider["execution"], "attempted")
+        self.assertFalse(provider["verified"])
+        self.assertFalse(updated["execution_evidence"]["provider_request_succeeded"])
+
+    def test_unattempted_research_remains_unverified(self):
+        initial = build_capability_registry({})
+        updated = apply_execution_evidence(
+            initial,
+            research_provenance={
+                "pipeline_invoked": False,
+                "usable_evidence": False,
+                "source_count": 0,
+                "page_read_succeeded": False,
+            },
+        )
+        research = next(
+            item for item in updated["capabilities"]
+            if item["id"] == "research.public_web"
+        )
+        self.assertEqual(research["execution"], "not_attempted")
+        self.assertFalse(research["verified"])
 
     def test_client_voice_is_not_reported_as_server_tool(self):
         voice = next(

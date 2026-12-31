@@ -57,6 +57,75 @@ def _entry(
     }
 
 
+
+def apply_execution_evidence(
+    snapshot: dict[str, Any],
+    *,
+    provider_selected: str | None = None,
+    provider_request_succeeded: bool | None = None,
+    research_provenance: dict[str, Any] | None = None,
+    repository_attempted: bool | None = None,
+    repository_read_succeeded: bool | None = None,
+) -> dict[str, Any]:
+    """Return a copy enriched only with explicit server-observed execution facts."""
+    import copy
+
+    result = copy.deepcopy(snapshot)
+    result.setdefault("execution_evidence", {})
+    evidence = result["execution_evidence"]
+    if provider_selected:
+        evidence["provider_selected"] = provider_selected
+    if provider_request_succeeded is not None:
+        evidence["provider_request_succeeded"] = bool(provider_request_succeeded)
+        normalized = str(provider_selected or "").casefold().replace("-", "_")
+        aliases = {
+            "cloudflare_workers_ai": "provider.cloudflare_workers_ai",
+            "cloudflare": "provider.cloudflare_workers_ai",
+            "kilo_auto_free": "provider.kilo",
+            "kilo": "provider.kilo",
+            "openrouter": "provider.openrouter",
+            "nvidia_nim": "provider.nvidia_nim",
+            "nvidia": "provider.nvidia_nim",
+            "pollinations": "provider.pollinations_text",
+            "pollinations_text": "provider.pollinations_text",
+        }
+        selected_id = aliases.get(normalized)
+        for item in result.get("providers", []):
+            if not isinstance(item, dict):
+                continue
+            item["selected_for_response"] = item.get("id") == selected_id
+            if item["selected_for_response"]:
+                item["execution"] = "succeeded" if provider_request_succeeded else "attempted"
+                item["verified"] = bool(provider_request_succeeded)
+
+    capabilities = {
+        item.get("id"): item
+        for item in result.get("capabilities", [])
+        if isinstance(item, dict)
+    }
+    if research_provenance is not None:
+        invoked = bool(research_provenance.get("pipeline_invoked"))
+        research = capabilities.get("research.public_web")
+        if research is not None:
+            research["execution"] = "succeeded" if invoked else "not_attempted"
+            research["verified"] = invoked
+            research["usable_evidence"] = bool(research_provenance.get("usable_evidence"))
+            research["source_count"] = int(research_provenance.get("source_count") or 0)
+            research["page_read_succeeded"] = bool(research_provenance.get("page_read_succeeded"))
+        evidence["research_executed"] = invoked
+
+    if repository_attempted is not None:
+        evidence["repository_read_succeeded"] = bool(repository_read_succeeded)
+        repository = capabilities.get("repository.read")
+        if repository is not None:
+            repository["execution"] = (
+                "succeeded" if repository_read_succeeded
+                else "attempted" if repository_attempted else "not_attempted"
+            )
+            repository["verified"] = bool(repository_read_succeeded)
+
+    return result
+
 def build_capability_registry(
     runtime_env: Any,
     *,
