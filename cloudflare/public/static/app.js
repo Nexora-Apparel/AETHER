@@ -2573,7 +2573,7 @@
     searchEnabled = !searchEnabled;
     $("#search-toggle").setAttribute("aria-pressed", String(searchEnabled));
     toast(searchEnabled
-      ? "Live research enabled. AETHER will use limited keyless instant answers and webpage reading when you send a message."
+      ? "Live web research is ON by default for current and external facts. AETHER skips ordinary chat and repository inspection."
       : "Live research turned off.");
   });
   $("#voice-button").addEventListener("click", beginVoiceMode);
