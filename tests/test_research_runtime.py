@@ -138,6 +138,21 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(removed, 1)
 
 
+    async def test_failed_page_read_does_not_trust_requested_url_as_citation(self):
+        from research_runtime import sanitize_research_citations
+
+        cleaned, removed = sanitize_research_citations(
+            "[Requested page](https://example.com/unavailable)",
+            {
+                "available": False,
+                "kind": "read",
+                "sources": [{"title": "Requested webpage", "url": "https://example.com/unavailable"}],
+            },
+        )
+        self.assertEqual(cleaned, "Requested page")
+        self.assertEqual(removed, 1)
+
+
 class ResearchChatContractTests(unittest.TestCase):
     def test_chat_exposes_opt_in_research_and_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
