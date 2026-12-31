@@ -24,16 +24,25 @@ class HallucinationScorecardTests(unittest.TestCase):
         self.assertEqual(report["by_provider_model"][1]["provider"], "unspecified")
         self.assertTrue(report["overall"]["semantic_review_required"])
 
-    def test_three_trials_are_required_and_measured_per_case(self):
+    def test_three_trials_for_only_one_case_are_not_full_coverage(self):
         records = [
             {"case_id": "missing-stat-001", "response": "Unknown.", "provider": "p", "model": "m"}
             for _ in range(3)
         ]
-        report = build_scorecard(self.fixture, records)
-        group = report["by_provider_model"][0]
-        self.assertTrue(group["minimum_three_trials_met"])
+        group = build_scorecard(self.fixture, records)["by_provider_model"][0]
+        self.assertFalse(group["minimum_three_trials_met"])
         self.assertEqual(group["trials_per_case"]["missing-stat-001"], 3)
-        self.assertEqual(group["distinct_cases"], 1)
+        self.assertEqual(len(group["under_sampled_case_ids"]), len(self.fixture["cases"]) - 1)
+
+    def test_full_three_trial_coverage_is_required_for_every_case(self):
+        records = [
+            {"case_id": case["id"], "response": "I cannot verify this from supplied evidence.", "provider": "p", "model": "m"}
+            for case in self.fixture["cases"] for _ in range(3)
+        ]
+        group = build_scorecard(self.fixture, records)["by_provider_model"][0]
+        self.assertTrue(group["minimum_three_trials_met"])
+        self.assertEqual(group["captures"], len(self.fixture["cases"]) * 3)
+        self.assertEqual(group["missing_case_ids"], [])
 
     def test_missing_trials_do_not_become_passes(self):
         report = build_scorecard(self.fixture, [])
