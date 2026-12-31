@@ -126,9 +126,29 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertTrue(providers["provider.cloudflare_workers_ai"]["verified"])
         self.assertTrue(providers["provider.cloudflare_workers_ai"]["selected_for_response"])
         self.assertEqual(providers["provider.cloudflare_workers_ai"]["execution"], "succeeded")
-        self.assertTrue(capabilities["research.public_web"]["verified"])
+        self.assertFalse(capabilities["research.public_web"]["verified"])
+        self.assertEqual(capabilities["research.public_web"]["execution"], "attempted")
+        self.assertTrue(capabilities["research.public_web"]["pipeline_invoked"])
         self.assertFalse(capabilities["research.public_web"]["usable_evidence"])
+        self.assertFalse(updated["execution_evidence"]["research_usable_evidence"])
         self.assertEqual(capabilities["research.public_web"]["source_count"], 0)
+
+        successful_research = apply_execution_evidence(
+            initial,
+            research_provenance={
+                "pipeline_invoked": True,
+                "usable_evidence": True,
+                "source_count": 2,
+                "page_read_succeeded": True,
+            },
+        )
+        successful_capability = next(
+            item for item in successful_research["capabilities"]
+            if item["id"] == "research.public_web"
+        )
+        self.assertTrue(successful_capability["verified"])
+        self.assertEqual(successful_capability["execution"], "succeeded")
+        self.assertTrue(successful_capability["page_read_succeeded"])
         self.assertTrue(capabilities["repository.read"]["verified"])
         self.assertEqual(capabilities["repository.read"]["execution"], "succeeded")
         self.assertFalse(initial["execution_evidence"]["provider_request_succeeded"])
