@@ -610,6 +610,31 @@ async def execute_research(
                     notes.append(diagnostic)
                     await _emit_research_progress(progress, diagnostic)
 
+        # Cloudflare publishes a machine-readable documentation directory.
+        # Use it as a deterministic, official-domain fallback for Cloudflare
+        # questions when general-purpose search engines return no candidates.
+        if "cloudflare" in query.casefold():
+            docs_index_url = (
+                "https://developers.cloudflare.com/workers-ai/llms.txt"
+                if "workers ai" in query.casefold()
+                else "https://developers.cloudflare.com/llms.txt"
+            )
+            providers_attempted.append("cloudflare_docs_index")
+            try:
+                status, body = await _safe_get(
+                    fetch_fn, docs_index_url,
+                    {"Accept": "text/plain", "User-Agent": "AETHER/1.0 (public documentation index)"},
+                )
+                found = parse_jina_search_results(body, limit=16) if 200 <= status < 300 else []
+                results.extend(found)
+                diagnostic = _search_response_diagnostic("cloudflare_docs_index", status, body, len(found))
+                notes.append(diagnostic)
+                await _emit_research_progress(progress, diagnostic)
+            except Exception as exc:
+                diagnostic = "Search provider cloudflare_docs_index: request failed (" + type(exc).__name__ + ")."
+                notes.append(diagnostic)
+                await _emit_research_progress(progress, diagnostic)
+
         # Never expose off-topic hits (for example, an unrelated Wikipedia
         # disambiguation page) as evidence for the user's question.
         results = _rank_research_sources(query, results)
