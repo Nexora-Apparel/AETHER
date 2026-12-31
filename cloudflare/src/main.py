@@ -2073,8 +2073,8 @@ async def _chat_response(
                 )
                 await progress(
                     "status",
-                    status_text + "; " + str(provenance["source_count"]) + " candidate link(s), "
-                    + str(provenance.get("verified_source_count", 0)) + " page(s) read",
+                    status_text + "; " + str(provenance.get("candidate_source_count", provenance["source_count"])) + " candidate link(s), "
+                    + str(provenance.get("verified_source_count", 0)) + " verified page(s) read",
                 )
             context.append({
                 "role": "system",
