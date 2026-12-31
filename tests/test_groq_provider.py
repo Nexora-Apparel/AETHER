@@ -73,6 +73,40 @@ class GroqProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(result)
                 self.assertEqual(len(transport.calls), 1)
 
+    async def test_malformed_success_payload_is_rejected_for_auto_fallback(self):
+        malformed_payloads = (
+            {"choices": [{"message": {}}]},
+            {"choices": [{"message": {"content": "   "}}]},
+            {"choices": [None]},
+            {"choices": [{"message": None}]},
+        )
+        for payload in malformed_payloads:
+            with self.subTest(payload=payload):
+                transport = SequenceTransport([(200, payload)])
+                diagnostics = []
+                result = await GroqLiveProvider(
+                    "test-secret", transport=transport,
+                    diagnostic=lambda *args: diagnostics.append(args),
+                ).complete([{"role": "user", "content": "hello"}], [])
+                self.assertIsNone(result)
+                self.assertEqual(len(transport.calls), 1)
+                self.assertIn(("groq", "response", "invalid_response"), diagnostics)
+
+    async def test_tool_call_only_completion_is_usable(self):
+        transport = SequenceTransport([(
+            200,
+            {"choices": [{"message": {
+                "content": None,
+                "tool_calls": [{"id": "call-1", "type": "function",
+                                "function": {"name": "calculator", "arguments": "{}"}}],
+            }}]},
+        )])
+        result = await GroqLiveProvider("test-secret", transport=transport).complete(
+            [{"role": "user", "content": "calculate 1+1"}], []
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(result.provider, "groq")
+
 
 if __name__ == "__main__":
     unittest.main()
