@@ -1703,16 +1703,27 @@ async def chat(payload: ChatRequest, cf_access_jwt_assertion: str | None = Heade
     """Stream operational progress and the final chat response using SSE."""
     async def stream():
         queue = asyncio.Queue()
+        latest_stage = {"message": "request initialization"}
         async def progress(kind, message):
-            await queue.put(("progress", {"type": kind, "message": str(message)[:600]}))
+            # Keep only bounded operational progress; never include prompt or provider payloads.
+            safe_message = str(message)[:600]
+            latest_stage["message"] = safe_message
+            await queue.put(("progress", {"type": kind, "message": safe_message}))
         async def produce():
             try:
                 result = await _chat_response(payload, cf_access_jwt_assertion, progress)
                 await queue.put(("done", result))
             except HTTPException as exc:
                 await queue.put(("error", {"detail": exc.detail, "status": exc.status_code}))
-            except Exception:
-                await queue.put(("error", {"detail": "AETHER could not complete this request.", "status": 503}))
+            except Exception as exc:
+                # Expose the last safe progress checkpoint and exception class only.
+                # Raw exception strings may contain credentials, prompts or provider bodies.
+                error_type = type(exc).__name__[:48]
+                await queue.put(("error", {
+                    "detail": "Request failed after: " + latest_stage["message"] +
+                              " (internal category: " + error_type + "). Retry or switch provider if the service is rate-limited.",
+                    "status": 503,
+                }))
             finally:
                 await queue.put((None, None))
         task = asyncio.create_task(produce())
