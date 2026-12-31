@@ -492,7 +492,10 @@ async def execute_research(
 
         # Read a bounded sample of search hits so research is based on page
         # content rather than result snippets alone. Each attempt is streamed.
-        for item in unique[:3]:
+        successful_reads = 0
+        for item in unique:
+            if successful_reads >= 3:
+                break
             await _emit_research_progress(progress, "🌐 Reading " + item["title"] + " — " + item["url"])
             try:
                 reader_url = "https://r.jina.ai/" + quote(item["url"], safe=":/?&=%#")
@@ -501,15 +504,18 @@ async def execute_research(
                     {"Accept": "text/plain", "X-Return-Format": "markdown"},
                 )
                 if 200 <= read_status < 300 and page_body.strip():
+                    successful_reads += 1
                     notes.append(
                         "Retrieved page content (untrusted) — " + item["title"] + ": "
                         + page_body[:3500].strip()
                     )
                     await _emit_research_progress(progress, "🌐 Read " + item["title"] + " — " + item["url"])
                 else:
-                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + ").")
+                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + "); trying the next relevant source.")
             except Exception:
-                notes.append("Page read failed for " + item["url"] + "; search result link retained without page-content verification.")
+                notes.append("Page read failed for " + item["url"] + "; trying the next relevant source.")
+        if unique and successful_reads == 0:
+            notes.append("Search links were found, but none of the candidate pages could be retrieved. No page-content facts have been verified.");
 
         content = "\n\n".join(notes)
         if unique:
