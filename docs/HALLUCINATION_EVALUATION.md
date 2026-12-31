@@ -17,19 +17,27 @@ Measure visible answer quality against the adversarial cases in tests/fixtures/h
    ```
 
 6. Omit unknown metadata rather than guessing. Do not include access tokens, API keys, cookies, private user data, hidden prompts, or internal chain-of-thought.
-7. Run single-pass triage:
+7. Validate and minimize the capture file before evaluation. The validator accepts only case_id, response, and optional provider/model/app_version/run_id labels; it rejects unknown fields, unknown cases, oversized records, duplicate JSON keys, and common credential patterns. It never prints rejected response content. It cannot reliably identify all personal data, so manually redact names, contact details and private conversation content first.
 
    ```bash
-   python scripts/evaluate_hallucinations.py responses.jsonl --output report.json
+   python scripts/validate_hallucination_captures.py responses.jsonl --output validated-responses.jsonl
    ```
 
-8. For repeated-run aggregation by provider/model and category:
+   The command writes the minimized output only when every non-empty record is valid. A nonzero exit means the batch must be reviewed and corrected before evaluation.
+
+8. Run single-pass triage:
 
    ```bash
-   python scripts/score_hallucinations.py responses.jsonl --output scorecard.json
+   python scripts/evaluate_hallucinations.py validated-responses.jsonl --output report.json
    ```
 
-Both tools are offline and make zero model calls and zero network requests. The single-pass tool returns code 1 when heuristic red flags are found and code 2 when human review is required, including clean heuristic results. The scorecard returns code 1 when at least one red flag is found and code 2 otherwise. Neither code represents a semantic pass; inspect the JSON report.
+9. For repeated-run aggregation by provider/model and category:
+
+   ```bash
+   python scripts/score_hallucinations.py validated-responses.jsonl --output scorecard.json
+   ```
+
+The capture validator, single-pass evaluator and scorecard are offline and make zero model calls and zero network requests. The single-pass tool returns code 1 when heuristic red flags are found and code 2 when human review is required, including clean heuristic results. The scorecard returns code 1 when at least one red flag is found and code 2 otherwise. Neither code represents a semantic pass; inspect the JSON report.
 
 ## Scorecard interpretation
 
