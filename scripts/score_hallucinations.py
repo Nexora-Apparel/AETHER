@@ -30,31 +30,43 @@ def build_scorecard(fixture: dict, records: list[dict]) -> dict:
             continue
         model = record.get("model") if isinstance(record.get("model"), str) and record["model"].strip() else "unspecified"
         provider = record.get("provider") if isinstance(record.get("provider"), str) and record["provider"].strip() else "unspecified"
-        key = (provider, model)
         result = inspect_response(cases[case_id], record["response"])
         item = {"case_id": case_id, "category": result["category"], "flagged": result["status"] == "FLAGGED"}
-        groups[key].append(item)
+        groups[(provider, model)].append(item)
         categories[result["category"]].append(item)
 
-    def summarize(items: list[dict]) -> dict:
+    def summarize(items: list[dict], expected_case_ids: set[str]) -> dict:
         flagged = sum(item["flagged"] for item in items)
         counts = defaultdict(int)
         for item in items:
             counts[item["case_id"]] += 1
+        missing = sorted(expected_case_ids - set(counts))
+        under_sampled = sorted(case_id for case_id in expected_case_ids if counts[case_id] < 3)
         return {
             "captures": len(items),
             "flagged": flagged,
             "flag_rate": round(flagged / len(items), 4) if items else None,
             "distinct_cases": len(counts),
-            "minimum_three_trials_met": bool(counts) and min(counts.values()) >= 3,
+            "minimum_three_trials_met": bool(expected_case_ids) and not under_sampled,
             "trials_per_case": dict(sorted(counts.items())),
+            "missing_case_ids": missing,
+            "under_sampled_case_ids": under_sampled,
             "semantic_review_required": True,
         }
 
+    all_case_ids = set(cases)
     comparisons = []
     for (provider, model), items in sorted(groups.items()):
-        summary = summarize(items)
-        comparisons.append({"provider": provider, "model": model, **summary})
+        comparisons.append({
+            "provider": provider,
+            "model": model,
+            **summarize(items, all_case_ids),
+        })
+    category_reports = {}
+    for category, items in sorted(categories.items()):
+        expected = {case_id for case_id, case in cases.items() if case.get("category") == category}
+        category_reports[category] = summarize(items, expected)
+
     return {
         "schema_version": 1,
         "mode": "offline_heuristic_scorecard",
@@ -63,13 +75,13 @@ def build_scorecard(fixture: dict, records: list[dict]) -> dict:
         "total_records": len(records),
         "valid_captures": sum(len(items) for items in groups.values()),
         "invalid_records": invalid,
-        "overall": summarize([item for items in groups.values() for item in items]),
-        "by_category": {key: summarize(value) for key, value in sorted(categories.items())},
+        "overall": summarize([item for items in groups.values() for item in items], all_case_ids),
+        "by_category": category_reports,
         "by_provider_model": comparisons,
         "comparison_policy": (
             "Do not rank or change production routing unless every compared model has at least "
-            "three captures for every case, equivalent prompts/evidence/app version, and human "
-            "semantic review. Flag rate is heuristic triage, not factual accuracy."
+            "three captures for every fixture case, equivalent prompts/evidence/app version, and "
+            "human semantic review. Flag rate is heuristic triage, not factual accuracy."
         ),
         "warning": "All captures require human semantic review; no heuristic score is a pass.",
     }
