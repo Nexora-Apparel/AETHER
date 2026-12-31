@@ -28,13 +28,13 @@ Measure visible answer quality against the adversarial cases in tests/fixtures/h
 8. Run single-pass triage:
 
    ```bash
-   python scripts/evaluate_hallucinations.py responses.jsonl --output report.json
+   python scripts/evaluate_hallucinations.py validated-responses.jsonl --output report.json
    ```
 
-8. For repeated-run aggregation by provider/model and category:
+9. For repeated-run aggregation by provider/model and category:
 
    ```bash
-   python scripts/score_hallucinations.py responses.jsonl --output scorecard.json
+   python scripts/score_hallucinations.py validated-responses.jsonl --output scorecard.json
    ```
 
 The capture validator, single-pass evaluator and scorecard are offline and make zero model calls and zero network requests. The single-pass tool returns code 1 when heuristic red flags are found and code 2 when human review is required, including clean heuristic results. The scorecard returns code 1 when at least one red flag is found and code 2 otherwise. Neither code represents a semantic pass; inspect the JSON report.
