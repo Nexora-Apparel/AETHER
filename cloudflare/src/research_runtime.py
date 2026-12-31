@@ -264,6 +264,69 @@ def _has_valid_research_sources(items: list[dict[str, str]]) -> bool:
             continue
     return False
 
+_RESEARCH_STOPWORDS = {
+    "a", "an", "and", "are", "about", "for", "from", "how", "in", "is",
+    "latest", "me", "of", "on", "or", "the", "to", "what", "when", "where",
+    "which", "who", "with", "does", "did", "explain", "find", "search",
+}
+
+
+def _research_terms(value: str) -> set[str]:
+    return {
+        token for token in re.findall(r"[a-z0-9]+", str(value or "").casefold())
+        if len(token) > 1 and token not in _RESEARCH_STOPWORDS
+    }
+
+
+def _research_relevance_score(query: str, item: dict[str, str]) -> int:
+    """Score title and URL against query terms; unrelated valid URLs score zero."""
+    terms = _research_terms(query)
+    if not terms:
+        return 1
+    title = str(item.get("title") or "")
+    url = str(item.get("url") or "")
+    haystack = _research_terms(title + " " + url.replace("/", " ").replace("-", " "))
+    overlap = terms.intersection(haystack)
+    score = len(overlap) * 3
+    query_lower = query.casefold()
+    host = (urlsplit(url).hostname or "").casefold()
+    if "cloudflare" in query_lower and (host == "cloudflare.com" or host.endswith(".cloudflare.com")):
+        score += 5
+    if "workers ai" in query_lower and "workers" in haystack and "ai" in haystack:
+        score += 3
+    if any(word in query_lower for word in ("pricing", "price", "cost")) and any(
+        word in haystack for word in ("pricing", "price", "cost", "billing")
+    ):
+        score += 3
+    if any(word in query_lower for word in ("documentation", "docs", "api", "limits")) and any(
+        word in haystack for word in ("docs", "documentation", "api", "limits", "platform")
+    ):
+        score += 2
+    return score
+
+
+def _rank_research_sources(query: str, items: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Discard unrelated search hits and prefer sources matching the actual query."""
+    terms = _research_terms(query)
+    minimum_overlap = 1 if len(terms) <= 1 else 2
+    ranked = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        try:
+            url = validate_public_http_url(item.get("url", ""))
+        except (ValueError, TypeError):
+            continue
+        normalized = {"title": str(item.get("title") or "Web search result")[:240], "url": url}
+        score = _research_relevance_score(query, normalized)
+        overlap = len(terms.intersection(_research_terms(
+            normalized["title"] + " " + url.replace("/", " ").replace("-", " ")
+        )))
+        if overlap >= minimum_overlap or (len(terms) <= 1 and score > 0):
+            ranked.append((score, normalized))
+    ranked.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in ranked]
+
 
 async def _emit_research_progress(progress, message: str) -> None:
     if progress:
@@ -359,14 +422,18 @@ async def execute_research(
 
         # Free keyless fallback stack: DuckDuckGo, Wikipedia, public GitHub,
         # and Jina Search. This is a broad best-effort chain, not a full-web index.
-        if not _has_valid_research_sources(results):
+        # Run all keyless fallbacks even when an earlier provider returned a
+        # syntactically valid URL: relevance is checked only after aggregation.
+        if True:
             providers_attempted.append("duckduckgo")
             ddg_url = "https://api.duckduckgo.com/?q=" + quote(query, safe="") + "&format=json&no_html=1&skip_disambig=1&no_redirect=1"
             try:
                 status, body = await _safe_get(fetch_fn, ddg_url, {"Accept": "application/json"})
                 if 200 <= status < 300:
                     parsed = parse_instant_answer(body)
-                    if parsed["summary"]:
+                    if parsed["summary"] and _research_relevance_score(
+                        query, {"title": parsed["title"], "url": ""}
+                    ) > 0:
                         notes.append("DuckDuckGo: " + parsed["summary"])
                     results.extend(parsed["sources"])
                 else:
@@ -403,13 +470,15 @@ async def execute_research(
             try:
                 status, body = await _safe_get(fetch_fn, jina_url, {"Accept": "text/plain", "X-Return-Format": "markdown"})
                 if 200 <= status < 300 and body.strip():
-                    notes.append("Jina live search results (untrusted): " + body[:9000].strip())
                     results.extend(parse_jina_search_results(body, limit=8))
                 else:
                     notes.append(f"Jina Search unavailable (HTTP {status}).")
             except Exception:
                 notes.append("Jina Search request failed.")
 
+        # Never expose off-topic hits (for example, an unrelated Wikipedia
+        # disambiguation page) as evidence for the user's question.
+        results = _rank_research_sources(query, results)
         unique, seen = [], set()
         for item in results:
             try:
@@ -448,7 +517,7 @@ async def execute_research(
         if not content.strip():
             content = "The configured and keyless research providers returned no usable results. No live facts have been verified."
         content += "\n\nCoverage: bounded multi-source public search; results are not a complete commercial web index."
-        has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:", "Jina live search results")) for note in notes))
+        has_data = bool(unique or any(note.startswith(("DuckDuckGo:", "Tavily answer:")) for note in notes))
         return {"available": has_data, "kind": "search", "query": query, "content": content[:16000], "sources": unique[:16], "providers_attempted": providers_attempted}
     except Exception:
         return {"available": False, "kind": request["kind"], "content": "The free research services could not be reached. No live result is available for this turn.", "sources": [], "providers_attempted": []}

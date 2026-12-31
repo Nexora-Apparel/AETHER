@@ -120,6 +120,57 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["kind"], "search")
         self.assertIn("developers.cloudflare.com", result["content"])
 
+    async def test_unrelated_fallback_hits_are_discarded_and_jina_still_runs(self):
+        from research_runtime import _rank_research_sources
+
+        unrelated = [
+            {"title": "Internet of Things", "url": "https://en.wikipedia.org/wiki/Internet_of_things"},
+        ]
+        self.assertEqual(_rank_research_sources("Cloudflare Workers AI pricing", unrelated), [])
+
+        calls = []
+        async def fake_fetch(url, headers):
+            calls.append(url)
+            if "api.duckduckgo.com" in url:
+                payload = {
+                    "Heading": "Internet of Things",
+                    "AbstractText": "A general overview of connected devices.",
+                    "AbstractURL": "https://en.wikipedia.org/wiki/Internet_of_things",
+                    "RelatedTopics": [],
+                }
+                return 200, json.dumps(payload)
+            if "wikipedia.org/w/api.php" in url:
+                return 200, json.dumps({"query": {"search": [{"title": "Internet of Things"}]}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "[Official Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)"
+            if "r.jina.ai" in url:
+                return 200, "# Workers AI pricing\\nOfficial pricing details."
+            return 404, "not found"
+
+        result = await execute_research(
+            "Search the web for Cloudflare Workers AI pricing", fetcher=fake_fetch
+        )
+        self.assertIn("s.jina.ai", "\\n".join(calls))
+        self.assertTrue(result["available"])
+        self.assertEqual(
+            [source["url"] for source in result["sources"]],
+            ["https://developers.cloudflare.com/workers-ai/platform/pricing/"],
+        )
+        self.assertNotIn("Internet of Things", result["content"])
+
+    async def test_relevance_filter_rejects_unrelated_topics(self):
+        from research_runtime import _rank_research_sources
+
+        sources = [
+            {"title": "Internet of Things", "url": "https://en.wikipedia.org/wiki/Internet_of_things"},
+            {"title": "Workers AI pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"},
+        ]
+        ranked = _rank_research_sources("Cloudflare Workers AI pricing", sources)
+        self.assertEqual(len(ranked), 1)
+        self.assertIn("cloudflare.com", ranked[0]["url"])
+
     async def test_jina_search_results_are_extracted_as_citable_sources(self):
         from research_runtime import parse_jina_search_results
 
