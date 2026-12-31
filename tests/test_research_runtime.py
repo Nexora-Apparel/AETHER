@@ -280,6 +280,55 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Page content", result["content"])
         self.assertEqual(result["sources"][0]["url"], "https://example.com/guide")
 
+    async def test_html_search_result_parser_extracts_redirected_public_links(self):
+        from research_runtime import parse_html_search_results
+
+        raw = (
+            '<a href="/url?q=https%3A%2F%2Fdevelopers.cloudflare.com%2Fworkers-ai%2Fplatform%2Fpricing%2F">'
+            '<h3>Cloudflare Workers AI pricing</h3></a>'
+            '<a href="https://www.google.com/preferences">Settings</a>'
+        )
+        results = parse_html_search_results(raw)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(
+            results[0]["url"],
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+        )
+
+    async def test_html_fallback_search_runs_when_jina_returns_no_sources(self):
+        calls = []
+
+        async def fake_fetch(url, headers):
+            calls.append(url)
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org/w/api.php" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 503, "unavailable"
+            if "html.duckduckgo.com/html/" in url:
+                return 200, (
+                    '<a href="https://developers.cloudflare.com/workers-ai/platform/pricing/">'
+                    '<h3>Cloudflare Workers AI pricing</h3></a>'
+                )
+            if "r.jina.ai/" in url:
+                return 200, "# Workers AI pricing\\nRetrieved official pricing details."
+            return 404, "not found"
+
+        result = await execute_research(
+            "Search the web for Cloudflare Workers AI pricing", fetcher=fake_fetch
+        )
+        self.assertIn("html.duckduckgo.com/html/", "\\n".join(calls))
+        self.assertTrue(result["available"])
+        self.assertIn(
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+            [source["url"] for source in result["sources"]],
+        )
+        self.assertIn("Retrieved official pricing details", result["content"])
+        self.assertIn("duckduckgo_html", result["providers_attempted"])
+
     async def test_upstream_failure_is_reported_without_fabricating_results(self):
         async def fake_fetch(url, headers):
             return 503, "unavailable"
