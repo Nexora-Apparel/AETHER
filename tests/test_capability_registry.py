@@ -57,6 +57,28 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertTrue(nvidia["provider.nvidia_nim"]["callable"])
         self.assertFalse(nvidia["provider.cloudflare_workers_ai"]["enabled"])
 
+    def test_optional_research_credentials_are_reported_as_presence_only(self):
+        result = build_capability_registry({
+            "BRAVE_SEARCH_API_KEY": "secret-value",
+            "TAVILY_API_KEY": "secret-value",
+        })
+        research = next(
+            item for item in result["capabilities"]
+            if item["id"] == "research.public_web"
+        )
+        self.assertTrue(research["optional_search_credentials"]["brave"])
+        self.assertTrue(research["optional_search_credentials"]["tavily"])
+        self.assertFalse(research["optional_search_credentials"]["exa"])
+        self.assertNotIn("secret-value", repr(research))
+
+    def test_unknown_provider_mode_fails_back_to_auto(self):
+        result = build_capability_registry(
+            {"AI": object()}, provider_mode="not-a-real-provider"
+        )
+        self.assertEqual(result["provider_mode"], "auto")
+        providers = {item["id"]: item for item in result["providers"]}
+        self.assertTrue(providers["provider.cloudflare_workers_ai"]["enabled"])
+
     def test_client_voice_is_not_reported_as_server_tool(self):
         voice = next(
             item for item in build_capability_registry({})["capabilities"]
