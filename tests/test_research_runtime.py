@@ -280,6 +280,46 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Page content", result["content"])
         self.assertEqual(result["sources"][0]["url"], "https://example.com/guide")
 
+    async def test_cloudflare_questions_use_official_docs_index_fallback(self):
+        calls = []
+
+        async def fake_fetch(url, headers):
+            calls.append(url)
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org/w/api.php" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 401, "Authentication required"
+            if "developers.cloudflare.com/workers-ai/llms.txt" in url:
+                return 200, (
+                    "# Workers AI\\n"
+                    "[Pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/index.md): "
+                    "Workers AI pricing is based on Neurons.\\n"
+                )
+            if "r.jina.ai/" in url:
+                return 200, "# Pricing\\n10,000 free Neurons per day."
+            return 404, "not found"
+
+        result = await execute_research(
+            "What is the latest Cloudflare Workers AI pricing? Include free-tier limits",
+            force=True,
+            fetcher=fake_fetch,
+        )
+        self.assertIn(
+            "https://developers.cloudflare.com/workers-ai/llms.txt",
+            calls,
+        )
+        self.assertTrue(result["available"])
+        self.assertIn("cloudflare_docs_index", result["providers_attempted"])
+        self.assertIn(
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/index.md",
+            [item["url"] for item in result["sources"]],
+        )
+        self.assertIn("10,000 free Neurons", result["content"])
+
     async def test_bing_rss_parser_extracts_public_results(self):
         from research_runtime import parse_bing_rss_results
 
