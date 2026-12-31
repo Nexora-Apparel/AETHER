@@ -42,6 +42,46 @@ def emit_provider_diagnostic(provider: str, stage: str, code: str) -> None:
     }, separators=(",", ":")))
 
 
+def is_usable_chat_completion(payload: Any) -> bool:
+    """Validate the first assistant choice before accepting a provider's 2xx response.
+
+    A tool-call response is usable only when the first call is structurally valid
+    and its arguments decode to a JSON object, matching the single-call executor.
+    """
+    if not isinstance(payload, dict):
+        return False
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return False
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            continue
+        tool_calls = message.get("tool_calls")
+        if tool_calls is not None:
+            if not isinstance(tool_calls, list) or not tool_calls:
+                continue
+            call = tool_calls[0]
+            if not isinstance(call, dict) or not isinstance(call.get("id"), str) or not call["id"].strip():
+                continue
+            function = call.get("function")
+            if not isinstance(function, dict) or not isinstance(function.get("name"), str) or not function["name"].strip():
+                continue
+            arguments = function.get("arguments", "{}")
+            if isinstance(arguments, str):
+                try:
+                    arguments = json.loads(arguments or "{}")
+                except (TypeError, ValueError):
+                    continue
+            if not isinstance(arguments, dict):
+                continue
+            return True
+        content = message.get("content")
+        if isinstance(content, str) and content.strip():
+            return True
+    return False
 
 
 def _native(value: Any) -> Any:
@@ -200,10 +240,9 @@ class OpenRouterLiveProvider:
             if status < 200 or status >= 300:
                 self._diagnostic("openrouter", "response", "http_4xx")
                 continue
-            choices = payload.get("choices") if isinstance(payload, dict) else None
-            if isinstance(choices, list) and choices:
+            if is_usable_chat_completion(payload):
                 return ProviderResult(payload=payload, model=model, provider="openrouter")
-            self._diagnostic("openrouter", "response", "empty_choices")
+            self._diagnostic("openrouter", "response", "invalid_response")
         return None
 
 
@@ -270,10 +309,9 @@ class KiloAnonymousFreeProvider:
                 self.last_failure_reason = "request_rejected"
                 self._diagnostic("kilo", "response", "http_4xx")
                 return None
-            choices = payload.get("choices") if isinstance(payload, dict) else None
-            if not isinstance(choices, list) or not choices:
+            if not is_usable_chat_completion(payload):
                 self.last_failure_reason = "empty_response"
-                self._diagnostic("kilo", "response", "empty_choices")
+                self._diagnostic("kilo", "response", "invalid_response")
                 if attempt + 1 < self.max_attempts:
                     await asyncio.sleep(self.retry_delay_seconds)
                     continue
@@ -326,10 +364,9 @@ class NVIDIANIMProvider:
             if status < 200 or status >= 300:
                 self._diagnostic("nvidia", "response", "http_4xx")
                 continue
-            choices = payload.get("choices") if isinstance(payload, dict) else None
-            if isinstance(choices, list) and choices:
+            if is_usable_chat_completion(payload):
                 return ProviderResult(payload=payload, model=str(payload.get("model") or model), provider="nvidia")
-            self._diagnostic("nvidia", "response", "empty_choices")
+            self._diagnostic("nvidia", "response", "invalid_response")
         return None
 
 
@@ -396,30 +433,7 @@ class GroqLiveProvider:
             self._diagnostic("groq", "response", "http_4xx")
             return None
 
-        choices = payload.get("choices") if isinstance(payload, dict) else None
-        if not isinstance(choices, list) or not choices:
-            self._diagnostic("groq", "response", "empty_choices")
-            return None
-
-        # A 2xx response is not a usable completion unless it contains either
-        # assistant text or a well-formed tool call. Reject malformed payloads
-        # here so Auto can continue to the next provider instead of failing
-        # later while parsing a nominally successful Groq result.
-        usable_choice = False
-        for choice in choices:
-            if not isinstance(choice, dict):
-                continue
-            message = choice.get("message")
-            if not isinstance(message, dict):
-                continue
-            content = message.get("content")
-            tool_calls = message.get("tool_calls")
-            if (isinstance(content, str) and content.strip()) or (
-                isinstance(tool_calls, list) and bool(tool_calls)
-            ):
-                usable_choice = True
-                break
-        if not usable_choice:
+        if not is_usable_chat_completion(payload):
             self._diagnostic("groq", "response", "invalid_response")
             return None
 
@@ -470,8 +484,7 @@ class PollinationsLiveProvider:
             status, payload = await self._transport.post_json(endpoint, headers, body)
         except Exception:
             return None
-        choices = payload.get("choices")
-        if status < 200 or status >= 300 or not isinstance(choices, list) or not choices:
+        if status < 200 or status >= 300 or not is_usable_chat_completion(payload):
             return None
         provider = "pollinations" if self._key else "pollinations-anonymous"
         return ProviderResult(payload=payload, model=str(payload.get("model") or self._model), provider=provider)

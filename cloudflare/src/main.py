@@ -36,7 +36,7 @@ from project_repository import D1ProjectRepository
 from intent_parser import parse_user_intent
 from research_runtime import execute_research, validate_public_http_url, should_auto_research, should_explicit_research, research_provenance, parse_research_request, sanitize_research_citations
 from context_window import build_bounded_context
-from openrouter_runtime import D1OpenRouterQuotaLedger, GroqLiveProvider, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, PollinationsImageProvider, emit_provider_diagnostic
+from openrouter_runtime import D1OpenRouterQuotaLedger, GroqLiveProvider, KiloAnonymousFreeProvider, NVIDIANIMProvider, OpenRouterLiveProvider, PollinationsLiveProvider, PollinationsImageProvider, emit_provider_diagnostic, is_usable_chat_completion
 from provider_routing import cloudflare_models_for_mode, should_use_openrouter
 from self_improvement import (D1ImprovementRepository, SelfImprovementEngine, GitHubWorkspace, is_repository_inspection_request, is_self_improvement_request)
 from improvement_runner import execute_improvement_cycle
@@ -1678,9 +1678,9 @@ async def _complete_live_chat(
                                    "parallel_tool_calls": False})
                 try:
                     response = _plain_ai_value(await ai_binding.run(model, params))
-                    if isinstance(response, dict) and response.get("choices"):
+                    if is_usable_chat_completion(response):
                         return response, model, "cloudflare"
-                    emit_provider_diagnostic("cloudflare", "response", "empty_choices")
+                    emit_provider_diagnostic("cloudflare", "response", "invalid_response")
                 except Exception as error:
                     code = _cloudflare_ai_error_code(error)
                     emit_provider_diagnostic("cloudflare", "inference", code)
