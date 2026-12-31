@@ -154,6 +154,14 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ResearchChatContractTests(unittest.TestCase):
+    def test_global_assistant_policy_requires_evidence_and_uncertainty(self):
+        main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
+        self.assertIn("do not invent names, dates, statistics, quotations, URLs, sources", main)
+        self.assertIn("say that it is unknown or unverified", main)
+        self.assertIn("Separate verified facts from inference and estimates", main)
+        self.assertIn("unless the corresponding tool or trusted server context actually supplied that evidence", main)
+        self.assertIn("disclose the conflict", main)
+
     def test_chat_exposes_opt_in_research_and_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
         client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text()
