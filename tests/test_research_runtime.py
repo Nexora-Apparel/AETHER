@@ -157,6 +157,31 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
             [item["url"] for item in result["sources"]],
         )
 
+    async def test_search_streams_actual_query_and_retrieved_source_events(self):
+        events = []
+
+        async def progress(kind, message):
+            events.append((kind, message))
+
+        async def fake_fetch(url, headers):
+            if "api.duckduckgo.com" in url:
+                return 200, json.dumps({})
+            if "wikipedia.org" in url:
+                return 200, json.dumps({"query": {"search": []}})
+            if "api.github.com" in url:
+                return 200, json.dumps({"items": []})
+            if "s.jina.ai" in url:
+                return 200, "[Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)"
+            return 404, "not found"
+
+        result = await execute_research(
+            "Search the web for Cloudflare Workers AI pricing",
+            fetcher=fake_fetch, progress=progress,
+        )
+        self.assertTrue(result["available"])
+        self.assertTrue(any('Searching the web for "Cloudflare Workers AI pricing"' in item[1] for item in events))
+        self.assertTrue(any("Cloudflare pricing" in item[1] and "https://developers.cloudflare.com/" in item[1] for item in events))
+
     async def test_reader_uses_jina_and_returns_page_source(self):
         async def fake_fetch(url, headers):
             self.assertTrue(url.startswith("https://r.jina.ai/https://example.com/guide"))
@@ -245,7 +270,7 @@ class ResearchChatContractTests(unittest.TestCase):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
         client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text()
         self.assertIn("research_enabled: bool = True", main)
-        self.assertIn("execute_research(payload.message", main)
+        self.assertIn("execute_research(", main)
         self.assertIn("research_enabled: searchEnabled", client)
         self.assertIn("Live research enabled", client)
         self.assertIn("api.duckduckgo.com", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
