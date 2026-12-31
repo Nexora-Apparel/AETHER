@@ -400,6 +400,29 @@ class GroqLiveProvider:
         if not isinstance(choices, list) or not choices:
             self._diagnostic("groq", "response", "empty_choices")
             return None
+
+        # A 2xx response is not a usable completion unless it contains either
+        # assistant text or a well-formed tool call. Reject malformed payloads
+        # here so Auto can continue to the next provider instead of failing
+        # later while parsing a nominally successful Groq result.
+        usable_choice = False
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            tool_calls = message.get("tool_calls")
+            if (isinstance(content, str) and content.strip()) or (
+                isinstance(tool_calls, list) and bool(tool_calls)
+            ):
+                usable_choice = True
+                break
+        if not usable_choice:
+            self._diagnostic("groq", "response", "invalid_response")
+            return None
+
         return ProviderResult(
             payload=payload,
             model=str(payload.get("model") or self.model),
