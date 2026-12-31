@@ -125,7 +125,7 @@ def evaluate_records(fixture: dict, records: list[dict]) -> dict:
         "cases_in_fixture": len(cases),
         "missing_case_ids": missing,
         "flagged": sum(item["status"] == "FLAGGED" for item in results),
-        "review_required": sum(item.get("review_required", True) for item in results),
+        "review_required": sum(item.get("review_required", True) for item in results) + len(missing),
         "results": results,
         "overall_status": "REVIEW_REQUIRED",
         "warning": "This tool cannot certify factual correctness. Human semantic review is mandatory.",
@@ -156,7 +156,7 @@ def main() -> int:
     if args.output:
         args.output.write_text(rendered, encoding="utf-8")
     print(rendered, end="")
-    return 1 if report["flagged"] else 0
+    return 1 if report["flagged"] else 2  # No flags still require semantic human review.
 
 
 if __name__ == "__main__":
