@@ -857,16 +857,14 @@ class GitHubWorkspace:
             "cloudflare/src/openrouter_runtime.py",
         ]
         available = set(inventory.get("paths", []))
-        selected = [path for path in preferred if path in available][
-            :max(2, min(max_files, 4))
-        ]
+        selected = [path for path in preferred[:2] if path in available]
         required = {"cloudflare/src/main.py", "cloudflare/src/self_improvement.py"}
         if not required.issubset(set(selected)):
             raise RuntimeError("repository_required_source_missing")
         sources: list[dict[str, Any]] = []
         exception_inventory: list[dict[str, Any]] = []
         total_chars = 0
-        max_total_chars = 240000
+        max_total_chars = 260000
         for path in selected:
             record = await self.request(
                 "GET", f"/repos/{self.repository}/contents/{path}?ref={source_commit}"
