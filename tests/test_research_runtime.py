@@ -172,6 +172,8 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return 200, json.dumps({"items": []})
             if "s.jina.ai" in url:
                 return 200, "[Cloudflare pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)"
+            if "r.jina.ai" in url:
+                return 200, "# Cloudflare Workers AI pricing\\nRetrieved official page text."
             return 404, "not found"
 
         result = await execute_research(
@@ -181,6 +183,9 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["available"])
         self.assertTrue(any('Searching the web for "Cloudflare Workers AI pricing"' in item[1] for item in events))
         self.assertTrue(any("Cloudflare pricing" in item[1] and "https://developers.cloudflare.com/" in item[1] for item in events))
+        self.assertTrue(any("Reading Cloudflare pricing" in item[1] for item in events))
+        self.assertTrue(any("Read Cloudflare pricing" in item[1] for item in events))
+        self.assertIn("Retrieved official page text", result["content"])
 
     async def test_reader_uses_jina_and_returns_page_source(self):
         async def fake_fetch(url, headers):
