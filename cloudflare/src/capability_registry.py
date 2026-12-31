@@ -66,6 +66,9 @@ def apply_execution_evidence(
     research_provenance: dict[str, Any] | None = None,
     repository_attempted: bool | None = None,
     repository_read_succeeded: bool | None = None,
+    media_capability_id: str | None = None,
+    media_attempted: bool | None = None,
+    media_generation_succeeded: bool | None = None,
 ) -> dict[str, Any]:
     """Return a copy enriched only with explicit server-observed execution facts."""
     import copy
@@ -124,6 +127,16 @@ def apply_execution_evidence(
                 else "attempted" if repository_attempted else "not_attempted"
             )
             repository["verified"] = bool(repository_read_succeeded)
+
+    if media_capability_id in {"media.image_generation", "media.video_generation"} and media_attempted is not None:
+        evidence["media_generation_succeeded"] = bool(media_generation_succeeded)
+        media = capabilities.get(media_capability_id)
+        if media is not None:
+            media["execution"] = (
+                "succeeded" if media_generation_succeeded
+                else "attempted" if media_attempted else "not_attempted"
+            )
+            media["verified"] = bool(media_generation_succeeded)
 
     return result
 

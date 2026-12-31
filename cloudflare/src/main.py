@@ -1047,6 +1047,14 @@ async def generate_image(
         raise HTTPException(status_code=422, detail="Describe the image you want to create")
     database = D1Database(env.AETHER_DB)
     pollinations_key = getattr(env, "POLLINATIONS_API_KEY", None)
+
+    def image_capability_evidence(succeeded: bool):
+        return apply_execution_evidence(
+            build_capability_registry(env),
+            media_capability_id="media.image_generation",
+            media_attempted=True,
+            media_generation_succeeded=succeeded,
+        )
     try:
         cloudflare_image_budget = await _reserve_media_budget(database, "image", 15)
         ai_binding = getattr(env, "AI", None)
@@ -1063,12 +1071,14 @@ async def generate_image(
                     else:
                         image_data_url = "data:image/jpeg;charset=utf-8;base64," + image_value
                     return {"ok": True, "provider": "cloudflare-workers-ai",
-                            "image_data_url": image_data_url, "download_name": "aether-image.jpg"}
+                            "image_data_url": image_data_url, "download_name": "aether-image.jpg",
+                            "capability_registry": image_capability_evidence(True)}
                 if isinstance(image_value, (bytes, bytearray, memoryview)):
                     encoded = base64.b64encode(bytes(image_value)).decode("ascii")
                     return {"ok": True, "provider": "cloudflare-workers-ai",
                             "image_data_url": "data:image/jpeg;charset=utf-8;base64," + encoded,
-                            "download_name": "aether-image.png"}
+                            "download_name": "aether-image.png",
+                            "capability_registry": image_capability_evidence(True)}
             except Exception:
                 emit_provider_diagnostic("cloudflare", "inference", "runtime_error")
         # Prefer the owner-authorized Pollinations key when configured. The
@@ -1089,7 +1099,8 @@ async def generate_image(
         image_url = "https://image.pollinations.ai/prompt/" + quote(prompt, safe="") + "?width=1024&height=1024&model=flux&nologo=true"
         return {"ok": True, "provider": "pollinations-keyless-fallback",
                 "image_url": image_url, "download_name": "aether-image.png",
-                "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Pollinations fallback; availability and rate limits are not guaranteed."}
+                "notice": ("Cloudflare image request budget is used or unavailable; " if not cloudflare_image_budget else "") + "Pollinations fallback; availability and rate limits are not guaranteed.",
+                "capability_registry": image_capability_evidence(False)}
     except HTTPException:
         raise
     except Exception:
@@ -1103,6 +1114,15 @@ async def generate_video(
 ):
     await _verified_owner(cf_access_jwt_assertion)
     database = D1Database(env.AETHER_DB)
+
+    def video_capability_evidence(succeeded: bool):
+        return apply_execution_evidence(
+            build_capability_registry(env),
+            media_capability_id="media.video_generation",
+            media_attempted=True,
+            media_generation_succeeded=succeeded,
+        )
+
     try:
         if not await _reserve_media_budget(database, "video", 1):
             raise HTTPException(status_code=429, detail="The experimental free video allowance for today is used.")
@@ -1126,10 +1146,13 @@ async def generate_video(
             if raw:
                 return Response(content=raw, media_type=content_type if content_type.startswith("video/") else "video/mp4",
                                 headers={"Content-Disposition": 'inline; filename="aether-video.mp4"',
-                                         "Cache-Control": "no-store"})
+                                         "Cache-Control": "no-store",
+                                         "X-AETHER-Media-Execution": "succeeded",
+                                         "X-AETHER-Media-Verified": "true"})
         return {"ok": False, "storyboard_available": True,
                 "reason": "The free community video endpoint is busy, unavailable or requires authentication.",
-                "notice": "No paid provider was contacted. A four-frame storyboard is available instead."}
+                "notice": "No paid provider was contacted. A four-frame storyboard is available instead.",
+                "capability_registry": video_capability_evidence(False)}
     except HTTPException:
         raise
     except Exception:

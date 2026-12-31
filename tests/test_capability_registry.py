@@ -143,6 +143,36 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertEqual(research["execution"], "not_attempted")
         self.assertFalse(research["verified"])
 
+    def test_media_generation_requires_observed_provider_success(self):
+        initial = build_capability_registry({})
+        failed = apply_execution_evidence(
+            initial,
+            media_capability_id="media.image_generation",
+            media_attempted=True,
+            media_generation_succeeded=False,
+        )
+        image = next(
+            item for item in failed["capabilities"]
+            if item["id"] == "media.image_generation"
+        )
+        self.assertEqual(image["execution"], "attempted")
+        self.assertFalse(image["verified"])
+        self.assertFalse(failed["execution_evidence"]["media_generation_succeeded"])
+
+        succeeded = apply_execution_evidence(
+            initial,
+            media_capability_id="media.video_generation",
+            media_attempted=True,
+            media_generation_succeeded=True,
+        )
+        video = next(
+            item for item in succeeded["capabilities"]
+            if item["id"] == "media.video_generation"
+        )
+        self.assertEqual(video["execution"], "succeeded")
+        self.assertTrue(video["verified"])
+        self.assertFalse(initial["capabilities"][5]["verified"])
+
     def test_client_voice_is_not_reported_as_server_tool(self):
         voice = next(
             item for item in build_capability_registry({})["capabilities"]
