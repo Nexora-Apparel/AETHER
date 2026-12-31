@@ -282,8 +282,32 @@ def build_capability_registry(
         _entry(
             "voice.web_speech", "Web Speech API voice mode", "client",
             implemented=True, configured=None, enabled=True, callable=False,
-            detail="Browser/device feature, not a server-side callable tool; actual browser support and microphone permission are unknown to this Worker.",
+            detail="Browser/device speech input uses SpeechRecognition; spoken output prefers the server TTS endpoint and falls back to browser speechSynthesis. Browser support and microphone permission are unknown to this Worker.",
             client_capability=True,
+            speech_input="browser SpeechRecognition API",
+            speech_output="server TTS with browser speechSynthesis fallback",
+        ),
+        _entry(
+            "offline.app_shell", "Offline app shell", "client",
+            implemented=True, configured=None, enabled=True, callable=False,
+            detail="Service worker caches the app shell and static assets with network-first/cache-fallback behavior; API endpoints are never cached.",
+            client_capability=True,
+            cache_policy="network_first",
+        ),
+        _entry(
+            "offline.chat_history", "Offline chat history", "client",
+            implemented=True, configured=None, enabled=True, callable=False,
+            detail="IndexedDB stores conversation titles and message copies after authenticated reads; offline copies are read-only until reconnection.",
+            client_capability=True,
+            storage="IndexedDB",
+        ),
+        _entry(
+            "offline.media_cache", "User-saved offline media", "client",
+            implemented=True, configured=None, enabled=True, callable=False,
+            detail="Users can explicitly save cloud files into device IndexedDB for offline opening; browser storage may be cleared or evicted and is not a guaranteed backup.",
+            client_capability=True,
+            storage="IndexedDB",
+            user_initiated=True,
         ),
         _entry(
             "plugins.external_adapters", "External plugin adapters", "server",
