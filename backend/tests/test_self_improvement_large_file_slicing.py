@@ -5,6 +5,8 @@ from cloudflare.src.self_improvement import (
     SELF_IMPROVEMENT_OPENROUTER_MODELS,
     SELF_IMPROVEMENT_POLLINATIONS_MODEL,
     apply_targeted_window_patches,
+    build_broad_exception_inventory,
+    github_blob_sha,
     build_targeted_line_windows,
 )
 
@@ -106,6 +108,43 @@ class AutomaticLargeFileWindowTests(unittest.TestCase):
         windows = build_targeted_line_windows(source, "Fix broad exception handling")
         self.assertEqual(len(windows), 1)
         self.assertIn("except Exception:", windows[0]["content"])
+
+
+    def test_github_blob_sha_matches_git_blob_object_format(self):
+        content = b"print('verified')\n"
+        self.assertEqual(github_blob_sha(content), "d86c53403aa050b49a6f2726c0e658fc4d770050")
+
+    def test_exception_inventory_uses_ast_line_numbers_and_enclosing_functions(self):
+        source = (
+            "def first():\n"
+            "    try:\n"
+            "        run()\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "\n"
+            "async def second():\n"
+            "    try:\n"
+            "        await run()\n"
+            "    except (ValueError, BaseException):\n"
+            "        pass\n"
+            "\n"
+            "try:\n"
+            "    run()\n"
+            "except:\n"
+            "    pass\n"
+        )
+        findings = build_broad_exception_inventory("sample.py", source)
+        self.assertEqual([item["line"] for item in findings], [4, 10, 15])
+        self.assertEqual([item["function"] for item in findings], ["first", "second", None])
+        self.assertEqual(
+            [item["handler"] for item in findings],
+            ["Exception", "(ValueError, BaseException)", "bare"],
+        )
+        self.assertIn("4:     except Exception:", findings[0]["excerpt"])
+
+    def test_exception_inventory_rejects_syntax_invalid_source(self):
+        with self.assertRaisesRegex(ValueError, "repository_source_python_syntax_invalid"):
+            build_broad_exception_inventory("broken.py", "def broken(:\n    pass\n")
 
 
 
