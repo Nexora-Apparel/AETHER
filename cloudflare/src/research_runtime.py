@@ -196,6 +196,53 @@ _HTML_TAG = re.compile(r"<[^>]+>")
 _HTML_HREF = re.compile(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.I | re.S)
 
 
+def parse_bing_rss_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
+    """Parse Bing's RSS search endpoint without depending on HTML page markup."""
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    output: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in re.findall(r"<item\b[^>]*>(.*?)</item>", raw, re.I | re.S):
+        title_match = re.search(r"<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>", item, re.I | re.S)
+        link_match = re.search(r"<link>(.*?)</link>", item, re.I | re.S)
+        if not title_match or not link_match:
+            continue
+        title = html.unescape((title_match.group(1) or title_match.group(2) or "").strip())
+        link = html.unescape(link_match.group(1).strip())
+        try:
+            url = validate_public_http_url(link)
+        except ValueError:
+            continue
+        if title and url not in seen:
+            seen.add(url)
+            output.append({"title": re.sub(r"\s+", " ", title)[:240], "url": url})
+            if len(output) >= limit:
+                break
+    return output
+
+
+def _search_response_diagnostic(provider: str, status: int, body: str, count: int) -> str:
+    """Expose bounded provider health facts, never raw external response content."""
+    lowered = (body or "").casefold()
+    if any(marker in lowered for marker in ("captcha", "unusual traffic", "verify you are human", "automated queries")):
+        outcome = "challenge page"
+    elif status in (401, 403):
+        outcome = "blocked or authentication required"
+    elif status == 429:
+        outcome = "rate limited"
+    elif status >= 500:
+        outcome = "upstream server error"
+    elif status < 200 or status >= 300:
+        outcome = "HTTP error"
+    elif not body.strip():
+        outcome = "empty response"
+    elif count:
+        outcome = f"{count} candidate(s)"
+    else:
+        outcome = "response parsed but no result links matched"
+    return f"Search provider {provider}: HTTP {status}, {len(body or '')} response characters, {outcome}."
+
+
 def parse_html_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
     """Extract public result links from HTML search pages, excluding engine navigation."""
     if not isinstance(raw, str) or not raw.strip():
@@ -521,38 +568,72 @@ async def execute_research(
             jina_url = "https://s.jina.ai/" + quote(query, safe="")
             try:
                 status, body = await _safe_get(fetch_fn, jina_url, {"Accept": "text/plain", "X-Return-Format": "markdown"})
-                if 200 <= status < 300 and body.strip():
-                    results.extend(parse_jina_search_results(body, limit=8))
-                else:
-                    notes.append(f"Jina Search unavailable (HTTP {status}).")
-            except Exception:
-                notes.append("Jina Search request failed.")
+                found = parse_jina_search_results(body, limit=8) if 200 <= status < 300 else []
+                results.extend(found)
+                diagnostic = _search_response_diagnostic("jina", status, body, len(found))
+                notes.append(diagnostic)
+                await _emit_research_progress(progress, diagnostic)
+            except Exception as exc:
+                notes.append("Search provider jina: request failed (" + type(exc).__name__ + ").")
+                await _emit_research_progress(progress, notes[-1])
 
             # Independent HTML search endpoints provide another route when
             # Jina Search is unavailable or returns an empty result set.
             html_searches = (
-                ("duckduckgo_html", "https://html.duckduckgo.com/html/?q=" + quote(query, safe="")),
-                ("bing_html", "https://www.bing.com/search?q=" + quote(query, safe="") + "&count=10"),
-                ("google_html", "https://www.google.com/search?q=" + quote(query, safe="") + "&num=10"),
+                ("duckduckgo_lite", "https://lite.duckduckgo.com/lite/?q=" + quote(query, safe=""), "html"),
+                ("duckduckgo_html", "https://html.duckduckgo.com/html/?q=" + quote(query, safe=""), "html"),
+                ("bing_rss", "https://www.bing.com/search?format=rss&q=" + quote(query, safe="") + "&count=10", "rss"),
+                ("bing_html", "https://www.bing.com/search?q=" + quote(query, safe="") + "&count=10", "html"),
+                ("yahoo_html", "https://search.yahoo.com/search?p=" + quote(query, safe=""), "html"),
+                ("google_html", "https://www.google.com/search?q=" + quote(query, safe="") + "&num=10", "html"),
             )
-            for provider_name, search_url in html_searches:
+            for provider_name, search_url, response_kind in html_searches:
                 providers_attempted.append(provider_name)
                 try:
                     status, body = await _safe_get(
                         fetch_fn, search_url,
-                        {"Accept": "text/html", "User-Agent": "Mozilla/5.0 (compatible; AETHERResearch/1.0)"},
+                        {"Accept": "application/rss+xml, application/xml, text/html;q=0.9, */*;q=0.8", "User-Agent": "Mozilla/5.0 (compatible; AETHERResearch/1.0)"},
                     )
+                    found = []
                     if 200 <= status < 300 and body.strip():
-                        found = parse_html_search_results(body, limit=8)
-                        results.extend(found)
-                        await _emit_research_progress(
-                            progress,
-                            f"Search fallback {provider_name}: {len(found)} candidate(s).",
+                        found = (
+                            parse_bing_rss_results(body, limit=8)
+                            if response_kind == "rss"
+                            else parse_html_search_results(body, limit=8)
                         )
-                    else:
-                        notes.append(f"{provider_name} search unavailable (HTTP {status}).")
-                except Exception:
-                    notes.append(f"{provider_name} search request failed.")
+                        results.extend(found)
+                    diagnostic = _search_response_diagnostic(provider_name, status, body, len(found))
+                    notes.append(diagnostic)
+                    await _emit_research_progress(progress, diagnostic)
+                except Exception as exc:
+                    diagnostic = "Search provider " + provider_name + ": request failed (" + type(exc).__name__ + ")."
+                    notes.append(diagnostic)
+                    await _emit_research_progress(progress, diagnostic)
+
+        # Cloudflare publishes a machine-readable documentation directory.
+        # Use it as a deterministic, official-domain fallback for Cloudflare
+        # questions when general-purpose search engines return no candidates.
+        if "cloudflare" in query.casefold():
+            docs_index_url = (
+                "https://developers.cloudflare.com/workers-ai/llms.txt"
+                if "workers ai" in query.casefold()
+                else "https://developers.cloudflare.com/llms.txt"
+            )
+            providers_attempted.append("cloudflare_docs_index")
+            try:
+                status, body = await _safe_get(
+                    fetch_fn, docs_index_url,
+                    {"Accept": "text/plain", "User-Agent": "AETHER/1.0 (public documentation index)"},
+                )
+                found = parse_jina_search_results(body, limit=16) if 200 <= status < 300 else []
+                results.extend(found)
+                diagnostic = _search_response_diagnostic("cloudflare_docs_index", status, body, len(found))
+                notes.append(diagnostic)
+                await _emit_research_progress(progress, diagnostic)
+            except Exception as exc:
+                diagnostic = "Search provider cloudflare_docs_index: request failed (" + type(exc).__name__ + ")."
+                notes.append(diagnostic)
+                await _emit_research_progress(progress, diagnostic)
 
         # Never expose off-topic hits (for example, an unrelated Wikipedia
         # disambiguation page) as evidence for the user's question.
