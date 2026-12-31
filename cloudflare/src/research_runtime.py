@@ -397,6 +397,7 @@ async def execute_research(
     brave_key: str | None = None,
     tavily_key: str | None = None,
     exa_key: str | None = None,
+    browser=None,
     progress=None,
 ) -> dict:
     """Run a bounded provider-first search chain, then keyless public sources."""
@@ -421,6 +422,34 @@ async def execute_research(
         results: list[dict[str, str]] = []
         notes: list[str] = []
         providers_attempted: list[str] = []
+
+        # Primary public-web route: real Chromium through Cloudflare Browser Run.
+        # This uses the Worker browser binding; no Google API key or separate
+        # browser host is required. Google may still apply bot/consent controls.
+        if browser is not None:
+            providers_attempted.append("google_browser")
+            google_url = "https://www.google.com/search?q=" + quote(query, safe="") + "&num=10"
+            await _emit_research_progress(progress, '🌐 Opening Google Search in Cloudflare Chrome for "' + query + '"')
+            try:
+                browser_response = await browser.quickAction(
+                    "content",
+                    {"url": google_url, "gotoOptions": {"waitUntil": "networkidle2"}},
+                )
+                browser_status = int(browser_response.status)
+                browser_html = await browser_response.text()
+                google_hits = parse_html_search_results(browser_html, limit=10) if 200 <= browser_status < 300 else []
+                results.extend(google_hits)
+                await _emit_research_progress(
+                    progress,
+                    f"Google via Cloudflare Chrome returned HTTP {browser_status} and {len(google_hits)} candidate(s).",
+                )
+                if browser_status < 200 or browser_status >= 300:
+                    notes.append(f"Google browser search returned HTTP {browser_status}.")
+                elif not google_hits:
+                    notes.append("Google browser session loaded but exposed no parseable organic result links (possible consent or bot challenge).")
+            except Exception as exc:
+                await _emit_research_progress(progress, "Google browser search failed; continuing with alternate providers.")
+                notes.append("Google browser search failed: " + str(exc)[:240])
 
         # Optional providers are attempted in the requested order. A provider
         # is accepted only when it returns validated, public source URLs.
@@ -590,9 +619,37 @@ async def execute_research(
                     )
                     await _emit_research_progress(progress, "🌐 Read " + item["title"] + " — " + item["url"])
                 else:
-                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + "); trying the next relevant source.")
+                    notes.append("Page read unavailable for " + item["url"] + " (HTTP " + str(read_status) + "); trying browser rendering.")
+                    if browser is not None:
+                        try:
+                            rendered = await browser.quickAction("markdown", {"url": item["url"]})
+                            rendered_status = int(rendered.status)
+                            rendered_body = await rendered.text()
+                            if 200 <= rendered_status < 300 and rendered_body.strip():
+                                successful_reads += 1
+                                notes.append(
+                                    "Retrieved rendered page content (untrusted) — " + item["title"] + ": "
+                                    + rendered_body[:3500].strip()
+                                )
+                                await _emit_research_progress(progress, "🌐 Browser-rendered " + item["title"] + " — " + item["url"])
+                        except Exception:
+                            notes.append("Browser rendering also failed for " + item["url"] + ".")
             except Exception:
-                notes.append("Page read failed for " + item["url"] + "; trying the next relevant source.")
+                notes.append("Page read failed for " + item["url"] + "; trying browser rendering.")
+                if browser is not None:
+                    try:
+                        rendered = await browser.quickAction("markdown", {"url": item["url"]})
+                        rendered_status = int(rendered.status)
+                        rendered_body = await rendered.text()
+                        if 200 <= rendered_status < 300 and rendered_body.strip():
+                            successful_reads += 1
+                            notes.append(
+                                "Retrieved rendered page content (untrusted) — " + item["title"] + ": "
+                                + rendered_body[:3500].strip()
+                            )
+                            await _emit_research_progress(progress, "🌐 Browser-rendered " + item["title"] + " — " + item["url"])
+                    except Exception:
+                        notes.append("Browser rendering also failed for " + item["url"] + ".")
         if unique and successful_reads == 0:
             notes.append("Search links were found, but none of the candidate pages could be retrieved. No page-content facts have been verified.");
         await _emit_research_progress(progress, f"Research page retrieval completed: {successful_reads} page(s) read from {len(unique)} relevant candidate(s).");
