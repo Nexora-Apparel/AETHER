@@ -19,6 +19,31 @@ from research_runtime import (
 
 class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
+    def test_search_candidate_links_are_not_misreported_as_verified_evidence(self):
+        provenance = research_provenance({
+            "available": True,
+            "kind": "search",
+            "content": "Sources:\\n- Cloudflare pricing — https://developers.cloudflare.com/workers-ai/platform/pricing/",
+            "sources": [{"title": "Cloudflare pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"}],
+            "evidence_read_count": 0,
+        })
+        self.assertFalse(provenance["usable_evidence"])
+        self.assertFalse(provenance["page_read_succeeded"])
+        self.assertEqual(provenance["source_count"], 1)
+        self.assertEqual(provenance["verified_source_count"], 0)
+
+    def test_successfully_read_search_page_counts_as_verified_evidence(self):
+        provenance = research_provenance({
+            "available": True,
+            "kind": "search",
+            "content": "Retrieved page content: current pricing details.",
+            "sources": [{"title": "Cloudflare pricing", "url": "https://developers.cloudflare.com/workers-ai/platform/pricing/"}],
+            "evidence_read_count": 1,
+        })
+        self.assertTrue(provenance["usable_evidence"])
+        self.assertTrue(provenance["page_read_succeeded"])
+        self.assertEqual(provenance["verified_source_count"], 1)
+
     def test_live_research_auto_enables_for_external_fact_questions(self):
         self.assertTrue(should_auto_research("What are the latest Cloudflare D1 limits?"))
         self.assertTrue(should_auto_research("PostgreSQL vs SQLite differences"))
