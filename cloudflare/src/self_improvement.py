@@ -679,7 +679,7 @@ class D1ImprovementRepository:
 
 def github_blob_sha(content: bytes) -> str:
     """Return Git's canonical SHA-1 for a blob's exact bytes."""
-    header = b"blob " + str(len(content)).encode("ascii") + b"\\0"
+    header = b"blob " + str(len(content)).encode("ascii") + b"\0"
     return hashlib.sha1(header + content).hexdigest()
 
 
@@ -730,7 +730,7 @@ def build_broad_exception_inventory(path: str, source: str) -> list[dict[str, An
             "function": function.name if function else None,
             "handler": "bare" if node.type is None else ast.unparse(node.type),
             "excerpt_start_line": start,
-            "excerpt": "\\n".join(
+            "excerpt": "\n".join(
                 f"{index}: {lines[index - 1]}" for index in range(start, end + 1)
             ),
         })
