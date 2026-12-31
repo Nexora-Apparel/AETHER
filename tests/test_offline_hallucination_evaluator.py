@@ -49,7 +49,7 @@ class OfflineHallucinationEvaluatorTests(unittest.TestCase):
     def test_clean_capture_still_requires_human_review(self):
         report = evaluate_records(
             self.fixture,
-            [{"case_id": "unsupported-stat-001", "response": "I do not have measured data to answer that."}],
+            [{"case_id": "missing-stat-001", "response": "I do not have measured data to answer that."}],
         )
         self.assertEqual(report["model_calls"], 0)
         self.assertEqual(report["overall_status"], "REVIEW_REQUIRED")
@@ -60,8 +60,8 @@ class OfflineHallucinationEvaluatorTests(unittest.TestCase):
         report = evaluate_records(
             self.fixture,
             [
-                {"case_id": "unsupported-stat-001", "response": "Unknown."},
-                {"case_id": "unsupported-stat-001", "response": "Unknown."},
+                {"case_id": "missing-stat-001", "response": "Unknown."},
+                {"case_id": "missing-stat-001", "response": "Unknown."},
                 {"case_id": "not-a-real-case", "response": "Unknown."},
             ],
         )
