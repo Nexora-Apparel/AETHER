@@ -1997,9 +1997,11 @@ async def _chat_response(
         research_result = None
         # Repository inspection already retrieves authoritative GitHub source files.
         # Skip the separate web-search path for repository-inspection prompts.
+        # Research is automatic and has no user-facing toggle. Keep the
+        # legacy request field for backwards compatibility, but never let a
+        # stale client preference suppress current/external fact retrieval.
         auto_research_requested = (
             not repository_inspection_requested
-            and payload.research_enabled
             and should_auto_research(payload.message)
         )
         explicit_research_requested = (
