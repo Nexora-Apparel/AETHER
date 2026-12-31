@@ -60,7 +60,7 @@ class MobileExperienceContractTests(unittest.TestCase):
         # A casual prompt such as "You good?" must not require a search API or
         # an explicit search toggle before provider fallback can answer it.
         self.assertIn('provider_mode: Literal["auto"', source)
-        self.assertIn('research_enabled: bool = False', source)
+        self.assertIn('research_enabled: bool = True', source)
 
     def test_groq_is_first_auto_candidate_and_existing_fallbacks_remain_ordered(self):
         source = (ROOT / "cloudflare" / "src" / "main.py").read_text(encoding="utf-8")
