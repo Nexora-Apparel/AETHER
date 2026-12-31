@@ -277,7 +277,7 @@ class ResearchChatContractTests(unittest.TestCase):
         self.assertIn("research_enabled: bool = True", main)
         self.assertIn("execute_research(", main)
         self.assertIn("research_enabled: searchEnabled", client)
-        self.assertIn("Live research enabled", client)
+        self.assertIn("Live web research is ON by default", client)
         self.assertIn("api.duckduckgo.com", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
         self.assertIn("https://r.jina.ai/", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
         self.assertIn("should_explicit_research(payload.message)", main)
