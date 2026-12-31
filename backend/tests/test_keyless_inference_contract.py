@@ -125,8 +125,11 @@ class KeylessInferenceContractTests(unittest.TestCase):
     def test_repository_inspection_does_not_launch_redundant_research(self):
         source = (ROOT / "cloudflare/src/main.py").read_text()
         self.assertIn("not repository_inspection_requested", source)
-        self.assertIn('str(item.get("content", ""))[:5000]', source)
-        self.assertIn('}, ensure_ascii=False)[:24000]', source)
+        self.assertIn('"TRUSTED SERVER-VERIFIED REPOSITORY EVIDENCE', source)
+        self.assertIn('"exception_inventory": inspection.get("exception_inventory")', source)
+        self.assertIn('"blob_sha"', source)
+        self.assertNotIn('str(item.get("content", ""))[:5000]', source)
+        self.assertNotIn('}, ensure_ascii=False)[:24000]', source)
 
     def test_android_scroll_is_not_globally_cancelled(self):
         script = (ROOT / "cloudflare/public/static/app.js").read_text()
