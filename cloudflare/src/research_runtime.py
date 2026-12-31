@@ -124,6 +124,61 @@ async def _safe_get(fetch_fn, url: str, headers: dict[str, str]) -> tuple[int, s
     return await fetch_fn(url, headers)
 
 
+_MARKDOWN_HTTP_LINK = re.compile(r"\\[([^\\]\\n]{1,300})\\]\\((https?://[^)\\s]+)(?:\\s+\\"[^\\"]*\\")?\\)", re.I)
+_RAW_HTTP_URL = re.compile(r"https?://[^\\s<>\\])]+", re.I)
+
+
+def sanitize_research_citations(answer: str, research_result: dict | None) -> str:
+    """Keep only HTTP(S) citations returned as structured sources by this research run.
+
+    This validates citation provenance, not whether a cited page supports a claim.
+    """
+    text = str(answer or "")
+    if not isinstance(research_result, dict):
+        return text
+    allowed = set()
+    sources = research_result.get("sources")
+    if isinstance(sources, list):
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get("url"), str):
+                continue
+            try:
+                allowed.add(validate_public_http_url(source["url"]))
+            except ValueError:
+                continue
+
+    removed = 0
+
+    def replace_markdown(match):
+        nonlocal removed
+        label, raw_url = match.group(1), match.group(2).rstrip(".,;!?")
+        try:
+            normalized = validate_public_http_url(raw_url)
+        except ValueError:
+            normalized = ""
+        if normalized and normalized in allowed:
+            return match.group(0)
+        removed += 1
+        return label + " (unverified link removed)"
+
+    text = _MARKDOWN_HTTP_LINK.sub(replace_markdown, text)
+
+    def replace_raw(match):
+        nonlocal removed
+        raw_url = match.group(0).rstrip(".,;!?")
+        try:
+            normalized = validate_public_http_url(raw_url)
+        except ValueError:
+            normalized = ""
+        if normalized and normalized in allowed:
+            return match.group(0)
+        removed += 1
+        return "[unverified link removed]"
+
+    text = _RAW_HTTP_URL.sub(replace_raw, text)
+    return text
+
+
 async def execute_research(message: str, force: bool = False, fetcher=None, *, brave_key: str | None = None, tavily_key: str | None = None, exa_key: str | None = None) -> dict:
     request = parse_research_request(message, force=force)
     if request is None:
