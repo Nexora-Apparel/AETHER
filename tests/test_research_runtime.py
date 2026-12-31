@@ -280,6 +280,29 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Page content", result["content"])
         self.assertEqual(result["sources"][0]["url"], "https://example.com/guide")
 
+    async def test_bing_rss_parser_extracts_public_results(self):
+        from research_runtime import parse_bing_rss_results
+
+        raw = """<?xml version="1.0"?>
+        <rss><channel>
+          <item><title>Cloudflare Workers AI pricing</title>
+          <link>https://developers.cloudflare.com/workers-ai/platform/pricing/</link></item>
+          <item><title>Search settings</title><link>https://www.bing.com/preferences</link></item>
+        </channel></rss>"""
+        results = parse_bing_rss_results(raw)
+        self.assertEqual(len(results), 2)
+        self.assertEqual(
+            results[0]["url"],
+            "https://developers.cloudflare.com/workers-ai/platform/pricing/",
+        )
+
+    async def test_search_provider_diagnostics_identify_auth_and_challenge_responses(self):
+        from research_runtime import _search_response_diagnostic
+
+        self.assertIn("HTTP 401", _search_response_diagnostic("jina", 401, "Unauthorized", 0))
+        self.assertIn("challenge page", _search_response_diagnostic("bing", 200, "Please verify you are human", 0))
+        self.assertIn("rate limited", _search_response_diagnostic("ddg", 429, "Too many requests", 0))
+
     async def test_html_search_result_parser_extracts_redirected_public_links(self):
         from research_runtime import parse_html_search_results
 
