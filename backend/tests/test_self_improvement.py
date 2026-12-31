@@ -174,9 +174,9 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("will not be merged or deployed automatically", pr_call[2]["body"])
         self.assertFalse(any("merge" in path or "dispatch" in path for _, path, _ in calls))
 
-    async def test_chat_inspection_reads_only_bounded_first_party_source_files(self):
+    async def test_chat_inspection_reads_only_sha_verified_first_party_source_files(self):
         import base64
-        from cloudflare.src.self_improvement import GitHubWorkspace
+        from cloudflare.src.self_improvement import GitHubWorkspace, github_blob_sha
 
         calls = []
         async def transport(method, path, body):
@@ -189,11 +189,18 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                     {"type": "blob", "path": "cloudflare/src/self_improvement.py"},
                     {"type": "blob", "path": ".github/workflows/deploy.yml"},
                 ]}
+            if path.endswith("/git/ref/heads/main"):
+                return {"object": {"sha": "a" * 40}}
             if path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
-                source = "print('read-only inspection')\\n"
+                file_path = path.split("/contents/", 1)[1].split("?", 1)[0]
+                source = "def verified():\\n    try:\\n        run()\\n    except Exception:\\n        pass\\n"
+                raw = source.encode("utf-8")
                 return {
+                    "type": "file",
+                    "path": file_path,
                     "encoding": "base64",
-                    "content": base64.b64encode(source.encode()).decode(),
+                    "content": base64.b64encode(raw).decode(),
+                    "sha": github_blob_sha(raw),
                 }
             raise AssertionError(f"Unexpected GitHub request: {method} {path}")
 
@@ -202,12 +209,41 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["file_count"], 2)
         self.assertTrue(result["read_only"])
-        self.assertEqual(
-            [item["path"] for item in result["files"]],
-            ["cloudflare/src/main.py", "cloudflare/src/self_improvement.py"],
-        )
+        self.assertEqual(result["evidence_status"], "sha_verified_complete")
+        self.assertEqual(result["source_commit"], "a" * 40)
+        self.assertEqual(result["exception_handler_count"], 2)
+        self.assertTrue(all(item["blob_sha"] == github_blob_sha(
+            b"def verified():\\n    try:\\n        run()\\n    except Exception:\\n        pass\\n"
+        ) for item in result["files"]))
         self.assertTrue(all("deploy.yml" not in path for _, path in calls))
-        self.assertTrue(all("?ref=main" in path for _, path in calls if "/contents/" in path))
+        self.assertTrue(all("?ref=" + "a" * 40 in path for _, path in calls if "/contents/" in path))
+
+    async def test_chat_inspection_fails_closed_on_blob_sha_mismatch(self):
+        import base64
+        from cloudflare.src.self_improvement import GitHubWorkspace
+
+        async def transport(method, path, body):
+            if path == "/repos/Nexora-Apparel/AETHER":
+                return {"default_branch": "main"}
+            if path.endswith("/git/trees/main?recursive=1"):
+                return {"tree": [
+                    {"type": "blob", "path": "cloudflare/src/main.py"},
+                    {"type": "blob", "path": "cloudflare/src/self_improvement.py"},
+                ]}
+            if path.endswith("/git/ref/heads/main"):
+                return {"object": {"sha": "b" * 40}}
+            if "/contents/" in path:
+                file_path = path.split("/contents/", 1)[1].split("?", 1)[0]
+                raw = b"VALUE = 1\\n"
+                return {
+                    "type": "file", "path": file_path, "encoding": "base64",
+                    "content": base64.b64encode(raw).decode(), "sha": "0" * 40,
+                }
+            raise AssertionError(f"Unexpected GitHub request: {method} {path}")
+
+        workspace = GitHubWorkspace("test-token", transport=transport)
+        with self.assertRaisesRegex(RuntimeError, "repository_file_sha_mismatch"):
+            await workspace.inspect_repository_sources()
 
     async def test_workspace_rejects_protected_path_before_github_calls(self):
         from cloudflare.src.self_improvement import GitHubWorkspace
