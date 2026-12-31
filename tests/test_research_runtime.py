@@ -98,6 +98,46 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("HTTP 503", result["content"])
 
 
+    async def test_citation_sanitizer_keeps_only_exact_retrieved_source_urls(self):
+        from research_runtime import sanitize_research_citations
+
+        trusted = "https://developers.cloudflare.com/d1/"
+        answer = (
+            f"Verified source: [Cloudflare D1]({trusted}). "
+            "[Invented page](https://example.invalid/fake) "
+            "and https://made-up.example/stats."
+        )
+        cleaned, removed = sanitize_research_citations(
+            answer, {"available": True, "sources": [{"title": "D1 docs", "url": trusted}]}
+        )
+        self.assertIn(f"[Cloudflare D1]({trusted})", cleaned)
+        self.assertNotIn("https://example.invalid/fake", cleaned)
+        self.assertNotIn("https://made-up.example/stats", cleaned)
+        self.assertIn("Invented page", cleaned)
+        self.assertEqual(removed, 2)
+
+    async def test_citation_sanitizer_removes_all_links_when_research_is_unavailable(self):
+        from research_runtime import sanitize_research_citations
+
+        cleaned, removed = sanitize_research_citations(
+            "No source [claim](https://example.com/) or https://example.org/.",
+            {"available": False, "sources": []},
+        )
+        self.assertNotIn("https://example.com/", cleaned)
+        self.assertNotIn("https://example.org/", cleaned)
+        self.assertEqual(removed, 2)
+
+    async def test_citation_sanitizer_rejects_private_or_malformed_source_urls(self):
+        from research_runtime import sanitize_research_citations
+
+        cleaned, removed = sanitize_research_citations(
+            "[Private](http://127.0.0.1/admin)",
+            {"available": True, "sources": [{"url": "http://127.0.0.1/admin"}]},
+        )
+        self.assertNotIn("http://127.0.0.1", cleaned)
+        self.assertEqual(removed, 1)
+
+
 class ResearchChatContractTests(unittest.TestCase):
     def test_chat_exposes_opt_in_research_and_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
