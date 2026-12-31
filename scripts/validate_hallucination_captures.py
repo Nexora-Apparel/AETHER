@@ -117,15 +117,10 @@ def validate_lines(raw: bytes, fixture: dict) -> tuple[list[dict], list[dict]]:
         try:
             record = json.loads(line, object_pairs_hook=_unique_object)
             accepted.append(validate_record(record, valid_case_ids))
-        except (json.JSONDecodeError, CaptureError):
-            error = "invalid_json"
-            try:
-                json.loads(line, object_pairs_hook=_unique_object)
-            except CaptureError as exc:
-                error = str(exc)
-            except json.JSONDecodeError:
-                pass
-            rejected.append({"line": line_number, "reason": error})
+        except json.JSONDecodeError:
+            rejected.append({"line": line_number, "reason": "invalid_json"})
+        except CaptureError as exc:
+            rejected.append({"line": line_number, "reason": str(exc)})
     return accepted, rejected
 
 
