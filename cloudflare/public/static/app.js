@@ -6,7 +6,6 @@
   let conversations = [];
   let selectedTaskId = "";
   let activeModelDriver = "auto";
-  let searchEnabled = true;
   let deferredInstallPrompt = null;
   let puterModel = "claude-opus-5-5";
   let puterConsentGranted = false;
@@ -1336,7 +1335,7 @@
           } else {
             activeModelDriver = "cloudflare";
             $("#model-selector").value = "cloudflare";
-            const fallback = await chatStream({ message, conversation_id: selectedTaskId || null, research_enabled: searchEnabled }, pending);
+            const fallback = await chatStream({ message, conversation_id: selectedTaskId || null, research_enabled: true }, pending);
             selectedTaskId = fallback.conversation_id || selectedTaskId;
             answer = fallback.answer;
             await refreshHistory();
@@ -1345,7 +1344,7 @@
         }
       } else {
         const result = await chatStream({
-          message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver, research_enabled: searchEnabled
+          message, conversation_id: selectedTaskId || null, provider_mode: activeModelDriver, research_enabled: true
         }, pending);
         selectedTaskId = result.conversation_id || selectedTaskId;
         answer = result.answer;
@@ -2567,14 +2566,6 @@
     const files = Array.from(event.target.files || []);
     if (files.length) toast("File attachments aren’t available yet.");
     event.target.value = "";
-  });
-  $("#search-toggle").setAttribute("aria-pressed", String(searchEnabled));
-  $("#search-toggle").addEventListener("click", () => {
-    searchEnabled = !searchEnabled;
-    $("#search-toggle").setAttribute("aria-pressed", String(searchEnabled));
-    toast(searchEnabled
-      ? "Live web research is ON by default for current and external facts. AETHER skips ordinary chat and repository inspection."
-      : "Live research turned off.");
   });
   $("#voice-button").addEventListener("click", beginVoiceMode);
   $("#voice-menu").addEventListener("click", () => { endVoiceMode(); $("#open-drawer").click(); });
