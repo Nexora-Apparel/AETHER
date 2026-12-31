@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import unittest
+
+from cloudflare.src.capability_registry import build_capability_registry
+
+
+class CapabilityRegistryTests(unittest.TestCase):
+    def test_empty_environment_fails_closed_without_claiming_credentials(self):
+        result = build_capability_registry({})
+        providers = {item["id"]: item for item in result["providers"]}
+        capabilities = {item["id"]: item for item in result["capabilities"]}
+
+        self.assertFalse(providers["provider.cloudflare_workers_ai"]["configured"])
+        self.assertFalse(providers["provider.openrouter"]["configured"])
+        self.assertFalse(providers["provider.nvidia_nim"]["configured"])
+        self.assertTrue(providers["provider.kilo"]["callable"])
+        self.assertFalse(capabilities["repository.read"]["callable"])
+        self.assertFalse(capabilities["storage.private_r2"]["configured"])
+        self.assertFalse(capabilities["repository.self_improvement_pr"]["callable"])
+
+    def test_binding_presence_does_not_claim_verified_execution(self):
+        env = {
+            "AI": object(),
+            "OPENROUTER_API_KEY": "configured-secret-placeholder",
+            "NVIDIA_API_KEY": "configured-secret-placeholder",
+            "AETHER-Cloudflare-GitHub": "configured-secret-placeholder",
+            "AETHER_MEDIA": object(),
+        }
+        result = build_capability_registry(env)
+        providers = {item["id"]: item for item in result["providers"]}
+        capabilities = {item["id"]: item for item in result["capabilities"]}
+
+        self.assertTrue(providers["provider.cloudflare_workers_ai"]["configured"])
+        self.assertTrue(providers["provider.openrouter"]["configured"])
+        self.assertTrue(providers["provider.nvidia_nim"]["configured"])
+        self.assertTrue(capabilities["repository.read"]["callable"])
+        self.assertTrue(capabilities["storage.private_r2"]["callable"])
+        self.assertTrue(capabilities["repository.self_improvement_pr"]["callable"])
+        for item in [*providers.values(), *capabilities.values()]:
+            self.assertFalse(item["verified"])
+            self.assertEqual(item["execution"], "not_attempted")
+            self.assertNotIn("configured-secret-placeholder", repr(item))
+
+    def test_provider_mode_controls_enabled_and_callable_routing(self):
+        env = {"AI": object(), "OPENROUTER_API_KEY": "key", "NVIDIA_API_KEY": "key"}
+        cloudflare = {
+            item["id"]: item
+            for item in build_capability_registry(env, provider_mode="cloudflare")["providers"]
+        }
+        nvidia = {
+            item["id"]: item
+            for item in build_capability_registry(env, provider_mode="nvidia")["providers"]
+        }
+        self.assertTrue(cloudflare["provider.cloudflare_workers_ai"]["callable"])
+        self.assertFalse(cloudflare["provider.nvidia_nim"]["enabled"])
+        self.assertTrue(nvidia["provider.nvidia_nim"]["callable"])
+        self.assertFalse(nvidia["provider.cloudflare_workers_ai"]["enabled"])
+
+    def test_client_voice_is_not_reported_as_server_tool(self):
+        voice = next(
+            item for item in build_capability_registry({})["capabilities"]
+            if item["id"] == "voice.web_speech"
+        )
+        self.assertEqual(voice["surface"], "client")
+        self.assertFalse(voice["callable"])
+        self.assertIsNone(voice["configured"])
+        self.assertTrue(voice["client_capability"])
+
+    def test_external_plugin_marketplace_is_not_claimed_as_connected(self):
+        item = next(
+            item for item in build_capability_registry({})["capabilities"]
+            if item["id"] == "plugins.external_adapters"
+        )
+        self.assertFalse(item["implemented"])
+        self.assertFalse(item["enabled"])
+        self.assertFalse(item["callable"])
+
+
+if __name__ == "__main__":
+    unittest.main()

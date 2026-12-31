@@ -1,0 +1,212 @@
+"""Unified, fail-closed capability inventory for AETHER's Worker runtime.
+
+This module reports code/configuration/routing facts only. It never probes
+providers, reads credential values into output, or equates configuration with
+successful execution.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+try:
+    from .runtime_bindings import read_runtime_binding
+except ImportError:
+    from runtime_bindings import read_runtime_binding
+
+
+def _present(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return True
+
+
+def _binding(runtime_env: Any, name: str) -> Any:
+    try:
+        return read_runtime_binding(runtime_env, name)
+    except Exception:
+        # Capability reporting must fail closed and must not break chat.
+        return None
+
+
+def _entry(
+    capability_id: str,
+    name: str,
+    surface: str,
+    *,
+    implemented: bool,
+    configured: bool | None,
+    enabled: bool,
+    callable: bool,
+    detail: str,
+    **extra: Any,
+) -> dict[str, Any]:
+    return {
+        "id": capability_id,
+        "name": name,
+        "surface": surface,
+        "implemented": implemented,
+        "configured": configured,
+        "enabled": enabled,
+        "callable": callable,
+        "verified": False,
+        "execution": "not_attempted",
+        "detail": detail,
+        **extra,
+    }
+
+
+def build_capability_registry(
+    runtime_env: Any,
+    *,
+    provider_mode: str = "auto",
+) -> dict[str, Any]:
+    """Build a secret-safe snapshot from actual Worker bindings and code paths."""
+    mode = provider_mode if provider_mode in {
+        "auto", "cloudflare", "openrouter", "kilo", "nvidia"
+    } else "auto"
+
+    ai = _binding(runtime_env, "AI")
+    openrouter = _binding(runtime_env, "OPENROUTER_API_KEY")
+    nvidia = _binding(runtime_env, "NVIDIA_API_KEY")
+    pollinations = _binding(runtime_env, "POLLINATIONS_API_KEY")
+    github = (
+        _binding(runtime_env, "AETHER-Cloudflare-GitHub")
+        or _binding(runtime_env, "GITHUB_TOKEN")
+    )
+    media_bucket = _binding(runtime_env, "AETHER_MEDIA")
+
+    ai_configured = _present(ai)
+    openrouter_configured = _present(openrouter)
+    nvidia_configured = _present(nvidia)
+    pollinations_key_configured = _present(pollinations)
+    github_configured = _present(github)
+    media_configured = _present(media_bucket)
+
+    providers = [
+        _entry(
+            "provider.cloudflare_workers_ai", "Cloudflare Workers AI", "server",
+            implemented=True, configured=ai_configured,
+            enabled=mode in {"auto", "cloudflare"},
+            callable=ai_configured and mode in {"auto", "cloudflare"},
+            detail="Interactive chat and image generation use the AI binding; quota and provider availability are checked at execution.",
+        ),
+        _entry(
+            "provider.kilo", "Kilo Auto Free", "server",
+            implemented=True, configured=True,
+            enabled=mode in {"auto", "kilo"},
+            callable=mode in {"auto", "kilo"},
+            detail="Anonymous public chat fallback; availability and rate limits are external.",
+            authentication="keyless",
+        ),
+        _entry(
+            "provider.openrouter", "OpenRouter", "server",
+            implemented=True, configured=openrouter_configured,
+            enabled=mode in {"auto", "openrouter", "kilo"},
+            callable=openrouter_configured and mode in {"auto", "openrouter", "kilo"},
+            detail="Interactive-only free-model route with a D1 daily request ledger; quota can prevent execution.",
+            daily_cap=48,
+        ),
+        _entry(
+            "provider.nvidia_nim", "NVIDIA NIM", "server",
+            implemented=True, configured=nvidia_configured,
+            enabled=mode == "nvidia",
+            callable=nvidia_configured and mode == "nvidia",
+            detail="Provider-pinned route; configured credentials do not guarantee provider acceptance.",
+        ),
+        _entry(
+            "provider.pollinations_text", "Pollinations text", "server",
+            implemented=True, configured=True,
+            enabled=mode in {"auto", "openrouter", "kilo"},
+            callable=mode in {"auto", "openrouter", "kilo"},
+            detail="Keyless fallback is implemented; an optional server-side API credential may also be configured.",
+            credential_configured=pollinations_key_configured,
+        ),
+    ]
+
+    registry = [
+        _entry(
+            "research.public_web", "Bounded public-web research", "server",
+            implemented=True, configured=True, enabled=True, callable=True,
+            detail="Server-side limited search and supplied-public-page reading; not general browser automation or comprehensive search.",
+            optional_search_credentials={
+                "brave": _present(_binding(runtime_env, "BRAVE_SEARCH_API_KEY")),
+                "tavily": _present(_binding(runtime_env, "TAVILY_API_KEY")),
+                "exa": _present(_binding(runtime_env, "EXA_API_KEY")),
+            },
+        ),
+        _entry(
+            "repository.read", "GitHub repository inspection", "server",
+            implemented=True, configured=github_configured,
+            enabled=github_configured, callable=github_configured,
+            detail="Read-only repository inspection path; repository scope and GitHub permissions are checked only by an actual request.",
+        ),
+        _entry(
+            "repository.self_improvement_pr", "Guarded self-improvement PR", "server",
+            implemented=True,
+            configured=github_configured and (ai_configured or openrouter_configured),
+            enabled=github_configured and (ai_configured or openrouter_configured),
+            callable=github_configured and (ai_configured or openrouter_configured),
+            detail="Can propose an isolated PR when owner authentication and coding-provider requirements are met; merge and deploy remain separately approval-gated.",
+            merge_or_deploy_automatic=False,
+        ),
+        _entry(
+            "tool.calculator", "Calculator", "server",
+            implemented=True, configured=True, enabled=True, callable=True,
+            detail="Registered built-in arithmetic tool with schema validation and bounded expression evaluation.",
+        ),
+        _entry(
+            "storage.private_r2", "Private R2 file storage", "server",
+            implemented=True, configured=media_configured,
+            enabled=media_configured, callable=media_configured,
+            detail="Authenticated private object-storage routes; upload limits, quotas and connectivity still apply.",
+        ),
+        _entry(
+            "media.image_generation", "Image generation", "server",
+            implemented=True, configured=ai_configured or pollinations_key_configured,
+            enabled=True, callable=True,
+            detail="Authenticated endpoint uses Workers AI when available, then Pollinations; a keyless public fallback exists. Provider success is not pre-verified.",
+            keyless_fallback=True,
+        ),
+        _entry(
+            "media.video_generation", "Experimental video generation", "server",
+            implemented=True, configured=False, enabled=True, callable=True,
+            detail="Authenticated endpoint attempts a public Hugging Face inference route and returns storyboard availability on failure; no reliable generation guarantee.",
+            fallback="four-frame storyboard",
+        ),
+        _entry(
+            "voice.web_speech", "Web Speech API voice mode", "client",
+            implemented=True, configured=None, enabled=True, callable=False,
+            detail="Browser/device feature, not a server-side callable tool; actual browser support and microphone permission are unknown to this Worker.",
+            client_capability=True,
+        ),
+        _entry(
+            "plugins.external_adapters", "External plugin adapters", "server",
+            implemented=False, configured=False, enabled=False, callable=False,
+            detail="No general external marketplace/MCP adapter is connected to the chat execution runtime; the built-in calculator is registered separately.",
+        ),
+    ]
+
+    return {
+        "schema_version": 1,
+        "source": "worker_runtime_configuration_and_registered_code_paths",
+        "provider_mode": mode,
+        "semantics": {
+            "implemented": "A code path exists in this Worker or its declared client surface.",
+            "configured": "Required binding/credential is present; null means not knowable from the Worker.",
+            "enabled": "The current route/policy permits this path.",
+            "callable": "An integrated execution path can be invoked; success is not implied.",
+            "verified": "True only when successful execution evidence is attached for this request.",
+        },
+        "providers": providers,
+        "capabilities": registry,
+        "execution_evidence": {
+            "provider_selected": None,
+            "provider_request_succeeded": False,
+            "research_executed": False,
+            "repository_read_succeeded": False,
+            "storage_operation_succeeded": False,
+            "media_generation_succeeded": False,
+        },
+    }

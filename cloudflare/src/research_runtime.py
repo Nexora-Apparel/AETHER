@@ -14,12 +14,6 @@ from urllib.parse import quote, urlsplit
 _URL = re.compile(r"https?://\S+", re.I)
 _SEARCH = re.compile(r"^\s*(?:please\s+)?(?:search(?:\s+the\s+web|\s+online)?|web\s+search|research(?:\s+the\s+web)?|look\s+up|find\s+(?:information|sources)\s+online)\s+(?:for|about|on)?\s*(.+)$", re.I)
 _READ = re.compile(r"\b(?:read|open|summari[sz]e|review|extract)\b", re.I)
-_EXPLICIT_SEARCH = re.compile(
-    r"\b(?:please\s+)?(?:search(?:\s+the\s+web|\s+online)?|web\s+search|"
-    r"research(?:\s+the\s+web)?|look\s+up|find\s+(?:information|sources)\s+online)\b",
-    re.I,
-)
-
 
 
 _AUTO_RESEARCH = re.compile(
@@ -35,43 +29,6 @@ def should_auto_research(message: str) -> bool:
     """Detect questions whose answers depend on external or current facts."""
     text = str(message or "").strip()
     return bool(text and _AUTO_RESEARCH.search(text))
-
-
-def should_explicit_research(message: str) -> bool:
-    """Detect explicit search requests and requests to read a supplied public URL."""
-    text = str(message or "").strip()
-    if not text:
-        return False
-    return bool(
-        _EXPLICIT_SEARCH.search(text)
-        or (_URL.search(text) and _READ.search(text))
-    )
-
-
-def research_provenance(result: dict | None) -> dict:
-    """Summarize only server-observed research execution facts for model context."""
-    if not isinstance(result, dict):
-        return {
-            "pipeline_invoked": False,
-            "kind": "none",
-            "usable_evidence": False,
-            "source_count": 0,
-            "page_read_succeeded": False,
-        }
-    kind = result.get("kind") if result.get("kind") in {"search", "read"} else "none"
-    sources = result.get("sources")
-    source_count = sum(
-        1 for item in sources
-        if isinstance(item, dict) and isinstance(item.get("url"), str) and item["url"].startswith("https://")
-    ) if isinstance(sources, list) else 0
-    usable = result.get("available") is True and isinstance(result.get("content"), str) and bool(result["content"].strip())
-    return {
-        "pipeline_invoked": kind != "none",
-        "kind": kind,
-        "usable_evidence": usable,
-        "source_count": source_count,
-        "page_read_succeeded": kind == "read" and usable,
-    }
 
 
 
