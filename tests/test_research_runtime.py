@@ -25,6 +25,9 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(should_auto_research("Compare current Vercel pricing"))
         self.assertFalse(should_auto_research("You good?"))
         self.assertFalse(should_auto_research("Tell me a short bedtime story"))
+        self.assertTrue(should_auto_research("Who is the current president of France?"))
+        self.assertTrue(should_auto_research("Find a tutorial for Cloudflare Workers"))
+        self.assertFalse(should_auto_research("What is 12 * 8?"))
 
     def test_explicit_search_request_extracts_query(self):
         request = parse_research_request("Research the web for Cloudflare D1 free limits")
@@ -241,7 +244,7 @@ class ResearchChatContractTests(unittest.TestCase):
     def test_chat_exposes_opt_in_research_and_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
         client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text()
-        self.assertIn("research_enabled: bool = False", main)
+        self.assertIn("research_enabled: bool = True", main)
         self.assertIn("execute_research(payload.message", main)
         self.assertIn("research_enabled: searchEnabled", client)
         self.assertIn("Live research enabled", client)
