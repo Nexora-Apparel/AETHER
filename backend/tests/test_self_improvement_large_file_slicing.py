@@ -111,27 +111,27 @@ class AutomaticLargeFileWindowTests(unittest.TestCase):
 
 
     def test_github_blob_sha_matches_git_blob_object_format(self):
-        content = b"print('verified')\\n"
+        content = b"print('verified')\n"
         self.assertEqual(github_blob_sha(content), "d86c53403aa050b49a6f2726c0e658fc4d770050")
 
     def test_exception_inventory_uses_ast_line_numbers_and_enclosing_functions(self):
         source = (
-            "def first():\\n"
-            "    try:\\n"
-            "        run()\\n"
-            "    except Exception:\\n"
-            "        pass\\n"
-            "\\n"
-            "async def second():\\n"
-            "    try:\\n"
-            "        await run()\\n"
-            "    except (ValueError, BaseException):\\n"
-            "        pass\\n"
-            "\\n"
-            "try:\\n"
-            "    run()\\n"
-            "except:\\n"
-            "    pass\\n"
+            "def first():\n"
+            "    try:\n"
+            "        run()\n"
+            "    except Exception:\n"
+            "        pass\n"
+            "\n"
+            "async def second():\n"
+            "    try:\n"
+            "        await run()\n"
+            "    except (ValueError, BaseException):\n"
+            "        pass\n"
+            "\n"
+            "try:\n"
+            "    run()\n"
+            "except:\n"
+            "    pass\n"
         )
         findings = build_broad_exception_inventory("sample.py", source)
         self.assertEqual([item["line"] for item in findings], [4, 10, 15])
@@ -144,7 +144,7 @@ class AutomaticLargeFileWindowTests(unittest.TestCase):
 
     def test_exception_inventory_rejects_syntax_invalid_source(self):
         with self.assertRaisesRegex(ValueError, "repository_source_python_syntax_invalid"):
-            build_broad_exception_inventory("broken.py", "def broken(:\\n    pass\\n")
+            build_broad_exception_inventory("broken.py", "def broken(:\n    pass\n")
 
 
 
