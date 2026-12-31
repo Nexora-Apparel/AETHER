@@ -193,7 +193,7 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 return {"object": {"sha": "a" * 40}}
             if path.startswith("/repos/Nexora-Apparel/AETHER/contents/"):
                 file_path = path.split("/contents/", 1)[1].split("?", 1)[0]
-                source = "def verified():\\n    try:\\n        run()\\n    except Exception:\\n        pass\\n"
+                source = "def verified():\n    try:\n        run()\n    except Exception:\n        pass\n"
                 raw = source.encode("utf-8")
                 return {
                     "type": "file",
@@ -213,7 +213,7 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["source_commit"], "a" * 40)
         self.assertEqual(result["exception_handler_count"], 2)
         self.assertTrue(all(item["blob_sha"] == github_blob_sha(
-            b"def verified():\\n    try:\\n        run()\\n    except Exception:\\n        pass\\n"
+            b"def verified():\n    try:\n        run()\n    except Exception:\n        pass\n"
         ) for item in result["files"]))
         self.assertTrue(all("deploy.yml" not in path for _, path in calls))
         self.assertTrue(all("?ref=" + "a" * 40 in path for _, path in calls if "/contents/" in path))
@@ -234,7 +234,7 @@ class GitHubWorkspaceTests(unittest.IsolatedAsyncioTestCase):
                 return {"object": {"sha": "b" * 40}}
             if "/contents/" in path:
                 file_path = path.split("/contents/", 1)[1].split("?", 1)[0]
-                raw = b"VALUE = 1\\n"
+                raw = b"VALUE = 1\n"
                 return {
                     "type": "file", "path": file_path, "encoding": "base64",
                     "content": base64.b64encode(raw).decode(), "sha": "0" * 40,
