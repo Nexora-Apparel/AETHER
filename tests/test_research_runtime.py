@@ -33,7 +33,7 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         request = parse_research_request("Research the web for Cloudflare D1 free limits")
         self.assertEqual(request, {"kind": "search", "query": "Cloudflare D1 free limits"})
 
-    def test_search_toggle_forces_a_lookup(self):
+    def test_forced_research_request_extracts_a_query(self):
         request = parse_research_request("Explain D1 migrations", force=True)
         self.assertEqual(request, {"kind": "search", "query": "Explain D1 migrations"})
 
@@ -271,13 +271,17 @@ class ResearchChatContractTests(unittest.TestCase):
         self.assertIn("unless the corresponding tool or trusted server context actually supplied that evidence", main)
         self.assertIn("disclose the conflict", main)
 
-    def test_chat_exposes_opt_in_research_and_search_toggle(self):
+    def test_chat_research_is_automatic_without_a_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
         client = (ROOT / "cloudflare" / "public" / "static" / "app.js").read_text()
         self.assertIn("research_enabled: bool = True", main)
         self.assertIn("execute_research(", main)
-        self.assertIn("research_enabled: searchEnabled", client)
-        self.assertIn("Live web research is ON by default", client)
+        self.assertIn("research_enabled: true", client)
+        self.assertNotIn("search-toggle", client)
+        self.assertNotIn("searchEnabled", client)
+        self.assertIn("and should_auto_research(payload.message)", main)
+        self.assertNotIn("and payload.research_enabled", main)
+        self.assertNotIn("Search</span>", (ROOT / "cloudflare" / "public" / "index.html").read_text())
         self.assertIn("api.duckduckgo.com", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
         self.assertIn("https://r.jina.ai/", (ROOT / "cloudflare" / "src" / "research_runtime.py").read_text())
         self.assertIn("should_explicit_research(payload.message)", main)

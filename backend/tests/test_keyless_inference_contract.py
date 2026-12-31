@@ -90,7 +90,7 @@ class KeylessInferenceContractTests(unittest.TestCase):
         self.assertIn('let activeView = "chat";', script)
         self.assertIn('setActiveView("chat");', script)
         self.assertIn('window.addEventListener("pageshow", resetInitialView);', script)
-        self.assertIn('const CACHE_NAME = "aether-shell-v19";', worker)
+        self.assertIn('const CACHE_NAME = "aether-shell-v20";', worker)
 
     def test_pollinations_is_not_misrepresented_as_anonymous_fallback(self):
         docs = (ROOT / "docs/KEYLESS_INFERENCE_ARCHITECTURE.md").read_text()
