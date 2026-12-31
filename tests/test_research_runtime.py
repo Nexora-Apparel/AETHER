@@ -33,7 +33,7 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         request = parse_research_request("Research the web for Cloudflare D1 free limits")
         self.assertEqual(request, {"kind": "search", "query": "Cloudflare D1 free limits"})
 
-    def test_search_toggle_forces_a_lookup(self):
+    def test_forced_research_request_extracts_a_query(self):
         request = parse_research_request("Explain D1 migrations", force=True)
         self.assertEqual(request, {"kind": "search", "query": "Explain D1 migrations"})
 
