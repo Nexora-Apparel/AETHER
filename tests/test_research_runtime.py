@@ -98,6 +98,41 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("HTTP 503", result["content"])
 
 
+    def test_research_citations_only_keep_urls_returned_as_structured_sources(self):
+        from research_runtime import sanitize_research_citations
+        result = {
+            "available": True,
+            "sources": [{"title": "Cloudflare D1", "url": "https://developers.cloudflare.com/d1/"}],
+        }
+        answer = (
+            "Verified source: [Cloudflare docs](https://developers.cloudflare.com/d1/). "
+            "Invented source: [Official guide](https://example.invalid/fake). "
+            "Bare invented URL: https://fake-source.example/data"
+        )
+        cleaned = sanitize_research_citations(answer, result)
+        self.assertIn("[Cloudflare docs](https://developers.cloudflare.com/d1/)", cleaned)
+        self.assertIn("Official guide (unverified link removed)", cleaned)
+        self.assertIn("[unverified link removed]", cleaned)
+        self.assertNotIn("example.invalid", cleaned)
+        self.assertNotIn("fake-source.example", cleaned)
+
+    def test_research_citation_sanitizer_does_not_change_non_research_answers(self):
+        from research_runtime import sanitize_research_citations
+        answer = "See https://example.com/reference"
+        self.assertEqual(sanitize_research_citations(answer, None), answer)
+        self.assertEqual(sanitize_research_citations(answer, {"sources": []}), "[unverified link removed]")
+
+    def test_research_citation_sanitizer_rejects_private_or_malformed_source_urls(self):
+        from research_runtime import sanitize_research_citations
+        result = {"sources": [{"url": "http://127.0.0.1/admin"}, {"url": "not-a-url"}]}
+        cleaned = sanitize_research_citations(
+            "Source: [local admin](http://127.0.0.1/admin)", result
+        )
+        self.assertIn("unverified link removed", cleaned)
+        self.assertNotIn("127.0.0.1", cleaned)
+
+
+
 class ResearchChatContractTests(unittest.TestCase):
     def test_chat_exposes_opt_in_research_and_search_toggle(self):
         main = (ROOT / "cloudflare" / "src" / "main.py").read_text()
