@@ -104,17 +104,23 @@ class OpenRouterCodingModelTests(unittest.IsolatedAsyncioTestCase):
 class RepositoryFileReaderTests(unittest.IsolatedAsyncioTestCase):
     async def test_reads_only_validated_utf8_file_from_pinned_ref(self):
         import base64
-        from cloudflare.src.self_improvement import GitHubWorkspace
+        from cloudflare.src.self_improvement import GitHubWorkspace, github_blob_sha
 
         calls = []
         async def transport(method, path, body):
             calls.append((method, path))
-            return {"encoding":"base64","content":base64.b64encode(b"VALUE = 7\\n").decode()}
+            raw = b"VALUE = 7\\n"
+            return {
+                "type": "file",
+                "path": "cloudflare/src/example.py",
+                "encoding": "base64",
+                "content": base64.b64encode(raw).decode(),
+                "sha": github_blob_sha(raw),
+            }
         workspace = GitHubWorkspace("read-only-test-token", transport=transport)
         content = await workspace.read_repo_file("cloudflare/src/example.py", ref="a"*40)
         self.assertEqual(content, "VALUE = 7\\n")
         self.assertEqual(calls[0][1], "/repos/Nexora-Apparel/AETHER/contents/cloudflare/src/example.py?ref=" + "a"*40)
-
     async def test_rejects_paths_outside_repository_allowlist(self):
         from cloudflare.src.self_improvement import GitHubWorkspace
         workspace = GitHubWorkspace("read-only-test-token")
