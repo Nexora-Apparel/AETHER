@@ -193,7 +193,7 @@ _MARKDOWN_LINK = re.compile(r'(?<!!)\[([^\]\n]{1,500})\]\((https?://[^)\s]+)\)',
 _RAW_URL = re.compile(r'https?://[^\s<>)\]\\]+', re.I)
 
 _HTML_TAG = re.compile(r"<[^>]+>")
-_HTML_HREF = re.compile(r'<a\\b[^>]*href=["\\']([^"\\']+)["\\'][^>]*>(.*?)</a>', re.I | re.S)
+_HTML_HREF = re.compile(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.I | re.S)
 
 
 def parse_html_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
@@ -209,7 +209,7 @@ def parse_html_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
     for match in _HTML_HREF.finditer(raw):
         href = html.unescape(match.group(1)).strip()
         title = html.unescape(_HTML_TAG.sub(" ", match.group(2)))
-        title = re.sub(r"\\s+", " ", title).strip()
+        title = re.sub(r"\s+", " ", title).strip()
         if not title or len(title) < 3:
             continue
         try:
