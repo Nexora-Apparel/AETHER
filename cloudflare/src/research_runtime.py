@@ -104,6 +104,47 @@ def parse_instant_answer(raw: str) -> dict:
     return {"title": title, "summary": summary, "sources": unique[:8]}
 
 
+_MARKDOWN_LINK = re.compile(r'(?<!!)\\[([^]\\n]{1,500})\\]\\((https?://[^)\\s]+)(?:\\s+["\\'][^)]*["\\'])?\\)', re.I)
+_RAW_URL = re.compile(r'https?://[^\\s<>)\\]]+', re.I)
+
+
+def sanitize_research_citations(answer: str, research_result: dict | None) -> tuple[str, int]:
+    """Keep outbound citations limited to exact URLs returned by trusted research."""
+    allowed: set[str] = set()
+    sources = research_result.get("sources", []) if isinstance(research_result, dict) else []
+    if isinstance(sources, list):
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get("url"), str):
+                continue
+            try:
+                allowed.add(validate_public_http_url(source["url"]))
+            except ValueError:
+                continue
+
+    removed = 0
+
+    def replace_markdown(match: re.Match) -> str:
+        nonlocal removed
+        if match.group(2) in allowed:
+            return match.group(0)
+        removed += 1
+        return match.group(1)
+
+    cleaned = _MARKDOWN_LINK.sub(replace_markdown, str(answer or ""))
+
+    def replace_raw(match: re.Match) -> str:
+        nonlocal removed
+        url = match.group(0).rstrip(".,;:!?")
+        suffix = match.group(0)[len(url):]
+        if url in allowed:
+            return url + suffix
+        removed += 1
+        return "[unverified URL omitted]" + suffix
+
+    cleaned = _RAW_URL.sub(replace_raw, cleaned)
+    return cleaned, removed
+
+
 async def _worker_fetch(url: str, headers: dict[str, str]) -> tuple[int, str]:
     from js import Object, fetch
     from pyodide.ffi import to_js
