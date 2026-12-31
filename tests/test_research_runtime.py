@@ -33,9 +33,10 @@ class ResearchRuntimeTests(unittest.IsolatedAsyncioTestCase):
         request = parse_research_request("Research the web for Cloudflare D1 free limits")
         self.assertEqual(request, {"kind": "search", "query": "Cloudflare D1 free limits"})
 
-    def test_search_toggle_forces_a_lookup(self):
-        request = parse_research_request("Explain D1 migrations", force=True)
-        self.assertEqual(request, {"kind": "search", "query": "Explain D1 migrations"})
+    def test_automatic_research_detects_plain_pricing_queries(self):
+        self.assertTrue(should_auto_research("Cloudflare Workers AI pricing"))
+        self.assertTrue(should_auto_research("Research the current Cloudflare Workers AI pricing"))
+        self.assertTrue(should_auto_research("Cloudflare Workers AI pricing and limits"))
 
     def test_explicit_research_detection_covers_search_and_page_read_requests(self):
         self.assertTrue(should_explicit_research("Search the web for AETHER capabilities"))
