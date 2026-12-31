@@ -125,6 +125,37 @@ def _flatten_related(items: list, limit: int = 6) -> list[dict[str, str]]:
     return output[:limit]
 
 
+def parse_jina_search_results(raw: str, limit: int = 8) -> list[dict[str, str]]:
+    """Extract citation candidates from Jina Search markdown without trusting page claims."""
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    candidates: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for match in _MARKDOWN_LINK.finditer(raw):
+        title, url = match.group(1).strip(), match.group(2).rstrip(".,;:!?")
+        try:
+            url = validate_public_http_url(url)
+        except ValueError:
+            continue
+        if url not in seen:
+            seen.add(url)
+            candidates.append({"title": title[:240] or "Web search result", "url": url})
+            if len(candidates) >= limit:
+                return candidates
+    for match in _RAW_URL.finditer(raw):
+        url = match.group(0).rstrip(".,;:!?")
+        try:
+            url = validate_public_http_url(url)
+        except ValueError:
+            continue
+        if url not in seen:
+            seen.add(url)
+            candidates.append({"title": "Jina Search result", "url": url})
+            if len(candidates) >= limit:
+                break
+    return candidates
+
+
 def parse_instant_answer(raw: str) -> dict:
     try:
         payload = json.loads(raw)
@@ -270,6 +301,7 @@ async def execute_research(message: str, force: bool = False, fetcher=None, *, b
         status, body = await _safe_get(fetch_fn, jina_url, {"Accept": "text/plain", "X-Return-Format": "markdown"})
         if 200 <= status < 300 and body.strip():
             notes.append("Jina live search results (untrusted): " + body[:9000].strip())
+            results.extend(parse_jina_search_results(body, limit=8))
         else:
             notes.append(f"Jina Search unavailable (HTTP {status}).")
 
