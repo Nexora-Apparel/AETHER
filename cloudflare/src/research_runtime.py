@@ -111,7 +111,11 @@ _RAW_URL = re.compile(r'https?://[^\s<>)\]]+', re.I)
 def sanitize_research_citations(answer: str, research_result: dict | None) -> tuple[str, int]:
     """Keep outbound citations limited to exact URLs returned by trusted research."""
     allowed: set[str] = set()
-    sources = research_result.get("sources", []) if isinstance(research_result, dict) else []
+    sources = (
+        research_result.get("sources", [])
+        if isinstance(research_result, dict) and research_result.get("available") is True
+        else []
+    )
     if isinstance(sources, list):
         for source in sources:
             if not isinstance(source, dict) or not isinstance(source.get("url"), str):
